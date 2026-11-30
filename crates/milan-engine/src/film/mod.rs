@@ -22,8 +22,11 @@ pub mod data;
 pub mod develop;
 pub mod halation;
 pub mod lut;
+mod pool;
 pub mod print;
 pub mod recon;
+#[cfg(test)]
+mod review;
 pub mod spectral;
 pub mod stock;
 #[cfg(test)]
@@ -252,7 +255,13 @@ fn output(st: &Stock, medium: Medium, viewing: Option<f32>, lights: V3, direct_e
             let ranges: V3 = std::array::from_fn(|c| curves[c].range());
             Output {
                 film: print::print_film_lut(st, paper, lights),
-                paper: Some(PaperStage { mid: print::midpoints(&p, mono), curves, ranges, lut }),
+                paper: Some(PaperStage {
+                    mid: print::midpoints(&p, mono),
+                    tables: curves.clone().map(|c| develop::Table::of(&c)),
+                    curves,
+                    ranges,
+                    lut,
+                }),
                 mono,
                 code_values: false,
                 knee: None,
@@ -273,6 +282,7 @@ fn output(st: &Stock, medium: Medium, viewing: Option<f32>, lights: V3, direct_e
                 film: print::cineon_film_lut(st),
                 paper: Some(PaperStage {
                     mid: [0.0; 3],
+                    tables: std::array::from_fn(|_| develop::Table::of(&line)),
                     curves: [line.clone(), line.clone(), line],
                     ranges: [range; 3],
                     lut: Arc::new(print::cineon_lut()),
@@ -348,11 +358,14 @@ fn par_rows<T: Send>(v: &mut [T], w: usize, k: usize, f: impl Fn(usize, &mut [T]
     let rows = v.len() / w.max(1);
     let per = rows.div_ceil(k.max(1)).max(1);
     let f = &f;
-    std::thread::scope(|s| {
-        for (i, chunk) in v.chunks_mut(per * w.max(1)).enumerate() {
-            s.spawn(move || chunk.chunks_mut(w.max(1)).enumerate().for_each(|(j, r)| f(i * per + j, r)));
-        }
-    });
+    pool::run(
+        v.chunks_mut(per * w.max(1))
+            .enumerate()
+            .map(|(i, chunk)| {
+                Box::new(move || chunk.chunks_mut(w.max(1)).enumerate().for_each(|(j, r)| f(i * per + j, r))) as Box<dyn FnOnce() + Send + '_>
+            })
+            .collect(),
+    );
 }
 
 fn missing(id: &str) {

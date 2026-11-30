@@ -226,16 +226,8 @@ pub fn par_rows_n(planes: &mut [Vec<f32>], w: usize, h: usize, k: usize, f: impl
             f(i * (per / w) + j, &mut r);
         }
     };
-    if chunks.len() <= 1 {
-        chunks.into_iter().enumerate().for_each(|(i, c)| run(i, c));
-    } else {
-        let run = &run;
-        std::thread::scope(|s| {
-            for (i, c) in chunks.into_iter().enumerate() {
-                s.spawn(move || run(i, c));
-            }
-        });
-    }
+    let run = &run;
+    super::pool::run(chunks.into_iter().enumerate().map(|(i, c)| Box::new(move || run(i, c)) as Box<dyn FnOnce() + Send + '_>).collect());
 }
 
 /// `par_rows_n` over a fixed set of planes, the rows handed over as an array.
@@ -673,21 +665,25 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
     let adj_sigma = st.adjacency_radius_mm * fr.px_mm;
     let adjacency = dev.adjacency > 0.0 && blurs(adj_sigma);
     let mut rel: Option<[Vec<f32>; 3]> = None;
+    let mut logged = false;
     let mut resid: Option<[Vec<f32>; 3]> = None;
     if couplers || adjacency {
-        let mut planes: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0.0f32; n]);
-        let lg = &e;
-        par_planes(&mut planes, w, h, k, |y, [a0, a1, a2, r0, r1, r2]| {
-            let o = y * w;
-            for (l, (a, r)) in [a0, a1, a2].into_iter().zip([r0, r1, r2]).enumerate() {
+        let [e0, e1, e2] = std::mem::take(&mut e);
+        let z = || vec![0.0f32; n];
+        let mut planes: [Vec<f32>; 9] = [e0, e1, e2, z(), z(), z(), z(), z(), z()];
+        par_planes(&mut planes, w, h, k, |_, [l0, l1, l2, a0, a1, a2, r0, r1, r2]| {
+            for (l, ((lg, a), r)) in [l0, l1, l2].into_iter().zip([a0, a1, a2]).zip([r0, r1, r2]).enumerate() {
                 let (t, lo, inv, kap, gam) = (&dev.curves[l], dev.d_min[l], 1.0 / dev.range[l], st.release_kappa[l], st.release_gamma[l]);
                 for x in 0..w {
-                    a[x] = (t.at(lg[l][o + x].max(1e-6).log10()) - lo) * inv;
+                    lg[x] = lg[x].max(1e-6).log10();
+                    a[x] = (t.at(lg[x]) - lo) * inv;
                     r[x] = release(a[x], kap, gam);
                 }
             }
         });
-        let [a0, a1, a2, r0, r1, r2] = planes;
+        let [e0, e1, e2, a0, a1, a2, r0, r1, r2] = planes;
+        e = [e0, e1, e2];
+        logged = true;
         let cs = st.coupler_diffusion_mm * fr.px_mm;
         if couplers {
             rel = Some(if blurs(cs) { blur_planes(&[&r0, &r1, &r2], cs, w, h, k).try_into().unwrap_or([r0, r1, r2]) } else { [r0, r1, r2] });
@@ -710,7 +706,8 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
         let mut rows = [pr, pg, pb];
         let draws = grain.as_ref().map(|g| g.row(y, w));
         for x in 0..w {
-            let mut lg = [rows[0][x].max(1e-6).log10(), rows[1][x].max(1e-6).log10(), rows[2][x].max(1e-6).log10()];
+            let mut lg =
+                if logged { [rows[0][x], rows[1][x], rows[2][x]] } else { [rows[0][x], rows[1][x], rows[2][x]].map(|v| v.max(1e-6).log10()) };
             if let Some(rel) = &rel {
                 let rv = [rel[0][o + x], rel[1][o + x], rel[2][o + x]];
                 for (c, l) in lg.iter_mut().enumerate() {
@@ -747,17 +744,17 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
     m.mark("enlarger");
     // 6. Print: the film table, the paper's curves and its table.
     let out = fr.out;
-    let paper_curves: Option<[Table; 3]> = out.paper.as_ref().map(|p| [Table::of(&p.curves[0]), Table::of(&p.curves[1]), Table::of(&p.curves[2])]);
     par_planes(&mut e, w, h, k, |_, [r, g, b]| {
         for x in 0..r.len() {
             let a: V3 = [(r[x] - dev.d_min[0]) / dev.range[0], (g[x] - dev.d_min[1]) / dev.range[1], (b[x] - dev.d_min[2]) / dev.range[2]];
             let rel = out.film.sample(a);
-            let mut v = match (&out.paper, &paper_curves) {
-                (Some(p), Some(t)) => {
+            let mut v = match &out.paper {
+                Some(p) => {
+                    let t = &p.tables;
                     let pa: V3 = std::array::from_fn(|c| (t[c].at(p.mid[c] + fr.print_shift[c] + rel[c]) - p.curves[c].d_min) / p.ranges[c]);
                     p.lut.sample(pa)
                 }
-                _ => rel,
+                None => rel,
             };
             if out.mono {
                 v = [(v[0] + v[1] + v[2]) / 3.0; 3];

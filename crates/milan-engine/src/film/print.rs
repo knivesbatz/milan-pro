@@ -441,6 +441,8 @@ pub struct Output {
 
 pub struct PaperStage {
     pub curves: [Curve; 3],
+    /// The curves tabulated (`develop::Table`).
+    pub tables: [super::develop::Table; 3],
     pub mid: V3,
     pub ranges: V3,
     /// Paper activation to linear Display P3 (or Cineon signal).
