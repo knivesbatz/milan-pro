@@ -156,7 +156,8 @@ part users receive.
 
 ### Film Emulation: Fotufilm engine (Apache-2.0), film profiles (CC BY-SA 4.0), xenon spectrum (BSD 3-Clause)
 
-The Film Emulation video FX (`crates/milan-engine/src/film/`) is ported from the Fotufilm engine,
+The Film Emulation video FX (`crates/milan-engine/src/film/`, and its GPU passes `crates/milan-engine/src/gpu/film.rs` and
+`film.wgsl`) is ported from the Fotufilm engine,
 https://github.com/DhaliwalX/fotufilm-engine (Fotufilm, https://fotufilm.com), Copyright 2026 MUAStudio Inc., licensed
 under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Every ported file says so in its
 header together with what was changed. The engine's NOTICE file reads, in full: "Fotufilm / https://fotufilm.com /

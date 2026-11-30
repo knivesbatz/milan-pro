@@ -7,6 +7,12 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+### Changed
+- **Film Emulation runs on the GPU:** its develop and print stages as Vulkan compute passes (event, track, adjustment
+  and output FX in 8-bit projects, and the events of float projects), within 1 in 255 of the CPU's picture with the
+  same grain. A 1080p frame takes about 14-17 ms instead of 70-100 ms, a Preview frame about 5 ms. Without a GPU the
+  CPU path is about a fifth faster (it keeps its working planes between frames).
+
 ## 0.14.0
 
 ### Added
