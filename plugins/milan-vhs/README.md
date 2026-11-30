@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Milan VHS (OFX plug-in)
 
 NTSC composite and VHS tape emulation as an OpenFX filter: identifier `org.milanpro.vhs`, version 1.0, label "VHS",
@@ -11,34 +11,37 @@ like any OFX plug-in. Any other OFX host that takes 8-bit or 32-bit float RGBA c
 
 ## Why it is a separate program
 
-Milan Pro is MIT. This plug-in is **GPL-2.0-only** (`LICENSE`) because of where its code comes from:
+Milan Pro is MIT. This plug-in is **GPL-3.0-only** (`LICENSE`, the GNU General Public License version 3) because of
+where its code comes from:
 
-1. [joncampbell123/composite-video-simulator](https://github.com/joncampbell123/composite-video-simulator), C++. It
-   had no licence file in 2019 and has carried a GPL-2.0 `LICENSE` since 2026-05-14.
+1. [joncampbell123/composite-video-simulator](https://github.com/joncampbell123/composite-video-simulator), C++, the
+   original, under the GPL-2.0. It had no licence file in 2019 and has carried a bare GPL-2.0 `LICENSE` since
+   2026-05-14.
 2. [zhuker/ntsc](https://github.com/zhuker/ntsc), labelled Apache-2.0, describes itself as a Python 3.6 rewrite of
    composite-video-simulator.
 3. [JargeZ/ntscqt](https://github.com/JargeZ/ntscqt), labelled Apache-2.0, a Qt application built on zhuker/ntsc.
 4. This Rust port, by the Milan Pro contributors.
 
-A rewrite of GPL-2.0 code is taken here to be under the GPL-2.0 too, so the port is distributed under the upstream's
-licence, GPL-2.0-only, and kept out of Milan Pro's own code: it is its own Cargo workspace, its own binary, and it talks
-to Milan Pro only through the OpenFX interface across a process boundary (Milan Pro's plug-in host). Milan Pro and this
-plug-in are shipped side by side in one installer (mere aggregation, GPL-2.0 section 2); Milan Pro works without it
-(its own MIT "VHS (Classic)" effect is unchanged), and the plug-in works in other hosts.
+Why version 3: the original's `LICENSE` is the bare GPL-2.0 text, and none of its files nor its README carries a
+licence notice or says which version of the licence applies. GPL-2.0 section 9 lets a recipient choose any version
+the Free Software Foundation has published when the program specifies none, so the port is distributed under
+GPL-3.0, which (unlike GPL-2.0) is compatible with the Apache-2.0 that zhuker/ntsc and ntscqt put on their changes
+(the ports of those changes are `src/ntsc.rs`, `src/ntsc_ring.rs` and the templates in `src/params.rs`). The residual
+risk: if the original's bare licence file were read as "version 2 only", that choice would not be available.
 
-Every source file starts with `SPDX-License-Identifier: GPL-2.0-only` and this provenance, except `src/ofx.rs`: Milan
-Pro's own OpenFX declarations (MIT, copied unchanged; MIT code may be part of a GPL-2.0 work).
+The port is kept out of Milan Pro's own code: it is its own Cargo workspace, its own binary, and it talks to Milan Pro
+only through the OpenFX interface across a process boundary (Milan Pro's plug-in host). Milan Pro and this plug-in are
+shipped side by side in one installer (an aggregate, GPL-3.0 section 5); Milan Pro works without it (its own MIT
+"VHS (Classic)" effect is unchanged), and the plug-in works in other hosts.
 
-To verify: zhuker/ntsc and ntscqt label their code Apache-2.0, which the FSF considers incompatible with GPL-2.0 (it is
-compatible with GPL-3.0). If those projects' own contributions are under Apache-2.0 and not the GPL, combining them
-with GPL-2.0-only code is a question for their authors; the ports of their changes are confined to `src/ntsc.rs`,
-`src/ntsc_ring.rs` and the templates in `src/params.rs`.
+Every source file starts with `SPDX-License-Identifier: GPL-3.0-only` and this provenance, except `src/ofx.rs`: Milan
+Pro's own OpenFX declarations (MIT, copied unchanged; MIT code may be part of a GPL-3.0 work).
 
 ## Source
 
 The installer puts this whole folder (without `target`) in `Milan VHS.ofx.bundle\Contents\Source\` beside the binary,
 and the licence in `Contents\LICENSE.txt`: the complete corresponding source travels with every copy of the binary
-(GPL-2.0 section 3(a)). It has no dependencies; `cargo build --release` builds it offline.
+(GPL-3.0 section 6). It has no dependencies; `cargo build --release` builds it offline.
 
 ## Layout
 

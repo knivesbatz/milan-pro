@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 //
 // Milan VHS, an OFX plug-in for NTSC composite and VHS tape emulation. Provenance: joncampbell123/composite-video-
 // simulator (GPL-2.0) -> zhuker/ntsc (its Python rewrite) -> JargeZ/ntscqt (a Qt application around that) -> this
-// Rust port by the Milan Pro contributors. Licensed under the GNU General Public License version 2 only; see LICENSE
+// Rust port by the Milan Pro contributors. Licensed under the GNU General Public License version 3 only; see LICENSE
 // beside Cargo.toml. This program comes with ABSOLUTELY NO WARRANTY.
 
 //! The plug-in's parameters (ntscqt's, under its names without the leading underscore, with its window's ranges and

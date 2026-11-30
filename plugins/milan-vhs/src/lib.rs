@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 //
 // Milan VHS, an OFX plug-in for NTSC composite and VHS tape emulation. Provenance: joncampbell123/composite-video-
 // simulator (https://github.com/joncampbell123/composite-video-simulator, GPL-2.0) -> zhuker/ntsc
 // (https://github.com/zhuker/ntsc, its Python rewrite, labelled Apache-2.0) -> JargeZ/ntscqt
 // (https://github.com/JargeZ/ntscqt, a Qt application around that, labelled Apache-2.0) -> this Rust port by the Milan
-// Pro contributors. Licensed under the GNU General Public License version 2 only; see LICENSE beside Cargo.toml. This
+// Pro contributors. Licensed under the GNU General Public License version 3 only; see LICENSE beside Cargo.toml. This
 // program comes with ABSOLUTELY NO WARRANTY.
 
 //! Milan VHS: ntscqt's NTSC composite / VHS emulation as one OpenFX filter, `org.milanpro.vhs` version 1.0, labelled
@@ -88,7 +88,7 @@ unsafe fn describe(fx: OfxImageEffectHandle) -> OfxStatus {
             p,
             kOfxPropPluginDescription.as_ptr(),
             0,
-            c"NTSC composite and VHS tape (a Rust port of ntscqt): colour bleed, ringing, noise, head switching, edge wave and a date stamp\nMilan VHS 1.0, GPL-2.0-only, bundled with Milan Pro; its source is in the bundle's Contents\\Source folder."
+            c"NTSC composite and VHS tape (a Rust port of ntscqt): colour bleed, ringing, noise, head switching, edge wave and a date stamp\nMilan VHS 1.0, GPL-3.0-only, bundled with Milan Pro; its source is in the bundle's Contents\\Source folder."
                 .as_ptr(),
         );
         (ps.propSetString)(p, kOfxImageEffectPropSupportedContexts.as_ptr(), 0, kOfxImageEffectContextFilter.as_ptr());

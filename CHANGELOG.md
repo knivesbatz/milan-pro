@@ -15,7 +15,7 @@ the minor number for feature releases, the patch number for fixes.
   subcarrier and scanline phase), a date stamp and a Seed; ntscqt's four templates (Noisy S-Video, Clean S-Video,
   Rental Tape, Noisy Composite) and Camcorder 2003, Clean Tape and Worn Tape as presets. It works at ntscqt's 600-line
   height whatever the project's size and takes its noise from the Seed and the frame number, so preview, seeking, RAM
-  preview, prerender and render agree. It is a separate **GPL-2.0-only** program (Milan VHS, `plugins/milan-vhs`), not
+  preview, prerender and render agree. It is a separate **GPL-3.0-only** program (Milan VHS, `plugins/milan-vhs`), not
   part of Milan Pro: the installer puts it in `OFX Plugins` beside `MilanPro.exe` with its licence and complete source,
   and Milan Pro runs it in its plug-in host like any OFX plug-in (`docs/LICENSES.md`).
 - OFX: Milan Pro searches the `OFX Plugins` folder beside `MilanPro.exe` first (the Plug-In Manager marks what it finds

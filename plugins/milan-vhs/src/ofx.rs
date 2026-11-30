@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Copied unchanged (below this header) from Milan Pro's `crates/milan-plugin-host/src/ofx.rs`, MIT, by the Milan Pro
-// contributors, as `tools/ofx-test-plugin` uses it; MIT code may be part of this GPL-2.0-only plug-in. Milan Pro's
+// contributors, as `tools/ofx-test-plugin` uses it; MIT code may be part of this GPL-3.0-only plug-in. Milan Pro's
 // `ofx_declarations_match_milan` test keeps the two copies the same.
 
 //! Hand-written `#[repr(C)]` bindings for the parts of the OpenFX 1.4 C API that Milan Pro hosts (ofxCore.h,

@@ -67,7 +67,7 @@ jobs:
             target/release/milan-pro.exe
             target/release/milan-plugin-host.exe
 
-  # Milan VHS, the bundled OFX plug-in (plugins/milan-vhs): a separate GPL-2.0 program with its own workspace, so the
+  # Milan VHS, the bundled OFX plug-in (plugins/milan-vhs): a separate GPL-3.0-only program with its own workspace, so the
   # gates above (and cargo-deny's licence list, which allows no GPL) do not cover it. Its own formatting, clippy, build
   # and tests (the port's determinism, fixed-frame hashes, resolution independence and ringing); and no dependencies,
   # so it has no licences but its own to check.
@@ -89,7 +89,7 @@ jobs:
         shell: pwsh
         run: |
           $n = (Select-String -Path Cargo.lock -Pattern '^\[\[package\]\]').Count
-          if ($n -ne 1) { throw "plugins/milan-vhs depends on other crates ($n packages in Cargo.lock): check their licences against GPL-2.0-only" }
+          if ($n -ne 1) { throw "plugins/milan-vhs depends on other crates ($n packages in Cargo.lock): check their licences against GPL-3.0-only" }
 
   # The ignored tests that need FFmpeg (and the built executables and test plug-ins) but no hardware: the runner has
   # no GPU, no audio device and no VEGAS, and its timing is not a benchmark's. Skipped by name (`--skip` matches

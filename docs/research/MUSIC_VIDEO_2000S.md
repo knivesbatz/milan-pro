@@ -269,7 +269,7 @@ and say so.
 | Film burns | [63] | new FX and transition: Film Burn, procedural |
 | Letterbox (2.35 / 1.85) | [27][41][46] | new FX: Letterbox (Crop's "Letterbox 2.39:1" preset also exists) |
 | CRT / broadcast TV | [36][58] | new FX: TV Simulator (VEGAS) |
-| VHS / camcorder | [18][36] | new FX: VHS (Classic) (chroma bleed, scan lines, tracking noise, line jitter, date stamp); and VHS, a bundled OFX plug-in (Milan VHS, a separate GPL-2.0 program in `plugins/milan-vhs`): a Rust port of ntscqt's NTSC composite / VHS emulation, with colour bleed, ringing, chroma and luma noise, head switching, edge wave, tape speeds and a date stamp, and ntscqt's templates as presets |
+| VHS / camcorder | [18][36] | new FX: VHS (Classic) (chroma bleed, scan lines, tracking noise, line jitter, date stamp); and VHS, a bundled OFX plug-in (Milan VHS, a separate GPL-3.0-only program in `plugins/milan-vhs`): a Rust port of ntscqt's NTSC composite / VHS emulation, with colour bleed, ringing, chroma and luma noise, head switching, edge wave, tape speeds and a date stamp, and ntscqt's templates as presets |
 | Webcam low-fi | [46][47] | new FX: Webcam; FX Package "Webcam 2007" |
 | Noise | [L1] | new FX: Add Noise (VEGAS) |
 | Posterize | [49] | new FX: Posterize |

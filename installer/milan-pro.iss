@@ -10,7 +10,7 @@
 #ifndef HostExe
   #define HostExe AddBackslash(ExtractFileDir(SourceExe)) + "milan-plugin-host.exe"
 #endif
-; Milan VHS, the bundled OFX plug-in: a separate GPL-2.0 program in its own workspace (plugins\milan-vhs), built by
+; Milan VHS, the bundled OFX plug-in: a separate GPL-3.0-only program in its own workspace (plugins\milan-vhs), built by
 ; `cargo build --release --manifest-path plugins/milan-vhs/Cargo.toml` into its own target folder.
 #ifndef VhsDll
   #define VhsDll "..\plugins\milan-vhs\target\release\milan_vhs.dll"
@@ -74,9 +74,9 @@ Source: "..\tools\vegas\*.cs"; DestDir: "{app}\vegas"; Flags: ignoreversion
 ; Film Emulation's film profiles: CC BY-SA 4.0 data (adapted from Fotufilm, fotufilm.com) with their LICENSE and
 ; NOTICE.txt, read from the film-profiles folder beside MilanPro.exe (crates/milan-engine/src/film/stock.rs).
 Source: "..\crates\milan-engine\assets\film-profiles\*"; DestDir: "{app}\film-profiles"; Flags: ignoreversion
-; Milan VHS (the OFX plug-in "VHS"): a separate GPL-2.0-only program shipped beside Milan Pro and run in its plug-in
+; Milan VHS (the OFX plug-in "VHS"): a separate GPL-3.0-only program shipped beside Milan Pro and run in its plug-in
 ; host. MilanPro.exe searches "OFX Plugins" beside itself first (crates/milan-engine/src/ofx/scan.rs). The bundle holds
-; the binary, its presets, its licence and, for GPL-2.0 section 3(a), its complete source (plugins\milan-vhs without
+; the binary, its presets, its licence and, for GPL-3.0 section 6, its complete source (plugins\milan-vhs without
 ; its target folder).
 Source: "{#VhsDll}"; DestDir: "{app}\OFX Plugins\Milan VHS.ofx.bundle\Contents\Win64"; DestName: "Milan VHS.ofx"; Flags: ignoreversion
 Source: "..\plugins\milan-vhs\resources\org.milanpro.vhs.presets.json"; DestDir: "{app}\OFX Plugins\Milan VHS.ofx.bundle\Contents\Resources"; Flags: ignoreversion

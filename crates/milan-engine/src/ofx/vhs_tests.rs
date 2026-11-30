@@ -1,4 +1,4 @@
-//! The VHS plug-in bundled with Milan Pro (Milan VHS, `plugins/milan-vhs`: a separate GPL-2.0 program, never linked
+//! The VHS plug-in bundled with Milan Pro (Milan VHS, `plugins/milan-vhs`: a separate GPL-3.0-only program, never linked
 //! into Milan) through Milan's OFX host. The ignored tests build it with cargo, as the OFX tests build
 //! tools/ofx-test-plugin, and need the plug-in host built first (`cargo build --release`):
 //! `cargo test --release -p milan-engine -- --ignored --test-threads=1 vhs_plugin`.

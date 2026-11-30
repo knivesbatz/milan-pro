@@ -86,7 +86,7 @@ pub fn folders(prefs: &OfxPrefs) -> Vec<PathBuf> {
 }
 
 /// The folder of the OFX plug-ins installed with Milan Pro (`OFX Plugins` beside `MilanPro.exe`; the installer puts
-/// Milan VHS there, a separate GPL-2.0 program, `plugins/milan-vhs`), and, for a development build run from
+/// Milan VHS there, a separate GPL-3.0-only program, `plugins/milan-vhs`), and, for a development build run from
 /// `<repository>\target\<profile>` (or its tests, from `...\deps`), `<repository>\target\milan-vhs\OFX Plugins`, where
 /// `cargo build --release --manifest-path plugins/milan-vhs/Cargo.toml --target-dir target/milan-vhs`, then the same
 /// with `cargo run --release ... --example bundle`
@@ -405,7 +405,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(contents.join("Source")).unwrap();
         let bin = contents.join("Win64").join("Milan VHS.ofx");
         std::fs::write(&bin, b"dll").unwrap();
-        std::fs::write(contents.join("Source").join("Cargo.toml"), "[package]\nname = \"x\"\nlicense = \"GPL-2.0-only\"\n").unwrap();
+        std::fs::write(contents.join("Source").join("Cargo.toml"), "[package]\nname = \"x\"\nlicense = \"GPL-3.0-only\"\n").unwrap();
         let presets = r#"[{"name": "Default"}, {"name": "Tape", "params": {"noise": 3}, "text": {"t": "PLAY"}}, {"name": "Bare"}]"#;
         std::fs::write(contents.join("Resources").join("org.example.x.presets.json"), presets).unwrap();
         let other = d.join("Common").join("OFX").join("Plugins").join("Other.ofx.bundle").join("Contents").join("Win64");
@@ -416,7 +416,7 @@ pub(crate) mod tests {
         let dirs = folders_with(&OfxPrefs::default(), &bundled, &env);
         assert_eq!(dirs, [app.join("OFX Plugins"), d.join("Common").join("OFX").join("Plugins")], "an existing bundled folder first");
         assert_eq!(find_binaries(&dirs), [bin.clone(), other.join("Other.ofx")]);
-        assert_eq!(bundled_licence(&bin).as_deref(), Some("GPL-2.0-only"));
+        assert_eq!(bundled_licence(&bin).as_deref(), Some("GPL-3.0-only"));
         assert_eq!(bundled_licence(&other.join("Other.ofx")), None);
         let p = bundle_presets(&bin, "org.example.x");
         assert_eq!(p.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Tape", "Bare"], "Default is the host's own");

@@ -29,7 +29,7 @@ jobs:
       # Builds both executables (the workspace's default members): MilanPro (milan-pro.exe) and the plug-in host
       # (milan-plugin-host.exe), into target\release where installer\milan-pro.iss takes them.
       - run: cargo build --release
-      # Milan VHS, the bundled OFX plug-in: a separate GPL-2.0 program with its own workspace, into
+      # Milan VHS, the bundled OFX plug-in: a separate GPL-3.0-only program with its own workspace, into
       # plugins\milan-vhs\target\release\milan_vhs.dll, which the installer renames into its bundle beside its source.
       - run: cargo build --release --manifest-path plugins/milan-vhs/Cargo.toml
       - run: choco install innosetup -y --no-progress
