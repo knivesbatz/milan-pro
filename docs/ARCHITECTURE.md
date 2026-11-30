@@ -76,6 +76,7 @@ polls their results once per frame.
 | `milan-hw` | 1 at startup | Tests the hardware decoders and encoders once per FFmpeg and driver version (`engine/hw.rs`). |
 | `milan-plugin-scan` | while scanning | Describes new or changed plug-in binaries through host processes. |
 | `milan-ofx-watchdog`, `milan-ofx-button` | per host | Kills a host that does not answer in time; runs an OFX push button off the UI thread. |
+| `milan-thumbs` | 1, from the first OFX chooser tile | Renders the choosers' OFX preset and FX Package tiles through the plug-in host in the order they were asked for (tiles scrolled away are dropped), and keeps them in memory and in `%LOCALAPPDATA%\MilanPro\thumbs` (`engine/thumbs/hosted.rs`). |
 | `milan-scopes`, `milan-loudness`, `milan-sync`, `milan-framecache`, `milan-vegas` | on demand | Video Scopes, Loudness Meters, audio-based synchronisation, the disk frame cache writer, VEGAS import. |
 | Thumbnail and waveform workers | a few | Event thumbnails and peaks; they pause while playing. |
 | `milan-plugin-host.exe` | 1 per plug-in binary in use | Separate process (section 5); its `milan-plugin-editor` thread pumps a VST3 editor window's messages. |
