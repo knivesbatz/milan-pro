@@ -767,6 +767,12 @@ struct Line {
     used: u64,
 }
 
+/// R34a: a delay line of track `id` (its own, or a send's `id>send`) still holds sound to play out after its events
+/// ended, so the track runs on until it has.
+fn tail_pending(lines: &HashMap<String, Line>, id: &str) -> bool {
+    lines.iter().any(|(k, l)| (k == id || k.strip_prefix(id).is_some_and(|r| r.starts_with('>'))) && l.buf.iter().any(|v| *v != 0.0))
+}
+
 /// `src` (frames `ch` wide) delayed by `d` frames through the line `key` (made when needed), in `scratch`; `src`
 /// itself when `d` is 0.
 #[allow(clippy::too_many_arguments)]
@@ -1364,7 +1370,7 @@ impl Mixer {
             let (t0, t1) = (f0 as f64 / r, f1 as f64 / r);
             if fx_on && !tr.fx.is_empty() {
                 run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, t0, &mut track, tw, &mut self.fxbuf);
-            } else if !heard {
+            } else if !heard && !tail_pending(&lines, &tr.id) {
                 continue;
             }
             let (v0, v1) = env_gain(&tr.vol_env, t0, t1);
@@ -1943,6 +1949,33 @@ pub(crate) mod tests {
         }
         assert!(left(&whole)[1..8].iter().any(|v| *v != 0.0), "{:?}", &left(&whole)[..8]);
         assert_eq!(left(&short), left(&whole));
+    }
+
+    /// R34a: a track delayed to meet a latent one plays its event to the end: the delayed tail still in the line when
+    /// the event ends in the block's last frames is heard in the next block, as without compensation (it was dropped,
+    /// a click at every event end).
+    #[test]
+    fn pdc_keeps_the_tail_of_a_delayed_track() {
+        let mut p = solo_track();
+        p.timeline.audio_tracks[0].fx.clear(); // no track FX, whose tails keep a track running anyway
+        let plan = compile_audio(&p);
+        let saw = |k: i64| (k % 97) as f32 / 97.0 + 0.1;
+        let run = |lat: &Lat| {
+            let mut m = fake(saw);
+            let mut all = Vec::new();
+            // The event ends at 480000, in the last 64 raw frames of the third block.
+            for k in 0..4 {
+                let mut out = vec![0.0; BLOCK * 2];
+                m.block_lat(&plan, 478_950 - 2 * BLOCK as i64 + k * BLOCK as i64, &mut out, lat);
+                all.extend(out);
+            }
+            left(&all)
+        };
+        let delayed = run(&Lat { total: 64, track: [(p.timeline.audio_tracks[0].id.clone(), 64)].into(), ..Default::default() });
+        let plain = run(&Lat::default());
+        let end = (480_000 - (478_950 - 2 * BLOCK as i64)) as usize;
+        assert!(plain[end - 30..end - 1].iter().all(|v| *v != 0.0) && plain[end..].iter().all(|v| *v == 0.0));
+        assert_eq!(delayed, plain);
     }
 
     fn mix(p: &Project, m: &mut Mixer, f0: i64, frames: usize) -> Vec<f32> {

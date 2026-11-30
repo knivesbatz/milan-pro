@@ -55,6 +55,8 @@ the minor number for feature releases, the patch number for fixes.
   through undelayed), so its track no longer plays early against the others by the plug-in's latency.
 - Plug-in delay compensation pre-rolls the whole latency after a seek, a loop wrap or a render start however short the
   first block is (it stopped after eight blocks, so the delayed tracks started with silence).
+- Plug-in delay compensation: a track without FX, delayed to meet a latent plug-in elsewhere, plays its events to the
+  end instead of losing up to the latency's last samples (a click) when an event ends near a block's end.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
