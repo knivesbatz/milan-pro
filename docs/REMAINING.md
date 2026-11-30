@@ -1,11 +1,12 @@
 # Milan Pro: what is left before release
 
-Status: gap analysis of `main` at 44c268a (v0.4.0 plus two bug-fix commits), 2026-11-12.
+Status: refreshed on 2026-11-30 against `main` at 3e971fc (release 0.14.0): every row of section 2 checked against the code, its tests and the batch notes of section 5. First written as a gap analysis of 44c268a (v0.4.0) on 2026-11-12.
 Source of the requirements: the original project brief (sections 1 to 18, the deliverables list and the priority order).
 The user's instruction: **do not release until every item below is DONE, or is NOT FEASIBLE with its honest deliverable shipped.**
 
 How this was checked:
 - Every bullet of the brief was looked up in `src/`, `.github/`, `installer/`, `tools/` and `docs/` (grep and reading, no build).
+- The 0.14.0 refresh checked each row against the batch notes and the code, opened the tests rows newly cite, and checked every file and name cited in section 2 against the tree with a script.
 - The installed reference application was inventoried read-only: `C:\Program Files\VEGAS\VEGAS Pro 15.0` and `C:\Program Files (x86)\VEGAS\Shared Plug-Ins` (section 4).
 - The bundled FFmpeg (`installer/ffmpeg/ffmpeg.exe`, 9.0.2 gyan full build) was queried with `-encoders`, `-hwaccels` and `-filters`.
 - `cargo tree` was used for dependency facts.
@@ -15,10 +16,38 @@ Status words:
 - **PARTIAL**: some of it works. The cell says what is missing.
 - **MISSING**: nothing is there, or only a greyed-out menu row.
 - **NOT FEASIBLE**: cannot be built as stated, for a reason given. The cell names the honest deliverable that replaces it, and that deliverable is scheduled in a batch.
+- **DEPENDS ON THE OWNER**: built as far as the developers can take it; what is left only the owner can do (check behaviour in VEGAS, export from VEGAS, keys and certificates). The cell says what.
 
 Sizes: **S** under ~300 changed lines, **M** 300-1000, **L** 1000-2500. Anything larger is split, so every batch fits one agent in one session.
 
+## What is left
+
+The open items as of 0.14.0 (details in the rows and batch notes named).
+
+**Owner actions** (built and waiting; only the owner can do them):
+- Check in VEGAS the 10 behaviours listed in [COMPATIBILITY.md](COMPATIBILITY.md) (1.8), and make one manual pass of the VEGAS scripts (release gate 6).
+- Export real projects from VEGAS with `tools/vegas/Export to Milan Pro.cs` for `tests/vegas/`, and run `Import from Milan Pro.cs` in VEGAS once (19.20, R25, R26).
+- Generate the minisign key pair (public key into `updater::MINISIGN_PUBLIC_KEY`, secret into the `MINISIGN_SECRET_KEY` secret) and obtain a code-signing certificate for the Authenticode step (16.9, 16.18; `SECURITY.md`).
+- Decide: AE-format A8 (decision 2.6(5) in [AE_PREMIERE_PLUGINS.md](AE_PREMIERE_PLUGINS.md)), and build or keep "Not planned" for each item of the R57-R60 VEGAS long tail (release gate 2).
+
+**Missing features:**
+- Background analysis of imported media: loudness and scene detection (14.14; scene detection and tempo detection are in R57).
+- CLAP editor windows, and VST3 editor DPI scaling and keyboard forwarding (10.24, R34b).
+- OFX overlays and custom interacts, parametric (curve) parameters, OFX 1.5 colour management, GPU render suites (10.24, R33a; README › OFX plug-ins).
+
+**Known limits** (from the batch notes):
+- Film Emulation speed: 24-33 ms per Preview frame and 70-100 ms per 1080p frame, on the CPU only (no GPU twin; section 8).
+- OFX temporal access: `clipGetImage` at another time returns the current frame, and parameter values at other times are the frame's (R33a, R33b); no tiles, no CPU cache of OFX output, a transition plug-in's own edits are not kept.
+- AE-format effects are experimental and 8-bit only: no float (needs a public description of Premiere's pixel-format suite), no transitions, no SmartFX, no ARB parameters, field rendering or `PF_Cmd_DO_DIALOG`; the declarations are proven against Milan's own test plug-in only (A0-A9).
+- VST3: mono and surround bus layouts, sample-accurate ramps within a block, MIDI and instruments (R34a); the plug-in host has no double buffering or per-instance isolation mode (R32).
+- Smaller "Not built" notes stay with their batches in section 5 (for example R23's waveform peak files, R10c's per-channel envelopes of a 5.1 / 7.1 master, R41's XDCAM EX and Canon XF span joining).
+
+**VEGAS long tail** (R57-R60, greyed and labelled "Not planned"): media and event commands (Media FX, Scene Detection, Explorer preview), event tools, disc burning, capture, MIDI and control surfaces, scripting.
+
+---
+
 Contents:
+0. What is left (top)
 1. Summary
 2. Requirement table
 3. Disabled and placeholder controls
@@ -26,30 +55,31 @@ Contents:
 5. Implementation batches R0-R60
 6. Not feasible items and their deliverables
 7. Release gate
+8. Extras requested by the user
 
 ---
 
 ## 1. Summary
 
-Counts cover the rows of section 2 (roll-up rows in 2.19 are not counted).
+Counts cover the rows of section 2 (roll-up rows in 2.19 are not counted). Before this refresh the table still showed
+the 0.4.0 counts (372 DONE, 35 PARTIAL, 12 MISSING, 5 NOT FEASIBLE) while the rows stood at 397 DONE, 15 PARTIAL,
+7 MISSING and 5 NOT FEASIBLE.
 
 | Status | Rows |
 |---|---|
-| DONE | 372 |
-| PARTIAL | 35 |
-| MISSING | 12 |
-| NOT FEASIBLE | 5 (plus 4 partial infeasibilities inside other rows; section 6 lists all 9) |
+| DONE | 413 |
+| PARTIAL | 2 |
+| MISSING | 0 |
+| NOT FEASIBLE | 5 (plus 4 partial infeasibilities inside other rows; section 6 lists them) |
+| DEPENDS ON THE OWNER | 4 |
 | **Total** | **424** |
 
-What matters most:
-- **Editing core works.** Snap to grid, the 15 ruler formats and an exact 30000/1001 timebase are in (R1); the navigation, selection, nudge, edge-trimming and zoom commands are in (R2). Event looping, empty events, subclips, attribute paste and the group commands are in (R3a). The event switches (Invert Phase, Normalize, Maintain Aspect Ratio, Reduce Interlace Flicker, resampling with frame blend and Optical Flow, Undersample rate), Channels, Stream and Quickfade Audio Edits are in (R3b). Video event velocity, freeze frame, Transition Progress, transitions on a lone fade-out, and video track Mute and Fade to Color envelopes are in (R4a). The audio of an A/V pair can follow its velocity (an option, off as in VEGAS), J / L shuttle and the Rate slider are heard, and audio events take a pitch change (R4b). Track groups (collapsible, with group Mute / Solo) and Hide are in (R5). Masks, all of VEGAS's compositing modes, parent/child compositing, the Compositors window, Exposure, spill suppression, 2D Shadow / Glow, 3D Track Motion and the Video Bus Track with motion blur are in (R7). Audio busses (0-26), assignable FX chains, track Output, pre/post sends with the multipurpose slider, the six Pan Types and per-track/bus meter data are in (R8a). The Mixing Console, live track/bus/master meters (peak, and VU as an option), Audio Bus Tracks with their envelope lanes, Dim and Downmix are in (R8b). Automation Settings (Off / Read / Write (Touch) / Write (Latch), Show Automation Controls), FX automation envelopes on audio tracks and busses (and video track FX keys as envelopes, VP23), audio event Volume / Pan / Mute envelopes and audio FX presets are in (R8c). Playback runs on cpal (or WASAPI exclusive) with a choice of device and buffer size, the playhead follows what is heard, and armed tracks and input busses monitor their input live (R9). A `.mnle` project is media, a nested timeline played and rendered through the engine, with a cycle guard (R6a); Create Nested Timeline, Open Nested / Open Parent Timeline and Edit Source Project work in the window, and nested events have thumbnails, waveforms and a Trimmer view made by the engine (R6b). Events line up by their sound (refusing weak matches), media timecode or date/time stamp, and Project Media lays out tracks by either (R17a). Multicamera editing works: Create Multicamera Track, the take grid in the Video Preview with takes chosen by click or number key (also while playing, each one undoable), Expand to Multiple Tracks, Edit Multicamera Audio with Video and Show Full Frame in External Monitor (R17b). Smart Split, command markers, Audio CD track regions and indexes (on their own bars, and in Edit Details), Open (Copy) in Audio Editor with reload on save, Rebuild Audio Peaks, event media markers, View › Event Length, the Metronome, the Credit Roll and Test Pattern generators and Shift+F10 are in (R18a). Adjustment Tracks and Adjustment Events, Insert Slideshow, Insert Time, Insert Audio Transition, Cut / Copy over a time selection and Paste Insert's split, Resize Generated Media and video track Set Default Track Properties are in (R18b), which finishes tier 2: no control waits on a batch of tiers 0-2 any more (test `no_control_waits_on_tiers_0_to_2`). What is still greyed belongs to later batches or the R57-R60 long tail.
-- **Preview is complete to the plan.** Scrubbing follows the cursor, seeks are frame-exact and reversed events show every frame (R20); the compositor runs on the GPU (R21a-c); hardware decoding and encoding are tested at startup and used where they pass and measure faster (R22); Build Dynamic RAM Preview, Selectively Prerender Video with Clean Up, and a disk cache for decoded frames of heavy sources are in (R23). Adjust Size and Quality for Optimal Playback, the measured frame rate and playback statistics, and the benchmark report `docs/PERFORMANCE.md` (written by `tools/bench.ps1`) are in (R19).
-- **Render has templates (R11).** 38 built-in delivery templates plus user templates, Customize Template (size, rate, field order, pixel aspect ratio, codec, rate control, pixel format, audio), letterbox or stretch, output rotation, chapters from markers, and a log per render; every built-in is rendered and checked with ffprobe. A render queue renders a snapshot of the project taken when each render is queued, so editing goes on (Render in the background, off as in VEGAS); Batch Render, Render Audio Tracks and Render to New Track are in, and Exit or an update asks before stopping a render (R12). Hardware encoders (NVENC, Quick Sync, AMF, Media Foundation) are tested at startup and offered when they pass (R22).
-- **Interchange is VEGAS-script import only.** OTIO, EDL, FCP XML, interchange report and a reverse path into VEGAS are all missing.
-- **Plug-ins:** there is no external hosting. The installed VEGAS has 7 OFX bundles (102 effects; 7 of them third-party HitFilm) and 11 DirectX audio plug-in DLLs. The VST3 folder is empty.
-- **Reliability gaps (closed by R42-R44):** schema version and migration, `.mnle.bak` on save, crash recovery, configurable autosave, a file logger and crash reports, the diagnostic report.
-- **Documentation (R52-R54, R56):** [REFERENCE_ANALYSIS.md](REFERENCE_ANALYSIS.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DEVELOPING.md](DEVELOPING.md), [LICENSES.md](LICENSES.md), `CONTRIBUTING.md`, the Code of Conduct, issue forms and the changelog are written. (R55) The public compatibility matrix is written from data ([COMPATIBILITY.md](COMPATIBILITY.md)). Still open: the format report (R37).
-- **The no-silent-placeholder rule holds (R0, DONE).** Every greyed menu row, toggle, combo, checkbox and inert toolbar button says on hover which batch builds it, or "not planned" for the R57-R60 long tail; Help > Unfinished Features lists them all, and two unit tests keep it that way.
+In short:
+- **Every batch R0-R56 is done**, and so are the extras of section 8 (the Dark theme, Overlays, Film Emulation, the music-video FX); AE-format hosting is experimental (A0-A5, A9). The rows that were still MISSING or PARTIAL with an arrow to a finished batch (command palette R47; OFX, scanning, discovery, enable/disable, error handling and crash containment R31-R35; high-resolution displays R48; the workspace split R50; the test media corpus R37) are DONE with their evidence.
+- **Two rows stay PARTIAL:** background media analysis (14.14: no loudness or scene analysis of imported media) and plug-in UI integration (10.24: no CLAP editor windows, no OFX overlays).
+- **Four rows depend on the owner** (1.8, 16.9, 16.18, 19.20): checks and exports in VEGAS, the minisign key and the code-signing certificate.
+- **Five rows are NOT FEASIBLE** with their deliverables shipped (section 6): native `.veg`, AAF, VST2, RAW video, CEA-608/708 captions.
+- The VEGAS long tail (R57-R60) stays greyed and labelled "Not planned" until the owner decides.
 
 ---
 
@@ -66,7 +96,7 @@ What matters most:
 | 1.5 | Research integration points, SDKs, plug-in standards, interop | DONE | (R52) [`docs/REFERENCE_ANALYSIS.md`](REFERENCE_ANALYSIS.md) sections 6-8: OFX with VEGAS's extensions, VST through `sfvstwrap`/`sfvstserver.exe`, DirectX audio, the .NET script API, the FileIO SDK, external control drivers, AAF, EDL, XML. |
 | 1.6 | Detailed reference document | DONE | (R52) [`docs/REFERENCE_ANALYSIS.md`](REFERENCE_ANALYSIS.md), with the UI spec for the interface. |
 | 1.7 | `REFERENCE_ANALYSIS.md` | DONE | (R52) [`docs/REFERENCE_ANALYSIS.md`](REFERENCE_ANALYSIS.md) |
-| 1.8 | Observe the installed app's real behaviour | PARTIAL | The UI spec measured the VP15 exe resources and pixels. (R55) The 10 behaviours still to confirm in VEGAS are listed in [COMPATIBILITY.md](COMPATIBILITY.md) with Milan's current behaviour and the question for each; all open until the owner checks them in VEGAS (VEGAS is never started by the developers). |
+| 1.8 | Observe the installed app's real behaviour | DEPENDS ON THE OWNER | The UI spec measured the VP15 exe resources and pixels (`docs/VEGAS_UI_SPEC.md`). (R55) The 10 behaviours still to confirm in VEGAS are listed in [COMPATIBILITY.md](COMPATIBILITY.md) with Milan's current behaviour and the question for each. Only the owner can check them: the developers never start VEGAS. |
 
 ### 2.2 Section 2: repository
 
@@ -74,7 +104,7 @@ What matters most:
 |---|---|---|---|
 | 2.1 | Public GitHub repository | DONE | knivesbatz/milan-pro; `crates/milan-updater/src/lib.rs:17` |
 | 2.2 | Distinctive name, checked | DONE | "Milan Pro". The name check is not recorded in docs (R53 notes it). |
-| 2.3 | Professional README | DONE | (R53) `README.md`: a harness screenshot, a feature status table for 0.8.0, system requirements, every document linked, the roadmap. |
+| 2.3 | Professional README | DONE | (R53) `README.md`: a harness screenshot, the feature status table (for 0.14 now), system requirements, every document linked, the roadmap (refreshed with this file's "What is left"). |
 | 2.4 | Project overview and feature roadmap | DONE | (R53) README "Roadmap" lists the open batches and links section 5 of this file, which is the roadmap. |
 | 2.5 | Installation instructions | DONE | `README.md` "Install (Windows)" |
 | 2.6 | Developer documentation | DONE | (R53) [`docs/DEVELOPING.md`](DEVELOPING.md): toolchain, FFmpeg, tests including `--ignored`, the harness variables, benches, licences, adding commands/dialogs/plug-ins, conventions, releases and versioning. |
@@ -88,7 +118,7 @@ What matters most:
 | 2.14 | Automated build workflows | DONE | `ci.yml` uploads `milan-pro.exe` as an artifact |
 | 2.15 | Release workflows | DONE | `.github/workflows/release.yml` (Inno Setup, FFmpeg fetch, SHA-256, draft-then-publish) |
 | 2.16 | Version tagging | DONE | `release.yml` triggers on `v*` and checks that the tag matches `Cargo.toml` |
-| 2.17 | Organized source tree | DONE | `src/{engine,ui,app}`, `installer/`, `tools/vegas/`, `docs/` |
+| 2.17 | Organized source tree | DONE | `src/` (the app: `ui/`, `app/`), `crates/milan-{core,engine,interchange,updater,plugin-host}` (R50), `plugins/milan-vhs` (the bundled VHS plug-in, its own workspace), `installer/`, `tools/` (with `tools/vegas/`), `docs/` |
 | 2.18 | Permissive licence after a dependency licence check, third-party restrictions documented | DONE | (R56) [`docs/LICENSES.md`](LICENSES.md), generated by `tools/licenses.ps1` from `Cargo.lock` (474 crates, none copyleft-only, none unknown), with FFmpeg's GPL v3 position, codec patents, OpenFX, VST3, CLAP, ASIO, camera SDKs, fonts and Inno Setup; `THIRD-PARTY-NOTICES.txt` in the installer. |
 | 2.19 | Keep the repository public | DONE | |
 | 2.20 | Regular meaningful commits | DONE | `git log` shows one commit per batch |
@@ -97,11 +127,11 @@ What matters most:
 
 | # | Requirement | Status | Evidence / what is missing |
 |---|---|---|---|
-| 3.1 | Rust for core functionality | DONE | 36k lines of Rust; FFmpeg only as child processes |
+| 3.1 | Rust for core functionality | DONE | About 127,000 lines of Rust in six crates (`src/`, `crates/`); FFmpeg only as child processes, plug-ins in their own host process |
 | 3.2 | FFmpeg for decode, encode, filters | DONE | `crates/milan-engine/src/vdecode.rs`, `crates/milan-engine/src/mix.rs`, `crates/milan-engine/src/render/mod.rs`, `crates/milan-engine/src/proc.rs` |
 | 3.3 | GStreamer evaluated | DONE | (R53) [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) 10.1: FFmpeg CLI against libav bindings and GStreamer. |
 | 3.4 | GPU-accelerated rendering and compositing | DONE | (R21a-c) `engine/gpu`: the compositor runs on the GPU through wgpu on Vulkan (`GpuCompositor`, a `composite::Compositor` beside `CpuCompositor`), for the preview and renders alike; draws, every blend mode, Track Motion, the video FX, transitions and generators in WGSL, bit-exact against the CPU on 3000 random plans and at three parameter sets per plug-in (the clock wipe within 1). A preview frame stays on the GPU (`Picture`, shown as an egui native texture); a render reads back. Preferences › Video › GPU acceleration of video processing: Automatic, Off or an adapter. |
-| 3.5 | Vulkan / Direct3D or another graphics API evaluated | DONE | (R21a) The UI paints through wgpu on Vulkan (eframe feature `wgpu`, the default; OpenGL where there is no Vulkan), and the compositor shares its device. Direct3D 12 was not taken: wgpu's dx12 backend would add gpu-allocator and its MIT/Apache tree, and VEGAS's own compositor runs on OpenCL/Vulkan-class hardware either way. Cargo feature `glow` keeps the OpenGL painter (the compositor then opens its own device). → R53 for the docs |
+| 3.5 | Vulkan / Direct3D or another graphics API evaluated | DONE | (R21a) The UI paints through wgpu on Vulkan (eframe feature `wgpu`, the default; OpenGL where there is no Vulkan), and the compositor shares its device. Direct3D 12 was not taken: wgpu's dx12 backend would add gpu-allocator and its MIT/Apache tree, and VEGAS's own compositor runs on OpenCL/Vulkan-class hardware either way. Cargo feature `glow` keeps the OpenGL painter (the compositor then opens its own device). The decision record is [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) 10.3 (R53). |
 | 3.6 | Hardware video decoding and encoding | DONE | (R22) `engine/hw.rs` capability table (timed d3d11va/cuda/qsv decodes, nvenc/qsv/amf/mf encodes, cached per FFmpeg and driver); Preferences › Video decode acceleration and encode device; hardware Render As templates that fall back to software with a note. |
 | 3.7 | Suitable GUI framework, evaluated | DONE | (R53) [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) 10.2: egui against Qt, Slint and iced. |
 | 3.8 | Professional audio engine | DONE | Streaming mixer (`engine/mix.rs`), (R8a) with busses, assignable FX chains and sends mixed in dependency order (`AudioPlan::buses`, `Mixer::block`) and per-node peak/RMS meters (`mix::Meter`); (R9) on cpal (WASAPI shared) or WASAPI exclusive with an output device choice, buffer size and latency-compensated playhead (`audio.rs`, `wasapi.rs`). R10a: multichannel: mono / stereo / 5.1 / 7.1 tracks and busses, a Stereo / 5.1 / 7.1 master (`AudioLayout`, `BusMode`, `mix::route`, `engine/surround.rs`); tests `a_5_1_source_plays_each_channel_to_its_position`, `surround_renders_match_ffmpeg`, `stereo_mix_is_bit_identical_to_the_pre_r10a_engine` |
@@ -118,7 +148,7 @@ What matters most:
 | 4.4 | Multitrack timeline | DONE | `ui/timeline/` |
 | 4.5 | Track controls | DONE | `ui/timeline/tracks.rs` (mute, solo, lock, FX, level/vol/pan, arm) |
 | 4.6 | Audio mixer | DONE | (R8b) Master Bus window (`ui/master_bus.rs`) with working Properties, Downmix, Dim and Mixing Console buttons; the Mixing Console window (`ui/mixer.rs`: strips for audio tracks, (R9) input busses, busses, assignable FX chains and the master, with Insert FX, Sends, I/O (input and output), VU Meters, Peak Meters and Faders regions); live meters in the track headers. |
-| 4.7 | Effects and transitions browser | DONE | `ui/choosers.rs` (search, categories, presets, animated transition thumbnails) |
+| 4.7 | Effects and transitions browser | DONE | `ui/choosers.rs` (search, categories, presets, animated transition thumbnails, FX Packages); OFX plug-ins' preset and package tiles are rendered in the background through the plug-in host and cached by plug-in, version, preset and sample (`engine/thumbs/hosted.rs`; tests `tile_key_follows_what_the_picture_depends_on`, `tiles_on_disk_round_trip_and_invalidate`, ignored `vhs_plugin_thumbnails_render_in_the_background_and_cache`) |
 | 4.8 | Video effects controls | DONE | `ui/fx_window.rs`, `ui/color_grading.rs`, `ui/keyframes.rs` |
 | 4.9 | Media properties | DONE | `ui/properties.rs` shows the basics; R45b: File Format Properties... lists every ffprobe format, stream, chapter and program field and tag in a tree, with Copy as Text (`ui/dialogs/file_props.rs`). |
 | 4.10 | Transport controls | DONE | `ui/transport.rs` |
@@ -135,8 +165,8 @@ What matters most:
 | 4.21 | Resizable and dockable panels | DONE | `ui/dock.rs`: dock columns and tab moves; (R13) docking areas on four sides in VP23 (one, above or below the timeline, in VP16: `dock::Area`, `chrome::areas`), each minimised on its own (F11, Alt+F11, Ctrl+Alt+F11, Ctrl+Shift+F11), Maximize Timeline, Collapse Track Headers, Next/Previous Window, Focus to Timeline, the ◂ ▸ tab overflow scroller, and the Display page's auto-hide, timeline-at-bottom (VP16) and tabs-at-top options; (R14) floating windows (`Dock::show_floating`, one egui viewport each; Undock, or drag a tab off the docking areas), dragging a tab to the main window's edge docks it in that area, a floating window moved over the dock docks under "Allow floating windows to dock" (Ctrl inverts it). Tests: `drop_targets`, `drag_tab_out_floats_it`, `floating_windows_open_close_dock_and_cycle`. |
 | 4.22 | Adjustable workspace layouts | DONE | User slots 0-9 (`settings.rs`, batch 11; 0.8.0's per-look slots carry over, `settings::migrate_look_keys`); (R13) the built-in VEGAS layouts Audio Mixing, Color Correction, Source Window and Timeline Top (`Dock::builtin`, decoded from VEGAS 15's `Standard Layouts`), Organize Layouts (`ui/dialogs/organize_layouts.rs`) and Reload Selected Layout. Tests: `builtin_layouts_open_the_vegas_panels`, `dock_commands_toggle_back`, `overflowing_tabs_scroll`. (R16b) Color Correction has VEGAS's Video Scopes column (539 px) between the group and Video Preview. |
 | 4.23 | Useful contextual menus | DONE | `ui/timeline/ctx.rs`, `ui/media_panel.rs` |
-| 4.24 | Searchable commands | MISSING | No command palette. → R47 |
-| 4.25 | Searchable effects | DONE | `ui/choosers.rs:85` search field |
+| 4.24 | Searchable commands | DONE | (R47) The command palette (`ui/palette.rs`, Ctrl+Alt+P, rebindable in Customize Keyboard): every command by its menu path, every plug-in the choosers offer, the saved layouts and the recent projects, ranked by fuzzy subsequence, with their shortcuts; rows that cannot run now are greyed and say why. Tests `ranking_puts_the_obvious_command_first`, `every_command_and_plugin_is_a_row`, `default_key_collides_with_nothing`, `enter_runs_the_top_row`. |
+| 4.25 | Searchable effects | DONE | `ui/choosers.rs` search field, over built-in and hosted plug-ins alike (`plugins::catalog`); (R47) the command palette lists every plug-in too |
 | 4.26 | Custom keyboard shortcuts | DONE | (R15) Options › Customize Keyboard: searchable command list named by menu path, key capture, "currently used by" with the key taken from the other command, Remove, Reset, [Default]; per-look keys in prefs override the table (`keymap::set_overrides`); keyboard maps saved, loaded and deleted as .ini files in %APPDATA%\MilanPro\Keyboard; menus and toolbar tooltips show the user's keys. Tests: `keymap::overrides_replace_defaults_and_clashes_are_found`, `customize_keys::rebind_conflict_and_reset`, `keyboard_maps_save_load_and_delete`, `menus::menu_shortcut_text_follows_the_overrides`. |
 | 4.27 | High-DPI display support | DONE | (R48) View › Interface Scale and Preferences › Display (Auto = Windows' scale, 100-200 %); bevels, rules and icon strokes are whole physical pixels on pixel edges (`theme::one`, `snap`; icons drawn on the physical grid), egui's anti-aliasing feather is off at 125/150/175 % so 1-point edges never blur, brand bitmaps are drawn at whole multiples of their pixels; dialogs fit the window and their pages scroll; the harness renders any scale (`MILAN_SCALE`, `MILAN_SHOT_SIZE`) and checks that text fits (`demo::overflow`). |
 | 4.28 | Proper multi-monitor support | DONE | (R14) Floating windows on any display, saved in layouts with their rect (physical pixels) and display, reopened on the primary display when theirs is gone (`ui/monitors.rs`: `EnumDisplayMonitors`, `place`); each window takes its own display's scaling and is placed in it (`monitors::settle`). Preview on External Monitor (Alt+Shift+4, Video Preview toolbar) full screen on the Preferences › Preview Device display (`App::show_external`, `preview::draw_external`). Tests: `layout_serde_round_trip_with_floating_windows`, `floating_window_on_a_removed_monitor_reopens_on_the_primary`, `external_monitor_frame_geometry`. Not checked by hand on two monitors or a 150 %/100 % mix yet (the harness never opens a window on a monitor). |
@@ -276,7 +306,7 @@ What matters most:
 | 7.51 | OpenEXR sequences | DONE | R38: an EXR sequence opens as one item like any still sequence; R40b: in float in a 32-bit floating point project (see 7.50). |
 | 7.52 | Image sequences | DONE | R38: a picked or dropped numbered still asks "Open still image sequence" (`ui/dialogs/sequence.rs`, the answer remembered); checked, the run from its lowest number to the first gap is one video item at the project rate read through image2 (`MediaItem::sequence`, `plan::source_input`). `image_sequence_e2e`: 48 PNGs at 24 fps last 2.0 s, the 10th frame is file 0010, the gap stops the run, and a PNG sequence render gives each file back pixel for pixel. Archive Project copies every frame. |
 | 7.53 | Other production image formats (DPX, TGA, PSD, HDR, JPEG 2000) | DONE | R38: DPX, JPEG 2000, Radiance HDR (tone-mapped), DNG, SVG (offline with the reason when FFmpeg lacks librsvg) and JPEG XL join TGA and PSD in `IMAGE_EXTS`; each FFmpeg can write is decoded in `image_sequence_e2e`. |
-| 7.54 | Subtitles | DONE | R39 (`interchange/subtitles.rs`, `ui/dialogs/subtitles.rs`): Insert › Subtitles from File... reads SRT, WebVTT and ASS / SSA into Titles & Text events (the Subtitle preset, or the ASS styles: font, size, colours, outline, shadow, alignment, margins, `{\anN}`) on a new top track or a chosen one, at the file's times or from the cursor; Insert › Subtitles from Regions; File › Export › Subtitles... writes a track's Titles & Text events as SRT or WebVTT; Render As burns them in (they are video) and can also write an SRT / WebVTT file beside the render or embed a soft stream (`mov_text` in MP4 / MOV, SubRip in MKV, WebVTT in WebM), with the burn-in optional. Tests `srt_round_trip`, `webvtt_reads_and_writes`, `ass_imports_with_styles_mapped`, `srt_import_then_export_is_exact`, `subtitles_render_as_a_sidecar_and_a_soft_stream` (ignored, FFmpeg) |
+| 7.54 | Subtitles | DONE | R39 (`engine/subtitles.rs`, `ui/dialogs/subtitles.rs`): Insert › Subtitles from File... reads SRT, WebVTT and ASS / SSA into Titles & Text events (the Subtitle preset, or the ASS styles: font, size, colours, outline, shadow, alignment, margins, `{\anN}`) on a new top track or a chosen one, at the file's times or from the cursor; Insert › Subtitles from Regions; File › Export › Subtitles... writes a track's Titles & Text events as SRT or WebVTT; Render As burns them in (they are video) and can also write an SRT / WebVTT file beside the render or embed a soft stream (`mov_text` in MP4 / MOV, SubRip in MKV, WebVTT in WebM), with the burn-in optional. Tests `srt_round_trip`, `webvtt_reads_and_writes`, `ass_imports_with_styles_mapped`, `srt_import_then_export_is_exact`, `subtitles_render_as_a_sidecar_and_a_soft_stream` (ignored, FFmpeg) |
 | 7.55 | Closed captions | NOT FEASIBLE | CEA-608/708: the bundled FFmpeg has no CEA-608/708 encoder, and its decoder finds them only in a video stream's side data (A53), which Milan Pro's decode does not keep. Import › Closed Captioning says so; captions are made as subtitles (7.54) and delivered as SRT / WebVTT sidecars or soft streams |
 | 7.56 | Alpha channels | DONE | `has_alpha` probe and premultiply (`media.rs:131`, `vdecode.rs`) |
 | 7.57 | High bit-depth footage | DONE | R40b: a 32-bit floating point project decodes 10-bit and wider sources at 16 bits (`rgba64le`) and float ones in float, composes in float and renders 16 bits to the encoder: a 10-bit source round-trips through a 10-bit render within 1 code value (`ten_bit_source_round_trips_through_a_ten_bit_render`). An 8-bit project is as before. |
@@ -294,8 +324,8 @@ What matters most:
 | # | Requirement | Status | Evidence / what is missing |
 |---|---|---|---|
 | 8.1 | Native `.veg` projects | NOT FEASIBLE | Undocumented, version-specific binary chunk format with no public parser (`FEATURE_PLAN.md:1811`). Deliverables, all done: the script route both ways (`tools/vegas/Export to Milan Pro.cs` R25, `Import from Milan Pro.cs` R26), the `.veg` media scan (`interchange/vegas.rs::scan_veg`) and the research note `docs/research/VEG_FORMAT.md` (R27: no sample `.veg` exists on this machine; the recommendation is the script route). |
-| 8.2 | Project metadata | DONE | `VegasExport.name`, `project` (`interchange.rs:13-37`) |
-| 8.3 | Media references | DONE | Including offline items with warnings (`interchange.rs:226-236`) |
+| 8.2 | Project metadata | DONE | `VegasExport.name`, `project` (`VProject`, `crates/milan-interchange/src/vegas.rs`) |
+| 8.3 | Media references | DONE | Including offline items with warnings ("Media offline: ... (file not found)"; test `import_reads_both_kinds_of_file`, `crates/milan-interchange/src/lib.rs`) |
 | 8.4 | Track organization | DONE | |
 | 8.5 | Video events | DONE | |
 | 8.6 | Audio events | DONE | |
@@ -339,30 +369,30 @@ What matters most:
 | 10.7 | Documented host interfaces | DONE | (R52) [`docs/REFERENCE_ANALYSIS.md`](REFERENCE_ANALYSIS.md) sections 6 and 7. |
 | 10.8 | Plug-in dependencies | DONE | (R52, R33c) [`docs/REFERENCE_ANALYSIS.md`](REFERENCE_ANALYSIS.md) section 6.1 (proDAD Mercalli for Stabilize, the HitFilm licence folder, VEGAS's private suites), tested in `docs/compat/ofx-vegas15.md`. |
 | 10.9 | Research the actual plug-in standards VEGAS 15 uses | DONE | (R52) [`docs/REFERENCE_ANALYSIS.md`](REFERENCE_ANALYSIS.md) section 6; `FEATURE_PLAN.md:1813` corrected. |
-| 10.10 | OpenFX | MISSING | → R33a-c |
+| 10.10 | OpenFX | DONE | (R33a-c) An OpenFX 1.4 host in `milan-plugin-host.exe` (`crates/milan-plugin-host/src/{ofx,suites,host}.rs`) and its client (`engine/ofx`): Filter, General, Transition and Generator contexts at 8-bit, 16-bit, half and float; every parameter a keyframable `ParamSpec`; the FX window laid out as the plug-in defines it, push buttons run in the host; preview and render through one path; a bundle's presets as tiles; the bundled VHS plug-in runs on it. Tests `parameters_map_both_ways`, `layout_follows_pages_groups_and_state`, ignored `describe_through_the_host`, `invert_matches_the_builtin_invert`, `transition_and_generator_render_through_the_host`, `render_matches_preview_with_ofx_plugins`, `vhs_plugin_matches_its_own_cpu_output`. Its limits (temporal access, interacts, GPU suites) are in "What is left". |
 | 10.11 | VST2 | NOT FEASIBLE | Steinberg stopped licensing the VST2 SDK (2018); new hosts cannot get a licence, and clean-room headers carry legal risk. Deliverable: stated in COMPATIBILITY.md with the VST3/CLAP alternative (R55, done). |
 | 10.12 | VST3 | DONE | (R34a-b) `engine/aplug`, `crates/milan-plugin-host/src/vst3.rs`: scan (IPluginFactory, moduleinfo.json cross-check), IComponent/IAudioProcessor at 48 kHz float with 1024-frame blocks, IEditController parameters as `ParamSpec`s with keyframes and automation, program lists, latency → PDC in the mixer, tail, IPlugView editor windows, `.vstpreset`. Tests `aplug::tests::*`. |
 | 10.13 | Other documented standards (CLAP, DirectX/DMO) | DONE | (R35) CLAP effects through the same host (`clap.rs`: params, state, latency, tail, process; no editor yet). DX/DMO: investigated in the isolated host and not pursued (`docs/compat/dx-audio.md`). |
-| 10.14 | Modular plug-in hosting architecture | PARTIAL | One registry for built-ins (`engine/plugins.rs`). `Fx.plugin` ids are open to an `ofx:` prefix. No external sources. → R31, R32 |
-| 10.15 | Plug-in scanning | MISSING | → R31 |
-| 10.16 | Plug-in discovery | MISSING | → R31 |
-| 10.17 | Plug-in categorization | PARTIAL | Built-ins have categories (`choosers.rs`). → R31 |
-| 10.18 | Plug-in search | PARTIAL | Built-ins only. → R31 |
-| 10.19 | Plug-in enable/disable | MISSING | → R31 |
+| 10.14 | Modular plug-in hosting architecture | DONE | (R31, R32, R50) One registry (`milan-core` `plugins`) for the built-ins and the hosted sources, which publish into it (`plugins::set_hosted`: OFX and AE-format effects from `engine/ofx`, VST3 and CLAP from `engine/aplug`); every external plug-in runs in `milan-plugin-host.exe` (`crates/milan-plugin-host`: one process per binary, a named-pipe protocol in `engine/ofx/proto.rs`, frames in shared memory). |
+| 10.15 | Plug-in scanning | DONE | (R31, R34a, R35) `engine/ofx/scan.rs`: the bundled `OFX Plugins` folder, `C:\Program Files\Common Files\OFX\Plugins`, `OFX_PLUGIN_PATH`, the user's folders, and the VST3 and CLAP folders; each binary is described in a probe host under a watchdog and cached by path, size and modification time in `%LOCALAPPDATA%\MilanPro\plugins.json`. Tests `folders_standard_env_and_users`, `the_bundled_folder_is_searched_first`, `scan_cache_invalidates_on_mtime_change`, `finds_vst3_and_clap_modules_and_reads_moduleinfo`. |
+| 10.16 | Plug-in discovery | DONE | (R31) What a scan finds is registered (`ofx::set_registry`, `aplug::set_registry`) and offered in the Transitions, Video FX and Media Generators windows, the FX window and Insert FX; Plug-In Manager › Folders › Add Folder... adds a folder and Rescan reads them again (`ui/plugin_manager.rs`, test `lists_and_draws`; ignored `vhs_plugin_describes_through_the_host`). |
+| 10.17 | Plug-in categorization | DONE | Built-ins on the choosers' category chips; an OFX plug-in under its own grouping on Third Party, a bundled one on Creative (`ofx::leak_info_with`); the Plug-In Manager's tree by kind and vendor (R31, R34a). |
+| 10.18 | Plug-in search | DONE | The choosers' search covers built-in and hosted plug-ins alike (`plugins::catalog`); the Plug-In Manager searches by name and vendor; the command palette lists every plug-in (R47, `every_command_and_plugin_is_a_row`). |
+| 10.19 | Plug-in enable/disable | DONE | (R31) A check box per plug-in in the Plug-In Manager (`OfxPrefs::disabled`, `ui/plugin_manager.rs`): a plug-in turned off leaves the choosers, and its instances are bypassed with their settings kept and labelled "(off)" (`ofx::label`, `ofx::bypassed_because`); VST3 and CLAP alike (ignored `vst3_and_clap_modules_are_scanned`), AE-format effects too (`engine/aex/tests.rs`). |
 | 10.20 | Plug-in compatibility reporting | DONE | (R31) the Plug-In Manager's per-plug-in status and reason; (R55) the matrix in [COMPATIBILITY.md](COMPATIBILITY.md) and the reports in `docs/compat/`. |
-| 10.21 | Plug-in error handling | MISSING | No external plug-ins to fail yet. → R32 |
-| 10.22 | Plug-in presets | PARTIAL | Video FX presets work; (R8c) audio FX presets too: built-in ones for each audio plug-in and user presets saved and loaded in the FX window (test `audio_preset_round_trips`); (R34b) `.vstpreset` load and save for VST3 effects (`aplug::preset`, test `preset_round_trip_restores_parameters`). OFX presets are missing. |
+| 10.21 | Plug-in error handling | DONE | (R32) A plug-in that fails to load, describe or render, reports an error, crashes, hangs (the render watchdog, `client::RENDER_TIMEOUT_MS`) or panics is bypassed for the session with a status-bar message and its reason in the FX window and the Plug-In Manager; its settings stay in the project and Rescan tries it again (`ofx::fail`, `ofx::bypassed_because`, `engine/aplug`). Ignored tests `crash_and_hang_are_contained` (OFX, and VST3/CLAP in `aplug::tests`) and `a_panicking_host_is_reported`. |
+| 10.22 | Plug-in presets | DONE | Video FX presets; (R8c) audio FX presets: built-in ones for each audio plug-in and user presets saved and loaded in the FX window (test `audio_preset_round_trips`); (R34b) `.vstpreset` load and save for VST3 effects (`aplug::preset`, ignored `preset_round_trip_restores_parameters`); OFX: the presets a bundle carries (`Contents\Resources\<identifier>.presets.json`, `scan::bundle_presets`; VHS's seven, ignored `vhs_plugin_describes_through_the_host`) as tiles after Default, and user presets saved in the FX window for any plug-in. |
 | 10.23 | Effect chains | DONE | `Vec<Fx>` on event, track, output, master and media; FX window (`ui/fx_window.rs`) |
-| 10.24 | Plug-in UI integration | PARTIAL | The generic parameter grid for every plug-in; (R34b) a VST3 plug-in's own editor (IPlugView) in a host-owned window from the FX window's Show plug-in UI, resizable, its edits written to the project (automation while recording). CLAP editors are left. |
+| 10.24 | Plug-in UI integration | PARTIAL | The generic parameter grid for every plug-in, laid out as an OFX plug-in defines it (pages, groups, push buttons: R33a); (R34b) a VST3 plug-in's own editor (IPlugView) in a host-owned window from the FX window's Show plug-in UI, resizable, its edits written to the project (automation while recording). Missing: CLAP editor windows (the host notes a CLAP GUI, `has_editor`, but opens no window) and OFX overlays and custom interacts (the interact suite is a stub). |
 | 10.25 | Compatibility matrix (native / standard / adapter / unsupported / investigate) | DONE | (R55) [COMPATIBILITY.md](COMPATIBILITY.md), 183 rows, each with one of the five statuses, written by `interchange::compat_matrix` (check: `compatibility_matrix_is_current`). |
-| 10.26 | No fake compatibility claims | DONE | Nothing claims external plug-in support |
-| 10.27 | A plug-in crash must not bring down the editor | PARTIAL | FFmpeg runs out of process (`proc.rs` Job Object). A plug-in host process is still to be built. → R32 |
+| 10.26 | No fake compatibility claims | DONE | Each claim of external plug-in support rests on a test or a report: the matrix in [COMPATIBILITY.md](COMPATIBILITY.md) is generated and checked (`compatibility_matrix_is_current`), the VEGAS 15 OFX bundles are reported as not running (`docs/compat/ofx-vegas15.md`), AE-format effects are labelled experimental with their caveat (A0-A9). |
+| 10.27 | A plug-in crash must not bring down the editor | DONE | (R32) Every plug-in runs in `milan-plugin-host.exe`, one process per binary, started through `proc::spawn` in the Job Object with no console and no crash dialog, under a watchdog; a crash, hang or panic ends that host only, the plug-in is bypassed with a message and the editor goes on (ignored `crash_and_hang_are_contained` for OFX and for VST3/CLAP, `a_panicking_host_is_reported`). FFmpeg runs out of process too (`proc.rs`). |
 
 ### 2.11 Section 10: effects, transitions and compositing
 
 | # | Requirement | Status | Evidence / what is missing |
 |---|---|---|---|
-| 11.1 | Video effects | DONE | 15 built-in FX (`engine/vfx.rs`, `plugins.rs`) |
+| 11.1 | Video effects | DONE | 49 built-in video FX: 17 core (`engine/vfx.rs`), 31 music-video FX (`engine/mvfx/`) and Film Emulation (`engine/film/`); OFX video FX through the plug-in host (VHS is bundled) |
 | 11.2 | Audio effects | DONE | EQ, compressor, gate, limiter, reverb, delay (`engine/afx.rs`) |
 | 11.3 | Color correction | DONE | `milan.fx.color_corrector`, Levels, HSL |
 | 11.4 | Color grading | DONE | `ui/color_grading.rs` (lift/gamma/gain, curves, .cube LUTs); (R16b) the Video Scopes window (`engine/scopes.rs`, `ui/scopes.rs`: VEGAS's Vectorscope with the 75 % targets, Waveform (Luminance / Composite, IRE), Histogram (Luminance, R, G, B, Alpha, Luminance/R/G/B, Lightness/a/b, with Mean and Std Dev), RGB Parade and their combinations; Settings 7.5 IRE Setup and Studio RGB; Update Scopes while Playing) and, in the Video Preview, Split-Screen View (FX Bypassed / Clipboard, a drawn or half region) and the Isolate channel overlays. Tests: `white_peaks_at_100_ire_and_255`, `colour_bars_land_on_the_vectorscope_targets`, `histogram_counts`, `throttle_allows_ten_a_second`, `split_regions_follow_the_rotation`, `fx_bypassed_plan_has_no_video_fx`. |
@@ -384,10 +414,10 @@ What matters most:
 | 11.20 | Compositing | DONE | `engine/composite.rs` |
 | 11.21 | Motion effects | DONE | R7: Track Motion 2D Shadow and 2D Glow, 3D Source Alpha (Z position, X / Y rotation; camera one frame width away, an estimate), Parent Motion, Video Bus Track Motion Blur Amount and Video Supersampling envelopes with Project Properties › Motion blur type, Bypass Motion Blur (`plan::blur_samples`, `worker::frame`). |
 | 11.22 | Keyframe animation | DONE | `engine/keyframes.rs`, `ui/keyframes.rs` |
-| 11.23 | Transitions | DONE | 8 transitions (`milan.tr.*`) |
+| 11.23 | Transitions | DONE | 27 built-in transitions: 8 core (`milan.tr.*`, `engine/transition.rs`) and 19 music-video transitions (`engine/mvfx/`); OFX transitions through the plug-in host |
 | 11.24 | Generators | DONE | Solid, gradient, checkerboard, noise and text; Credit Roll and Test Pattern (R18a, `engine/generate.rs`). |
 | 11.25 | Non-destructive | DONE | |
-| 11.26 | Applied to clips, tracks and project | DONE | Event, track and Video Output FX. Media FX (FX on a file in Project Media) is greyed (`media_panel.rs:174`). → R57 |
+| 11.26 | Applied to clips, tracks and project | DONE | Event, track and Video Output FX. Media FX (FX on a file in Project Media) is greyed (`ui/media_panel.rs`, `NotPlanned("R57")`). → R57 |
 | 11.27 | Parameter keyframes | DONE | |
 | 11.28 | Editable effect chains | DONE | |
 
@@ -423,7 +453,7 @@ What matters most:
 | 13.1 | Dedicated rendering engine | DONE | `engine/render.rs` (same plan, compositor and mixer as preview) |
 | 13.2 | Render presets | DONE | R11: `render::Template` (serde), 38 built-ins in `render::BUILTIN`, user templates in the preferences; `encoder_argv_for_every_template` |
 | 13.3 | Custom resolutions | DONE | R11: Customize Template › Frame size (the project's or any 16-8192), letterboxed or stretched (`render::fit`), turned by Output rotation; `interlace_rotation_and_letterbox_filters`; letterbox, stretch and rotation checked in `render_templates_e2e` |
-| 13.4 | Custom frame rates | DONE | R11: the plan is compiled at the template's rate (`engine/render.rs::encode`); interlaced output composes one frame per field and weaves them; a 30p project rendered at 29.97i in `render_templates_e2e` |
+| 13.4 | Custom frame rates | DONE | R11: the plan is compiled at the template's rate (`encode` in `engine/render/mod.rs`); interlaced output composes one frame per field and weaves them; a 30p project rendered at 29.97i in `render_templates_e2e` |
 | 13.5 | Custom bitrates | DONE | R11: constant quality / VBR (average, maximum) / CBR per codec (`Template::video_args`); audio bit rates per codec |
 | 13.6 | Audio export configuration | DONE | R11: audio codec, bit rate, sample rate (the project's or fixed, raised or capped to what the codec takes: `pick_rate`), mono or stereo, bit depth (`Template::audio_args`). Multichannel → 13.11 |
 | 13.7 | Codec selection | DONE | R11: Customize Template › Format and Codec (`render::CONTAINERS`, `VCODECS`, `ACODECS`); combinations a format cannot hold are refused (`Template::check`: VP9 in MOV) |
@@ -437,7 +467,7 @@ What matters most:
 | 13.15 | Estimated completion | DONE | `j.eta()` |
 | 13.16 | Cancellation | DONE | `j.cancel()`; `.partial` deleted |
 | 13.17 | Failure recovery | DONE | A failed render cleans up its temp files and shows the FFmpeg error tail. R12: Retry re-renders a failed, cancelled or interrupted job from its snapshot; a job rendering when Milan Pro crashed comes back Interrupted, waiting jobs resume at the next start (`RenderQueue::load`) |
-| 13.18 | Export logs | DONE | R11: every render writes `%LOCALAPPDATA%\MilanPro\logs\render\<date>-<time>-<n> <file>.log` (command, FFmpeg version, timings, frames, status, all FFmpeg output; `engine/render.rs::write_log`); Show log in the dialog |
+| 13.18 | Export logs | DONE | R11: every render writes `%LOCALAPPDATA%\MilanPro\logs\render\<date>-<time>-<n> <file>.log` (command, FFmpeg version, timings, frames, status, all FFmpeg output; `write_log` in `engine/render/mod.rs`); Show log in the dialog |
 | 13.19 | Configurable presets for common delivery formats | DONE | R11: YouTube 1080p/2160p, Vimeo, Web 720p, Social Vertical, ProRes 422 HQ/4444 (alpha), DNxHR LB/SQ/HQ/HQX/444, CineForm, FFV1 MKV archive, VP9/VP8 WebM, AV1, MPEG-2 TS/PS, AVI MJPEG, PNG/TIFF/EXR/DPX sequences, FLAC, ALAC, AAC, Opus, Vorbis, AC-3, E-AC-3, AIFF; user templates saved and deleted in Customize Template |
 | 13.20 | Background rendering while editing continues | DONE | R12: Render Options › Render in the background (off by default, as VEGAS's progress dialog is modal) and Add to Render Queue: the dialog closes, the status bar shows the progress with Cancel, and the render is of the snapshot taken when it was queued, so edits never reach it (`queue_persists_and_marks_interrupted_jobs`, `render_queue_e2e`) |
 | 13.21 | Renderer reproduces timeline FX, transitions, compositing, audio | DONE | One `plan::compile` for preview and render |
@@ -446,7 +476,7 @@ What matters most:
 
 | # | Requirement | Status | Evidence / what is missing |
 |---|---|---|---|
-| 14.1 | Media browser | DONE | `ui/explorer.rs`. Its preview buttons are inert with labels (`explorer.rs:168-171`) → R57 |
+| 14.1 | Media browser | DONE | `ui/explorer.rs`. Its preview buttons are inert with labels (`ui/explorer.rs`, `NotPlanned("R57")`) → R57 |
 | 14.2 | Project media bin | DONE | `ui/media_panel.rs` |
 | 14.3 | Folder organization | DONE | R45a: Custom Bins (nested; drag media or bins onto a bin; an item in several bins; Remove from Current Bin) and Smart Bins (saved queries) in `Project::bins` (`library.rs`), with VEGAS's bin tree menu (Create New Bin, Save as Bin, Save as Smart Bin, Delete, Rename, Edit Search). Undoable. |
 | 14.4 | Tags | DONE | R45a: `MediaItem::tags`, edited with the item menu's Media Tags...; Tagged Media lists every tag with its count; the list background's Media Tags shows them under the tiles; a Tags column in Details. |
@@ -459,7 +489,7 @@ What matters most:
 | 14.11 | Duplicate media detection | DONE | Same path, and R45b: on Import Media the worker compares each new file with the pool by size, then SHA-256 of its size and first and last 4 MB (`library::fingerprint`); a match asks "Use Existing / Add Anyway". |
 | 14.12 | Media properties | DONE | See 4.9 |
 | 14.13 | Import progress | DONE | R45b: "Importing 3 of 40" in the status bar with Cancel (the files read so far are added), for imports and drops (`media::Progress`). |
-| 14.14 | Background media analysis | PARTIAL | Probe, thumbnails, peaks and (R45b) the duplicate fingerprint on the import worker. No loudness or scene analysis. → R57 |
+| 14.14 | Background media analysis | PARTIAL | Probe, thumbnails, peaks and (R45b) the duplicate fingerprint on the import worker. Missing: loudness and scene analysis of imported media (loudness is measured only while playing or rendering, R16c; scene detection is in the R57 long tail). → R57 |
 | 14.15 | Large libraries without slowing the editor | DONE | R45a: the shown items are evaluated only when the history, pool, node or search change, and the list, details and thumbnail views draw only the rows on screen. Bench `large_library_frame_time_stays_under_4ms` (10,000 items). |
 | 14.16 | Drag-and-drop importing | DONE | From Windows, Explorer and Project Media (`app/drop.rs`) |
 
@@ -488,24 +518,24 @@ What matters most:
 
 | # | Requirement | Status | Evidence / what is missing |
 |---|---|---|---|
-| 16.1 | GitHub Releases as source | DONE | `updater.rs:17` |
-| 16.2 | Automatic update check | DONE | `app.rs:172-174` (5 s after start) |
+| 16.1 | GitHub Releases as source | DONE | `crates/milan-updater/src/lib.rs` (`API`, `API_LIST`: the repository's releases) |
+| 16.2 | Automatic update check | DONE | `MeridianApp::new` (`app.rs`): 5 s after start when Preferences › Update's automatic check is on (never in the harness) |
 | 16.3 | Manual update check | DONE | Help > Check for Updates |
-| 16.4 | Display current version | DONE | `dialogs/update.rs:47` |
+| 16.4 | Display current version | DONE | `ui/dialogs/update.rs` (`update_window`) |
 | 16.5 | Display available version | DONE | |
 | 16.6 | Release notes | DONE | |
 | 16.7 | Download progress | DONE | `State::Downloading` |
-| 16.8 | Update verification | DONE | SHA-256 against the API digest or the `.sha256` asset (`updater.rs:72-83, 255-270`); re-hashed before launch (`updater.rs:278`) |
-| 16.9 | Signed release artifacts where practical | PARTIAL | R46: `release.yml` signs the `.sha256` with minisign when the `MINISIGN_SECRET_KEY` secret exists and uploads the `.minisig`; the app verifies it with `updater::MINISIGN_PUBLIC_KEY` (empty until the maintainer generates the key pair, SECURITY.md; then SHA-256 only, said in the dialog). Authenticode: `signtool` steps gated on the certificate secrets; certificate pending (user action) |
+| 16.8 | Update verification | DONE | SHA-256 against the API digest or the `.sha256` asset (`updater::{parse_digest, parse_sha_file, verified_hash}`, hashed while downloading by `copy_hashed`); re-hashed before launch (`open_hashed`) |
+| 16.9 | Signed release artifacts where practical | DEPENDS ON THE OWNER | R46: built, and waiting on the owner. `release.yml` signs the `.sha256` with minisign when the `MINISIGN_SECRET_KEY` secret exists and uploads the `.minisig`; the app verifies it with `updater::MINISIGN_PUBLIC_KEY`, empty in this tree until the owner generates the key pair (SECURITY.md; until then SHA-256 only, said in the dialog). Authenticode: the `signtool` step is gated on the certificate secrets; the certificate is the owner's to obtain. |
 | 16.10 | Integrity verification | DONE | |
 | 16.11 | Safe installation | DONE | Silent Inno Setup waits on the `MilanProRunning` mutex; a failed or aborted Setup brings the old Milan Pro back (`DeinitializeSetup`). R46: the relaunch passes `--after-update` and a version that fails to start twice offers the roll back |
 | 16.12 | Rollback / recovery from failed updates | DONE | R46: with "Keep the previous version's installer" on, the current version's installer is fetched from its own release before an update (verified like an update) into `%LOCALAPPDATA%\MilanPro\updates\previous\` with its `.sha256`; Help › Roll Back to Previous Version runs it silently (`updater::{keep_current, rollback_target}`); `updates\starting.json` counts the starts after an update and the third try offers the roll back (`start_marker`, cleared by the first frame) |
 | 16.13 | Update settings | DONE | R46: Preferences › Update: channel, auto-check, skipped version with Clear, keep previous version; the log and crash-report options (R44) share the page |
 | 16.14 | Stable and optional preview channels | DONE | R46: `updater::Channel`: Stable reads `/releases/latest`; Preview reads `/releases` and takes pre-releases and pre-release tags (`Version` orders them as semver does); `release.yml` publishes a `-` tag as a pre-release |
-| 16.15 | Updates cannot corrupt an open project | DONE | Install goes through the save prompt (`commands.rs:1345-1349`) |
+| 16.15 | Updates cannot corrupt an open project | DONE | "Install and restart" exits through the save prompt and starts the installer after it (`MeridianApp::install_on_exit`, `app/commands.rs`) |
 | 16.16 | Updates cannot interrupt an ongoing export | DONE | R12: Install and restart (and Exit, and closing the window) while a render runs or waits asks first (`ui/render_queue.rs::guard`): an update only waits for the queue to finish or is not installed now; Exit may also cancel the renders or keep them for the next start (`exit_and_update_guards`). R46's recording guard is separate |
 | 16.17 | Separate, maintainable component | DONE | R50: the `milan-updater` crate (`crates/milan-updater/src/lib.rs`), with its own tests; it depends on `milan-core` alone |
-| 16.18 | Never install unverified packages | PARTIAL | Hash-verified always; authenticated by minisign once the key is compiled in (16.9). A release whose signature is missing or wrong is then refused, and the API digest is no longer trusted alone |
+| 16.18 | Never install unverified packages | DEPENDS ON THE OWNER | Hash-verified always (16.8); authenticated once the owner's minisign public key is compiled in (16.9): a release whose signature is missing or wrong is then refused (`updater::verified_hash`), and the API digest is no longer trusted alone. |
 | 16.19 | Best implementation researched for this framework and deployment | DONE | `README.md` "Updates", `FEATURE_PLAN.md` batch 18 |
 
 ### 2.17 Section 16: performance and hardware
@@ -520,36 +550,36 @@ What matters most:
 | 17.6 | Memory management | DONE | Byte-capped LRU caches (`engine/cache.rs`), decoder cap of 8 |
 | 17.7 | Cache management | DONE | (R23) Preferences › Video: Dynamic RAM Preview max (MB), the disk frame cache's size with Clear, the prerendered files folder; Clear Dynamic RAM Preview and Clean Up Prerendered Video (all or inactive files). The source and composite caches keep their fixed sizes (192 and 256 MB). |
 | 17.8 | SSD storage (cache/prerender location) | DONE | (R23) The prerendered files folder is a preference (each project gets a folder of its own inside it; Project Properties shows the project's), the disk frame cache lives under `%LOCALAPPDATA%\MilanPro\framecache`. (R49) The temporary files folder is a preference too (TMP and TEMP for Milan Pro and FFmpeg, from the next start), with the free space shown. |
-| 17.9 | High-resolution displays | PARTIAL | Preview Auto size fits the window. Not verified at 4K/200%. → R48 |
+| 17.9 | High-resolution displays | DONE | (R48) View › Interface Scale and Preferences › Display (Auto, 100-200 %); chrome and icons on whole physical pixels at fractional scales; dialogs that fit the window; the harness renders at any scale and window size (`MILAN_SCALE`, `MILAN_SHOT_SIZE=3840x2160` for 4K at 200 %) and checks that text fits (ignored `harness_fits_at_every_scale`; `chrome_pixels_are_whole_physical_pixels`). See 4.27. |
 | 17.10 | Multiple monitors | DONE | R14: floating windows and the external preview on any display (see 4.28) |
 | 17.11 | High-refresh-rate displays | DONE | (R48) Paused, nothing repaints unasked: the window title was sent every frame, and every viewport command asks for another frame, so the idle window painted at the display's refresh rate (144 frames a second at 144 Hz); now it is sent when it changes. The harness's `MILAN_IDLE_CHECK` counts the frames of 2 idle seconds (test `paused_preview_paints_no_extra_frames`). Playback still paints each display refresh, as it must to move the cursor. |
 | 17.12 | High-DPI scaling | DONE | (R48) See 4.27. |
 | 17.13 | Direct3D / Vulkan / vendor acceleration paths | DONE | (R22) d3d11va, cuda and qsv are tested and chosen explicitly (Preferences › Video); `auto` only until the table is built. |
 | 17.14 | No assumption that every machine has the same acceleration | DONE | `hw_failed` fallback (`FEATURE_PLAN.md` 1.3 vdecode) |
 | 17.15 | Fallback paths for unsupported hardware | DONE | CPU compositor; software decode fallback |
-| 17.16 | Usable without a powerful GPU | DONE | Everything is CPU today |
+| 17.16 | Usable without a powerful GPU | DONE | Every GPU path has a CPU one: the CPU compositor (GPU acceleration Off, or no Vulkan adapter), software decoding and encoding (R21a, R22) |
 
 ### 2.18 Sections 17 and 18: architecture, standards and testing
 
 | # | Requirement | Status | Evidence / what is missing |
 |---|---|---|---|
-| 18.1 | Modular application with separated concerns | PARTIAL | UI, timeline (`edit.rs`), media (`media.rs`), decode/encode (`engine/vdecode.rs`, `mix.rs`, `render.rs`), preview (`engine/worker.rs`), audio, effects (`engine/vfx.rs`, `afx.rs`), serialization, interchange, settings and updater are separate modules. There is no plug-in host module yet, and the media browser is UI-only. → R31, R32 |
+| 18.1 | Modular application with separated concerns | DONE | (R50) Six crates: `milan-core` (project, edit, history, library, the plug-in registry), `milan-engine` (plan, decode, composite, GPU, mix, render, the plug-in clients; it builds without egui), `milan-interchange`, `milan-updater`, `milan-plugin-host` (the plug-in host process) and the app (UI, settings, logger, harness); [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) section 2. |
 | 18.2 | Rust workspace with independently testable modules | DONE | R50: a workspace of six crates (`milan-core`, `milan-engine`, `milan-interchange`, `milan-updater`, `milan-plugin-host`, the app `milan-pro`), each with its own tests (`cargo test -p <crate>`); the engine builds without eframe/egui |
 | 18.3 | Timeline not coupled to one codec library or rendering API | DONE | `trait Sources`, `compose()` frame-in/frame-out, FFmpeg behind `vdecode`/`mix` |
 | 18.4 | Meaningful error handling | DONE | `anyhow` plus user-facing messages throughout |
 | 18.5 | Logging | DONE | R44: see 15.11 |
-| 18.6 | Automated tests | DONE | 319 unit tests |
+| 18.6 | Automated tests | DONE | 881 tests in the workspace (`cargo test --workspace -- --list`), 114 of them `#[ignore]` (FFmpeg, GPU, plug-in host, harness and benchmark runs) |
 | 18.7 | Integration tests | DONE | R51: CI's `ignored` job fetches FFmpeg and runs the `#[ignore]` end-to-end tests that need nothing else (the GPU, audio-device, live-network, VEGAS-install, third-party plug-in and benchmark tests are skipped by name, listed in the workflow) |
 | 18.8 | Performance tests | DONE | R19: the benches run through `tools/bench.ps1` into `docs/PERFORMANCE.md`; R51: CI runs it weekly and keeps `PERFORMANCE.md` as an artifact |
-| 18.9 | Memory-safety-conscious design | DONE | `unsafe` only in `windows-sys` calls (`main.rs`, `proc.rs`) |
+| 18.9 | Memory-safety-conscious design | DONE | `unsafe` only at FFI boundaries: Windows API calls (`proc.rs`, `wasapi.rs`, `ui/monitors.rs`, the logger, diagnostics), the frame memory shared with the plug-in host (`ofx/client.rs`), Film Emulation's thread pool (`film/pool.rs`) and, for the most part, the plug-in ABIs in `crates/milan-plugin-host` (OFX, AE-format, VST3, CLAP, DMO), which run in their own process |
 | 18.10 | Documentation | DONE | (R52, R53, R54, R55, R56) Reference analysis, architecture, developer guide, community files, licences and the compatibility matrix are written. |
 | 18.11 | Dependency licensing review | DONE | (R56) [`docs/LICENSES.md`](LICENSES.md); `tools/licenses.ps1 -Check` fails when it is stale. |
 | 18.12 | CI builds | DONE | |
 | 18.13 | Code formatting and linting | DONE | R51: `rustfmt.toml` (the measured style), `clippy.toml`, `deny.toml`; CI checks `cargo fmt`, `cargo clippy -D warnings` (both painters) and `cargo deny`, and that an unformatted file fails |
 | 18.14 | No placeholder implementations disguised as complete | DONE | R0: the unlit track meters and every greyed Project Properties combo say on hover that they are not available yet and which batch builds them. |
 | 18.15 | Never leave non-functional controls without marking them unfinished | DONE | R0: `menus::Why` on every greyed row, combo, checkbox and inert button; Help > Unfinished Features (`ui/dialogs/unfinished.rs`); tests `every_greyed_command_says_why` and `every_reason_names_a_batch_of_remaining_md` (`ui/menus.rs`). |
-| 19.1 | Test media import | PARTIAL | `media.rs` unit tests; real files only in ignored tests → R37 |
-| 19.2 | Test media decoding | PARTIAL | `vdecode.rs` ignored tests → R37 |
+| 19.1 | Test media import | DONE | (R37) The ignored `format_corpus_e2e` (`crates/milan-engine/src/formats_e2e.rs`, run by `tools/make-test-media.ps1`) imports each of the 35 corpus files; `unsupported_codec_is_an_offline_item`; `media.rs` unit tests |
+| 19.2 | Test media decoding | DONE | (R37) `format_corpus_e2e` checks frame 0 and the middle frame of every corpus file against the SMPTE bars through the engine's decoder and mixes 1 s of its audio; `vdecode.rs` ignored tests |
 | 19.3 | Test playback | DONE | R19: playback benches at 1-4 layers, with scopes, the multicam grid and through the Video Preview with adaptive quality (`worker.rs`, `engine/mod.rs`), run by `tools/bench.ps1`; `engine_show_and_play`, `jump_cut_plays_exact_frames` |
 | 19.4 | Test audio synchronization | DONE | Mixer clock unit tests; (R9) the latency-compensation test with a fake timestamp; (R19) every playback bench measures how far each frame shown is behind the audio clock (p50 / p95 / max in `docs/PERFORMANCE.md`) |
 | 19.5 | Test timeline editing | DONE | `edit.rs` tests |
@@ -565,28 +595,28 @@ What matters most:
 | 19.15 | Test rendering | DONE | `render_e2e` and the other render tests (`crates/milan-engine/src/render/mod.rs`) run in CI's `ignored` job (R51) |
 | 19.16 | Test hardware acceleration | DONE | (R22) `hw_capability_table` (ignored: the probe on this machine) and `render_with_hardware_encoder`; parser and choice unit tests on captured output. |
 | 19.17 | Test recovery after crashes | DONE | R43: `autosave::tests::crash_recovery_e2e` (ignored): the app runs off-screen, autosaves, is killed by pid, and the next start lists the project and screenshots the dialog; unit tests for the stale-marker check, rotation and the unsaved copy |
-| 19.18 | Legally usable test media collection (resolutions, rates, codecs, containers, bit depths, audio configs) | MISSING | → R37 |
+| 19.18 | Legally usable test media collection (resolutions, rates, codecs, containers, bit depths, audio configs) | DONE | (R37) Generated from FFmpeg's lavfi sources, so free to use: 35 files (H.264 8/10-bit 4:2:0/4:2:2, HEVC 8/10 with 2160p, AV1, VP8, VP9, MPEG-1/2/4, XDCAM HD422 and DNxHD in MXF, ProRes 422/4444 alpha, DNxHR, CineForm, MJPEG, Theora, FFV1 and more; 23.976 to 59.94 and 29.97i; WAV 16/24/32f, AIFF, MP3, AAC, FLAC, ALAC, Vorbis, Opus, WMA, AC-3 5.1, E-AC-3 7.1, DTS 5.1; mono to 7.1) into `MILAN_TESTMEDIA` by `tools/make-test-media.ps1`; results in [`docs/FORMAT_SUPPORT.md`](FORMAT_SUPPORT.md) |
 | 19.19 | Automated tests for serialization and timeline accuracy | DONE | `project.rs`, `plan.rs`, `edit.rs` |
-| 19.20 | VEGAS example projects; exact VEGAS versions and capabilities tested | PARTIAL | (R55) Tested-versions table (VEGAS Pro 15.0 Build 177, script format version 2, Milan 0.10.0) and 11 example exports in `tests/vegas/` with expected results (`vegas_examples::every_example_imports_as_expected`). The examples are written by hand to the script's schema, not exported from VEGAS: exports from the owner's VEGAS are still to come. |
+| 19.20 | VEGAS example projects; exact VEGAS versions and capabilities tested | DEPENDS ON THE OWNER | (R55) The tested-versions table (VEGAS Pro 15.0 Build 177, script format version 2) and 11 example exports in `tests/vegas/` with expected results (`vegas_examples::every_example_imports_as_expected`). The examples are written by hand to the script's schema: real exports from the owner's VEGAS, and one run of `Import from Milan Pro.cs` in VEGAS (R26), are the owner's to make. |
 
 ### 2.19 Final deliverables (roll-up, not counted)
 
 | Deliverable | Status | Blocking batches |
 |---|---|---|
 | Public GitHub repository | DONE | |
-| Fully functional Rust desktop editor | PARTIAL | R1-R12 |
+| Fully functional Rust desktop editor | DONE | (R1-R12 DONE) |
 | VEGAS-inspired refined interface | DONE (minus greyed items of later batches, all labelled) | (R13, R14, R15, R16a, R16b, R16c, R17a, R17b, R18a, R18b DONE) |
 | Real multitrack timeline engine | DONE | |
 | Responsive preview player | DONE | (R19-R23) |
-| Comprehensive media format support | PARTIAL | R37-R41, R10 |
-| Professional audio editing system | PARTIAL | R8-R10 |
+| Comprehensive media format support | DONE (RAW and CEA-608/708 NOT FEASIBLE, section 6) | (R37-R41, R10a-c DONE) |
+| Professional audio editing system | DONE | (R8a-c, R9, R10a-c DONE) |
 | Professional rendering engine | DONE | (R11, R12, R22) |
 | Modular effects and transitions system | DONE | Masks in R7 |
-| Plug-in compatibility architecture | MISSING | R31-R35 |
+| Plug-in compatibility architecture | DONE (CLAP editors and OFX temporal access open: What is left) | (R31-R35 DONE; AE-format A0-A5, A9 experimental) |
 | VEGAS project import/interchange | DONE | R25, R26, R27, R28, R29, R30 |
-| Automatic GitHub updater | DONE | R46 (minisign key and certificate pending) |
+| Automatic GitHub updater | DONE (minisign key and certificate: the owner's) | R46 |
 | Windows installer | DONE | |
-| Automated tests | DONE | R51 for CI coverage |
+| Automated tests | DONE | (R51 DONE) |
 | Complete technical documentation | DONE | R52, R53, R54, R55, R56 |
 | Public compatibility matrix | DONE | R55: [COMPATIBILITY.md](COMPATIBILITY.md) |
 | Development roadmap | DONE | this file (section 5), linked from the README roadmap (R53) |
@@ -1714,6 +1744,8 @@ No product code unless the research finds a stable, documented structure. If it 
 
 ### R28: OpenTimelineIO and EDL import/export (L)
 
+**Status: DONE.** `crates/milan-interchange/src/otio.rs` (OpenTimelineIO, Milan's own data under `metadata["milan"]`, lossless both ways) and `edl.rs` (CMX 3600 with dissolves, M2 speed lines, reel names from file names and drop / non-drop timecode), on File › Import and File › Export; the tests in 19.14 (round trips, hand-written fixtures, goldens at 25 and 29.97 DF, a Resolve-style EDL). Details in [`docs/INTERCHANGE.md`](INTERCHANGE.md).
+
 **Scope**
 - OTIO: hand-written serde structs for `Timeline.1`, `Stack.1`, `Track.1`, `Clip.2`, `Gap.1`, `Transition.1`, `Marker.2`, `ExternalReference.1`, `MissingReference.1`, `RationalTime.1`, `TimeRange.1`, `LinearTimeWarp.1`, `FreezeFrame.1`. Milan-specific data goes under `metadata["milan"]`, so a Milan→OTIO→Milan round-trip is lossless.
 - EDL: CMX3600 import/export (V and A1/A2 tracks, cuts, dissolves `D`, M2 speed lines, reel names from file names with a `* FROM CLIP NAME:` comment, drop/non-drop).
@@ -2144,6 +2176,8 @@ No product code unless the research finds a stable, documented structure. If it 
 
 ### R47: Command palette (S-M)
 
+**Status: DONE.** `ui/palette.rs` as designed below; the default key is Ctrl+Alt+P, checked against the keymap by `default_key_collides_with_nothing`. Tests: `ranking_puts_the_obvious_command_first`, `every_command_and_plugin_is_a_row`, `enter_runs_the_top_row`.
+
 **Scope**
 - A searchable command palette over every `Command` (name from `keymap::TABLE` plus menu labels with `&` stripped), plug-ins, layouts and recent projects.
 - Fuzzy subsequence match with ranking.
@@ -2240,7 +2274,7 @@ Each crate gets its own tests. `egui` types in the engine (`ColorImage`, `Color3
 
 ### R51: CI quality gates (M)
 
-**Status: DONE (CI not yet run).** `rustfmt.toml` (measured: `max_width = 150`, `use_small_heuristics = "Max"`, imports
+**Status: DONE** (CI has run since; the first run's fixes are commit d15fbed). `rustfmt.toml` (measured: `max_width = 150`, `use_small_heuristics = "Max"`, imports
 in their written order) and one `cargo fmt --all` commit; `clippy.toml` and `rust-version = "1.85"`, with
 `cargo clippy --workspace --all-targets -- -D warnings` clean for both painters (what clippy found is in the commit
 messages: fixed where it was a real simplification, allowed with a one-line reason where the code is right, behaviour
@@ -2378,7 +2412,7 @@ These are VEGAS menu items, not requirements of the brief. The brief only requir
 ## 7. Release gate
 
 Do not tag a release until all of the following hold:
-1. Every row in section 2 is DONE, or NOT FEASIBLE with its deliverable merged.
+1. Every row in section 2 is DONE, or NOT FEASIBLE with its deliverable merged; a row that DEPENDS ON THE OWNER is closed by the owner's action (section "What is left").
 2. R0's test proves no greyed control lacks a reason, and R57-R60 items each have a recorded build or "not planned" decision from the user.
 3. CI (R51) is green with fmt, clippy, deny, unit tests and the FFmpeg-backed integration tests. PERFORMANCE.md (R19) shows the 4×1080p gate (< 1% drops) and scrub p95 < 150 ms on proxies.
 4. FORMAT_SUPPORT.md, COMPATIBILITY.md, INTERCHANGE.md, LICENSING.md, REFERENCE_ANALYSIS.md and ARCHITECTURE.md exist and are linked from README.
