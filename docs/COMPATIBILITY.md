@@ -35,11 +35,11 @@ Each row has exactly one status, in its own column:
 | Status | VEGAS Pro 15 OFX plug-ins | Named in VEGAS 15's Vfx1.xml but not in its binary | VEGAS DirectX audio plug-ins | VEGAS legacy video plug-ins | Third-party and test plug-ins, and interfaces | All |
 |---|---|---|---|---|---|---|
 | Native equivalent | 43 | 13 | 0 | 0 | 0 | 56 |
-| Standard interface | 0 | 0 | 0 | 0 | 24 | 24 |
+| Standard interface | 0 | 0 | 0 | 0 | 25 | 25 |
 | Adapter | 0 | 0 | 16 | 0 | 0 | 16 |
 | Unsupported | 36 | 16 | 22 | 7 | 2 | 83 |
 | Needs investigation | 0 | 0 | 1 | 0 | 3 | 4 |
-| **Rows** | 79 | 29 | 39 | 7 | 29 | 183 |
+| **Rows** | 79 | 29 | 39 | 7 | 30 | 184 |
 
 #### VEGAS Pro 15 OFX plug-ins (installed bundles) (79)
 
@@ -223,12 +223,13 @@ The pre-OFX generation, one row per DLL (the effects inside are not listed by an
 | VEGAS Video Plug-In Pack | `vfx1.dll` |  |  |  | VEGAS-private plug-in interface from before OFX, with no SDK; licensed with VEGAS |  |  |
 | VEGAS Video Plugins | `vidpcore.dll` |  |  |  | VEGAS-private plug-in interface from before OFX, with no SDK; licensed with VEGAS |  |  |
 
-#### Third-party and test plug-ins, and interfaces (29)
+#### Third-party and test plug-ins, and interfaces (30)
 
 **Only Milan Pro's own test plug-ins have been run.** They are written against Milan Pro's own reading of each interface, so they prove the hosts consistent with themselves, not that every third-party plug-in works. No third-party OFX, VST3, CLAP or AE-format plug-in has been run yet; those named below are candidates. The tests marked `#[ignore]` in the source need the built plug-in host: `cargo build --release`, then `cargo test --release -p milan-engine -- --ignored --test-threads=1 ofx:: aplug:: aex::`.
 
 | Plug-in | Where | Native equivalent | Standard interface | Adapter | Unsupported (reason) | Needs investigation | Tests |
 |---|---|---|---|---|---|---|---|
+| Milan VHS (org.milanpro.vhs) | plugins/milan-vhs (bundled with Milan Pro; a separate GPL-2.0-only program) |  | OFX: Bundled: installed in OFX Plugins beside MilanPro.exe and searched first; Filter, 8-bit and float, 40 parameters in 6 groups, presets from its bundle; a frame through the host equals the plug-in's own CPU output and a render equals the preview |  |  |  | `engine::ofx::scan::tests::the_bundled_folder_is_searched_first`<br>`engine::ofx::vhs_tests::vhs_plugin_describes_through_the_host`<br>`engine::ofx::vhs_tests::vhs_plugin_matches_its_own_cpu_output`<br>`engine::ofx::vhs_tests::vhs_plugin_render_matches_preview` |
 | Milan Test Invert (com.meridiannle.test.invert) | tools/ofx-test-plugin (Milan's own) |  | OFX: Filter; 8-bit and float; matches the built-in Invert |  |  |  | `engine::ofx::tests::describe_through_the_host`<br>`engine::ofx::tests::invert_matches_the_builtin_invert`<br>`engine::ofx::tests::render_matches_preview_with_ofx_plugins` |
 | Milan Test Gain (com.meridiannle.test.gain) | tools/ofx-test-plugin (Milan's own) |  | OFX: Filter with a keyframed parameter read at the frame's time |  |  |  | `engine::ofx::tests::gain_is_keyframed_at_t` |
 | Milan Test Crash (com.meridiannle.test.crash) | tools/ofx-test-plugin (Milan's own) |  | OFX: Crashes in render on purpose: the host process dies, the FX is bypassed with a message |  |  |  | `engine::ofx::tests::crash_and_hang_are_contained` |
@@ -260,6 +261,22 @@ The pre-OFX generation, one row per DLL (the effects inside are not listed by an
 | any DirectX audio plug-in | interface |  |  |  | DirectX (DMO): Investigated, not pursued (docs/compat/dx-audio.md): deprecated format whose only interesting plug-ins are VEGAS's own |  |  |
 
 <!-- compat-matrix:end -->
+
+### Bundled plug-ins
+
+Milan Pro installs one OFX plug-in with itself, in `OFX Plugins` beside `MilanPro.exe`, which it searches before the
+standard OFX folder (a plug-in found twice runs from there):
+
+| Plug-in | Identifier | Licence | Source | Tested by |
+|---|---|---|---|---|
+| VHS (Milan VHS 1.0): NTSC composite and VHS tape emulation, a Rust port of ntscqt | `org.milanpro.vhs`, stored as `ofx:org.milanpro.vhs@1` | GPL-2.0-only: a separate program, not part of Milan Pro (MIT); see `docs/LICENSES.md` | `plugins/milan-vhs`, and in the install's `OFX Plugins\Milan VHS.ofx.bundle\Contents\Source` | its own tests (`cargo test` in `plugins/milan-vhs`: determinism, fixed-frame hashes, resolution independence, ringing) and the row above |
+
+It is on by default; the Plug-In Manager marks it as bundled with its licence, and can turn it off (projects that
+use it keep it, bypassed). Its presets come from its bundle (`Contents\Resources\org.milanpro.vhs.presets.json`; Milan
+Pro reads `<identifier>.presets.json` there for any OFX bundle). Milan Pro's own effect of the same purpose is
+**VHS (Classic)** (`milan.fx.vhs`, MIT), unchanged; the Camcorder 2003 FX Package stays on it, because a package that
+names a missing plug-in is left out of the Video FX window altogether (`mvfx::packages::builtins`) and the bundled
+plug-in can be turned off or be absent (a development build without it).
 
 ### VST2, DirectX and ASIO
 

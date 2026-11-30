@@ -8,6 +8,19 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **VHS** (bundled OFX plug-in): NTSC composite and VHS tape emulation, a Rust port of ntscqt (JargeZ/ntscqt, from
+  zhuker/ntsc, a rewrite of joncampbell123/composite-video-simulator): every ntscqt parameter (composite preemphasis and
+  chroma lowpass, ringing with its ring pattern or frequency noise, colour bleed, video and chroma noise, chroma phase
+  noise and loss, tape speed SP / LP / EP, sharpening, chroma vertical blend, S-Video out, head switching, edge wave,
+  subcarrier and scanline phase), a date stamp and a Seed; ntscqt's four templates (Noisy S-Video, Clean S-Video,
+  Rental Tape, Noisy Composite) and Camcorder 2003, Clean Tape and Worn Tape as presets. It works at ntscqt's 600-line
+  height whatever the project's size and takes its noise from the Seed and the frame number, so preview, seeking, RAM
+  preview, prerender and render agree. It is a separate **GPL-2.0-only** program (Milan VHS, `plugins/milan-vhs`), not
+  part of Milan Pro: the installer puts it in `OFX Plugins` beside `MilanPro.exe` with its licence and complete source,
+  and Milan Pro runs it in its plug-in host like any OFX plug-in (`docs/LICENSES.md`).
+- OFX: Milan Pro searches the `OFX Plugins` folder beside `MilanPro.exe` first (the Plug-In Manager marks what it finds
+  there as bundled, with its licence), and shows presets an OFX bundle carries in
+  `Contents\Resources\<identifier>.presets.json` as preset tiles.
 - **Film Emulation:** a spectral film simulation in Video FX > Film, ported from the Fotufilm engine (fotufilm.com):
   47 film stocks (one preset each) exposed through their spectral sensitivities, developed with their curves, DIR
   couplers, grain and halation, and printed on Ektacolor Edge paper, Vision 2383 or ETERNA-CP print film, viewed
@@ -15,6 +28,8 @@ the minor number for feature releases, the patch number for fixes.
   in the install's `film-profiles` folder under CC BY-SA 4.0.
 
 ### Changed
+- Milan Pro's own VHS effect is now called **VHS (Classic)** (same effect, same id: projects, presets and the
+  Camcorder 2003 FX Package are unchanged); "VHS" is the bundled plug-in.
 - Internal: the code is a Cargo workspace of six crates (core model, engine, interchange, updater, plug-in host, app); the engine builds without the UI (R50).
 - Internal: CI checks formatting (rustfmt), clippy, licences and advisories (cargo-deny), the FFmpeg end-to-end tests
   and the Rust 1.85 build, and runs the benchmarks weekly (R51).

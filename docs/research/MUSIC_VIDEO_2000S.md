@@ -269,7 +269,7 @@ and say so.
 | Film burns | [63] | new FX and transition: Film Burn, procedural |
 | Letterbox (2.35 / 1.85) | [27][41][46] | new FX: Letterbox (Crop's "Letterbox 2.39:1" preset also exists) |
 | CRT / broadcast TV | [36][58] | new FX: TV Simulator (VEGAS) |
-| VHS / camcorder | [18][36] | new FX: VHS (chroma bleed, scan lines, tracking noise, line jitter, date stamp) |
+| VHS / camcorder | [18][36] | new FX: VHS (Classic) (chroma bleed, scan lines, tracking noise, line jitter, date stamp); and VHS, a bundled OFX plug-in (Milan VHS, a separate GPL-2.0 program in `plugins/milan-vhs`): a Rust port of ntscqt's NTSC composite / VHS emulation, with colour bleed, ringing, chroma and luma noise, head switching, edge wave, tape speeds and a date stamp, and ntscqt's templates as presets |
 | Webcam low-fi | [46][47] | new FX: Webcam; FX Package "Webcam 2007" |
 | Noise | [L1] | new FX: Add Noise (VEGAS) |
 | Posterize | [49] | new FX: Posterize |
@@ -332,7 +332,7 @@ applies one in a step (drag or double-click, like any FX), and saves the user's 
 | Pop-Punk Cross Process | Cross Process (Pop-Punk Cross Process), Soft Contrast (Soft Moderate Contrast), Film Grain (16mm) | A |
 | Silver Smoke Mono | Black and White, Bleach Bypass (Silver Retention), Film Effects (Circa 1980), Glow (White Soft Glow) | A |
 | Super 8 Memory | Film Effects (Super 8 Memory), Film Grain (Super 8), Light Leak, Vignette (Strong) | A, B |
-| Camcorder 2003 | VHS (Camcorder 2003), Add Noise | A, B |
+| Camcorder 2003 | VHS (Classic) (Camcorder 2003), Add Noise | A, B |
 | Webcam 2007 | Webcam (Webcam 2007), Stutter (Step Print), Add Noise | B |
 | Datamosh 2009 | Datamosh (Datamosh 2009), Glitch (Light), RGB Split | B |
 | Crunk Bling Glow | HSL Adjust (Saturate), Glow (Crunk Bling Glow), Starburst (Bling) | B |

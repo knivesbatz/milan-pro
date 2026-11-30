@@ -11,6 +11,32 @@ only direct dependencies are `clap-sys` and `vst3`, listed below) and the VEGAS 
 (`LICENSE`). Contributions are accepted under the same terms (`CONTRIBUTING.md`). "VEGAS" is a trademark of its
 owner; Milan Pro is not affiliated with or endorsed by VEGAS Creative Software or Sony.
 
+The bundled OFX plug-in in `plugins/milan-vhs` (Milan VHS) is not part of Milan Pro and not MIT: see the next section.
+
+\\\ Milan VHS, the bundled OFX plug-in (GPL-2.0-only, a separate program)
+
+Milan Pro's installer also ships **Milan VHS** (OFX identifier `org.milanpro.vhs`, shown as "VHS" in the Video FX
+window), an NTSC composite and VHS tape emulation. It is a **separate program under the GNU General Public License,
+version 2 only**, distributed alongside Milan Pro (mere aggregation on one distribution medium, GPL-2.0 section 2); its
+licence does not extend to Milan Pro, and Milan Pro's MIT licence does not cover it. It is its own Cargo workspace
+(`plugins/milan-vhs`, with no dependencies), its own binary (`OFX Plugins\Milan VHS.ofx.bundle\Contents\Win64\Milan
+VHS.ofx` in the install folder), and it runs in Milan Pro's plug-in host process through the OpenFX interface like any
+third-party OFX plug-in; none of its code is in `crates/` or `src/`, and Milan Pro works without it (its own MIT effect,
+"VHS (Classic)", is unchanged).
+
+Provenance: **joncampbell123/composite-video-simulator** (https://github.com/joncampbell123/composite-video-simulator,
+C++; no licence file in 2019, a GPL-2.0 `LICENSE` since 2026-05-14) -> **zhuker/ntsc** (https://github.com/zhuker/ntsc,
+"a python3.6 rewrite" of it, labelled Apache-2.0) -> **JargeZ/ntscqt** (https://github.com/JargeZ/ntscqt, labelled
+Apache-2.0) -> the Rust port by the Milan Pro contributors. As a rewrite of GPL-2.0 code it is distributed under that
+licence. Every source file carries `SPDX-License-Identifier: GPL-2.0-only` and this chain, except `src/ofx.rs` (Milan
+Pro's own OpenFX declarations, MIT, copied). To verify: the FSF considers Apache-2.0 incompatible with GPL-2.0; whether
+zhuker/ntsc's and ntscqt's own changes are under Apache-2.0 or the GPL is a question for their authors (the ported code
+of theirs is `src/ntsc.rs`, `src/ntsc_ring.rs` and the templates in `src/params.rs`).
+
+Source (GPL-2.0 section 3(a)): the installer puts the plug-in's complete corresponding source, `plugins/milan-vhs`
+without its `target` folder, in `OFX Plugins\Milan VHS.ofx.bundle\Contents\Source`, and its licence text in
+`Contents\LICENSE.txt`; `plugins/milan-vhs/README.md` says how to build it. It is also in this repository.
+
 ### How the acceptance check works
 
 `cargo deny` is not part of the toolchain this project pins (it is a separate install), so the licence check is
@@ -163,4 +189,5 @@ Milan Pro is not affiliated with or endorsed by them, by Fotufilm or by MUAStudi
 `MilanPro.exe` and `milan-plugin-host.exe` (MIT, built from this repository with the crates above), `LICENSE.txt`
 (this project's MIT licence), `THIRD-PARTY-NOTICES.txt` (this file's plain-text form with the licence texts), the FFmpeg programs, DLLs and
 their licence, readme and source files, the VEGAS export scripts, and the Film Emulation film profiles in
-`film-profiles` (CC BY-SA 4.0, with their `LICENSE` and `NOTICE.txt`). Nothing else.
+`film-profiles` (CC BY-SA 4.0, with their `LICENSE` and `NOTICE.txt`), and, as a separate GPL-2.0-only program, the
+Milan VHS OFX plug-in in `OFX Plugins\Milan VHS.ofx.bundle` with its licence and complete source. Nothing else.
