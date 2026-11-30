@@ -472,6 +472,8 @@ pub fn rtf_plain(s: &str) -> Option<(String, Option<String>)> {
         (!name.is_empty()).then(|| name.to_string())
     });
     let (mut out, mut depth, mut skip_depth) = (String::new(), 1i32, None::<i32>);
+    // The high half of a `\u` surrogate pair, waiting for its low half.
+    let mut high: Option<u16> = None;
     let chars: Vec<char> = body.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -523,9 +525,19 @@ pub fn rtf_plain(s: &str) -> Option<(String, Option<String>)> {
                         i += 1;
                     }
                     if word == "u" {
-                        // \uN? is the character N with a fallback character after it (\uc1).
-                        if let Some(c) = num.parse::<i32>().ok().and_then(|n| char::from_u32(n.rem_euclid(65536) as u32)) {
-                            if skip_depth.is_none() {
+                        // \uN? is the UTF-16 unit N with a fallback character after it (\uc1); a character past
+                        // U+FFFF is a surrogate pair of them.
+                        if let Ok(n) = num.parse::<i32>() {
+                            let u = n.rem_euclid(65536) as u16;
+                            let c = match (high.take(), u) {
+                                (_, 0xD800..=0xDBFF) => {
+                                    high = Some(u);
+                                    None
+                                }
+                                (Some(h), 0xDC00..=0xDFFF) => char::decode_utf16([h, u]).next().and_then(Result::ok),
+                                _ => char::from_u32(u as u32),
+                            };
+                            if let Some(c) = c.filter(|_| skip_depth.is_none()) {
                                 out.push(c);
                             }
                         }

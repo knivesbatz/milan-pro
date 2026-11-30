@@ -26,6 +26,8 @@ the minor number for feature releases, the patch number for fixes.
   out, since they end a cue in both formats.
 - VEGAS import: curly quotes, dashes, the euro sign and the like in Titles & Text no longer become invisible control
   characters (their RTF escapes are read as Windows-1252).
+- VEGAS export and import: emoji and characters past U+7FFF in Titles & Text are written as RTF's signed UTF-16 units
+  (surrogate pairs past U+FFFF) and read back whole, instead of turning into other characters.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

@@ -451,7 +451,12 @@ fn rtf(text: &str, font: &str) -> String {
             '\n' => body.push_str("\\par\n"),
             '\r' => {}
             c if (c as u32) < 128 => body.push(c),
-            c => body.push_str(&format!("\\u{}?", c as u32 as i32)),
+            // `\uN` takes a signed 16-bit UTF-16 unit: a surrogate pair past U+FFFF, negative past U+7FFF.
+            c => {
+                for u in c.encode_utf16(&mut [0; 2]) {
+                    body.push_str(&format!("\\u{}?", *u as i16));
+                }
+            }
         }
     }
     format!("{{\\rtf1\\ansi\\ansicpg1252\\deff0{{\\fonttbl{{\\f0\\fnil\\fcharset0 {font};}}}}\n\\viewkind4\\uc1\\pard\\f0\\fs96 {body}\\par\n}}")
@@ -767,5 +772,15 @@ pub(crate) mod tests {
             rtf("Hi {x}\nthere", "Georgia").contains("\\fcharset0 Georgia;") && rtf("Hi {x}\nthere", "Georgia").contains("Hi \\{x\\}\\par\nthere")
         );
         assert_eq!(rtf_plain(&rtf("Hi {x}\nthere é", "Georgia")).unwrap(), ("Hi {x}\nthere é".to_string(), Some("Georgia".to_string())));
+    }
+
+    /// RTF's `\uN` is a signed 16-bit UTF-16 unit: characters past U+7FFF are written negative and those past U+FFFF
+    /// (emoji) as a surrogate pair, which the reader joins again.
+    #[test]
+    fn title_text_beyond_the_basic_plane_round_trips() {
+        let text = "Hi \u{1F600} \u{4E2D}\u{FF01}";
+        let r = rtf(text, "Arial");
+        assert!(r.contains("\\u-10179?\\u-8704?") && r.contains("\\u20013?\\u-255?"), "{r}");
+        assert_eq!(rtf_plain(&r).unwrap().0, text);
     }
 }
