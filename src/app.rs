@@ -641,6 +641,10 @@ impl MeridianApp {
         // R43: autosave and session markers run outside the harness, or in it when MILAN_APPDATA points them at a test folder.
         app.rel.autosave = !launch.demo || std::env::var_os("MILAN_APPDATA").is_some_and(|d| !d.is_empty());
         app.autosave.force_first = app.rel.autosave && app.shot.is_some() && std::env::var_os("MILAN_AUTOSAVE_NOW").is_some();
+        // OFX plug-ins' chooser tiles are kept in %LOCALAPPDATA%\MilanPro\thumbs; the harness keeps them in memory only,
+        // unless MILAN_APPDATA points at a test folder.
+        let own_files = !(launch.demo || app.shot.is_some()) || std::env::var_os("MILAN_APPDATA").is_some_and(|d| !d.is_empty());
+        crate::engine::thumbs::hosted::set_disk(own_files.then(milan_core::local_root).flatten().map(|d| d.join("thumbs")));
         if app.rel.autosave {
             app.offer_recovery();
             app.offer_crash_report();
@@ -1477,6 +1481,8 @@ impl eframe::App for MeridianApp {
             let busy = self.preview.busy() || self.trimmer.busy() || self.waves.pending() || self.thumbs.pending() || self.overlays.lib.busy();
             // R23: a RAM preview build or a prerender in progress.
             let busy = busy || crate::engine::ram_status().building.is_some() || self.prerender.as_ref().is_some_and(|d| d.running());
+            // OFX plug-ins' chooser tiles on their way from the plug-in host.
+            let busy = busy || crate::engine::thumbs::hosted::pending() > 0;
             shot.tick(ctx, busy || self.env_dialog || self.scrub > 0);
         }
     }

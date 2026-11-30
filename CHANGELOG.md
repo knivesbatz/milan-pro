@@ -7,6 +7,12 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+### Added
+- Choosers: OFX plug-ins' preset tiles (VHS's eight presets among them) and FX Package tiles with OFX FX in them
+  (Camcorder 2003) show the real effect, rendered in the background through the plug-in host at tile size and kept in
+  `%LOCALAPPDATA%\MilanPro\thumbs` by plug-in, version, preset and sample; a tile shows the plain sample, with three
+  small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
+
 ## 0.14.0
 
 ### Added

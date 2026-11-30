@@ -1,6 +1,6 @@
 //! Transitions / Video FX / Media Generators plug-in choosers (§5.6), built from the plug-in registry: search, category
 //! chips and rows, preset tiles (built-in and user presets) with thumbnails rendered by
-//! the engine, and the description strip. A tile drags onto an event, a track header or the preview; a double-click
+//! the engine (an OFX plug-in's in the background through its host, `thumbs::hosted`), and the description strip. A tile drags onto an event, a track header or the preview; a double-click
 //! asks the app to apply it to the selection.
 use eframe::egui::*;
 use std::collections::HashMap;
@@ -19,6 +19,9 @@ const PACKAGES: usize = 10;
 const THUMBS_PER_FRAME: usize = 4;
 /// Transitions animate at this rate while hovered.
 const HOVER_FPS: f64 = 15.0;
+/// A transition's tile at rest: a third of the way (a dissolve from the sample to its negative is flat grey at one
+/// half).
+const PROGRESS: f32 = 0.35;
 
 /// One tile's preset: a built-in one (index into `info.presets`) or a user preset.
 #[derive(Clone)]
@@ -57,7 +60,7 @@ pub struct Chooser {
     chip: usize,
     tree_w: f32,
     /// Rendered thumbnails by plug-in id and tile key.
-    thumbs: HashMap<ThumbKey, TextureHandle>,
+    thumbs: HashMap<ThumbKey, Thumb>,
     /// The hovered transition's animation: its key, texture and frame number.
     hover: Option<(ThumbKey, TextureHandle, i64)>,
     /// The user presets the thumbnails were drawn from; a save or delete redraws theirs.
@@ -66,11 +69,47 @@ pub struct Chooser {
     /// selected.
     packages: Vec<Package>,
     pkg_gen: Option<u64>,
-    pkg_thumbs: HashMap<String, TextureHandle>,
+    pkg_thumbs: HashMap<String, Thumb>,
     pkg_sel: Option<String>,
 }
 
 type ThumbKey = (&'static str, (bool, String));
+
+/// A tile's picture, and while a hosted plug-in's (OFX) rendering of it is on its way, that job: the tile shows what
+/// the UI thread drew (the plain sample, or a package's built-in FX) until then.
+struct Thumb {
+    tex: TextureHandle,
+    job: Option<thumbs::hosted::Job>,
+}
+
+impl Thumb {
+    fn new(ui: &Ui, name: String, img: ColorImage, job: Option<thumbs::hosted::Job>) -> Self {
+        Self { tex: ui.ctx().load_texture(name, img, TextureOptions::LINEAR), job }
+    }
+
+    /// Takes in the hosted rendering when it has arrived; true while it is still on its way.
+    fn update(&mut self, wake: &crate::engine::Repaint) -> bool {
+        let Some(job) = &self.job else { return false };
+        match thumbs::hosted::poll(job, wake) {
+            thumbs::hosted::State::Ready(img) => {
+                self.tex.set(crate::pixels::into_egui((*img).clone()), TextureOptions::LINEAR);
+                self.job = None;
+            }
+            thumbs::hosted::State::Failed => self.job = None,
+            thumbs::hosted::State::Pending => {}
+        }
+        self.job.is_some()
+    }
+}
+
+/// A tile whose hosted rendering is on its way: three small dots in the picture's corner.
+fn paint_rendering(p: &Painter, th: Rect) {
+    let pill = Rect::from_min_size(th.right_bottom() - vec2(22.0, 11.0), vec2(18.0, 7.0));
+    p.rect_filled(pill, 3.5, Color32::from_black_alpha(110));
+    for k in 0..3 {
+        p.circle_filled(pos2(pill.min.x + 4.5 + k as f32 * 4.5, pill.center().y), 1.2, Color32::from_white_alpha(200));
+    }
+}
 
 impl Chooser {
     pub fn new(kind: PluginKind) -> Self {
@@ -132,6 +171,9 @@ impl Chooser {
             return;
         }
         self.generation = ofx::generation();
+        // A plug-in rescanned, rebuilt or tried again: its tiles render again (`thumbs::hosted` keys them by version).
+        self.thumbs.retain(|k, _| !ofx::is_hosted(k.0));
+        self.hover = None;
         let was = self.plugin.and_then(|i| self.plugins.get(i)).map(|p| p.id);
         self.plugins = plugins::catalog(self.kind).collect();
         if let Some(id) = was {
@@ -342,6 +384,7 @@ fn preset_grid(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorites: &[
     let (area, _) = ui.allocate_exact_size(vec2(width, gap + rows as f32 * (tile.y + gap)), Sense::hover());
     let now = ui.input(|i| i.time);
     let mut budget = THUMBS_PER_FRAME;
+    let wake = crate::repaint(ui.ctx());
     for (n, (info, preset)) in tiles.iter().enumerate() {
         let min = area.min + vec2(gap + (n % cols) as f32 * (tile.x + gap), gap + (n / cols) as f32 * (tile.y + gap));
         let r = Rect::from_min_size(min, tile);
@@ -356,31 +399,32 @@ fn preset_grid(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorites: &[
         // Only tiles on screen are rendered.
         if ui.clip_rect().intersects(r) {
             let key = (info.id, tk.clone());
-            // R48: the hover preview is an animation: none when Windows animations are off.
-            let animate = resp.hovered() && info.kind == PluginKind::Transition && super::theme::animations();
+            // R48: the hover preview is an animation: none when Windows animations are off. A hosted transition's tile
+            // stays its one frame (each frame would be a trip through the plug-in host).
+            let hosted = ofx::is_hosted(info.id);
+            let animate = resp.hovered() && info.kind == PluginKind::Transition && super::theme::animations() && !hosted;
+            if !animate && !c.thumbs.contains_key(&key) && budget > 0 {
+                budget -= 1;
+                let img = thumb_image(info, preset, PROGRESS);
+                let job = hosted.then(|| thumbs::hosted::job(info.kind, &[preset.instance(info)], PROGRESS)).flatten();
+                c.thumbs.insert(key.clone(), Thumb::new(ui, format!("chooser_{}_{}_{name}", info.id, tk.0), img, job));
+            }
+            let mut rendering = false;
             let tex = if animate {
                 Some(hover_frame(ui, c, key, info, preset, now))
-            } else if let Some(h) = c.thumbs.get(&key) {
-                Some(h.id())
-            } else if budget > 0 {
-                budget -= 1;
-                // A third of the way: a dissolve from the sample to its negative is flat grey at one half.
-                let img = thumb_image(info, preset, 0.35);
-                let h = ui.ctx().load_texture(format!("chooser_{}_{}_{name}", info.id, tk.0), img, TextureOptions::LINEAR);
-                let id = h.id();
-                c.thumbs.insert(key, h);
-                Some(id)
+            } else if let Some(t) = c.thumbs.get_mut(&key) {
+                rendering = t.update(&wake);
+                Some(t.tex.id())
             } else {
                 ui.ctx().request_repaint();
                 None
             };
             if let Some(tex) = tex {
-                ui.painter().with_clip_rect(th.intersect(ui.clip_rect())).image(
-                    tex,
-                    th,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                let p = ui.painter().with_clip_rect(th.intersect(ui.clip_rect()));
+                p.image(tex, th, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                if rendering {
+                    paint_rendering(&p, th);
+                }
             }
         }
         let drag = || PluginDrag { kind: info.kind, name: info.name.to_string(), fx: preset.instance(info), package: Vec::new() };
@@ -410,6 +454,7 @@ fn package_grid(ui: &mut Ui, c: &mut Chooser, out: &mut ChooserOut) {
     let rows = shown.len().div_ceil(cols);
     let (area, _) = ui.allocate_exact_size(vec2(width, gap + rows as f32 * (tile.y + gap)), Sense::hover());
     let mut budget = THUMBS_PER_FRAME;
+    let wake = crate::repaint(ui.ctx());
     for (n, pk) in shown.iter().enumerate() {
         let min = area.min + vec2(gap + (n % cols) as f32 * (tile.x + gap), gap + (n / cols) as f32 * (tile.y + gap));
         let r = Rect::from_min_size(min, tile);
@@ -419,28 +464,23 @@ fn package_grid(ui: &mut Ui, c: &mut Chooser, out: &mut ChooserOut) {
         widgets::tile(ui, r, th, &pk.name, sel, resp.hovered());
         widgets::thumb_well(ui.painter(), th);
         if ui.clip_rect().intersects(r) {
-            let tex = match c.pkg_thumbs.get(&pk.name) {
-                Some(h) => Some(h.id()),
-                None if budget > 0 => {
-                    budget -= 1;
-                    let h =
-                        ui.ctx().load_texture(format!("package_{}", pk.name), crate::pixels::into_egui(packages::thumb(pk)), TextureOptions::LINEAR);
-                    let id = h.id();
-                    c.pkg_thumbs.insert(pk.name.clone(), h);
-                    Some(id)
+            if !c.pkg_thumbs.contains_key(&pk.name) && budget > 0 {
+                budget -= 1;
+                // The built-in FX now; a chain with OFX FX in it, whole, from the plug-in host when it is ready.
+                let img = crate::pixels::into_egui(packages::thumb(pk));
+                let job = thumbs::hosted::job(PluginKind::VideoFx, &packages::instantiate(pk), 0.0);
+                c.pkg_thumbs.insert(pk.name.clone(), Thumb::new(ui, format!("package_{}", pk.name), img, job));
+            }
+            match c.pkg_thumbs.get_mut(&pk.name) {
+                Some(t) => {
+                    let rendering = t.update(&wake);
+                    let p = ui.painter().with_clip_rect(th.intersect(ui.clip_rect()));
+                    p.image(t.tex.id(), th, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                    if rendering {
+                        paint_rendering(&p, th);
+                    }
                 }
-                None => {
-                    ui.ctx().request_repaint();
-                    None
-                }
-            };
-            if let Some(tex) = tex {
-                ui.painter().with_clip_rect(th.intersect(ui.clip_rect())).image(
-                    tex,
-                    th,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                None => ui.ctx().request_repaint(),
             }
         }
         let drag = || package_drag(pk);
@@ -472,7 +512,8 @@ fn thumb_image(info: &'static PluginInfo, preset: &Tile, p: f32) -> ColorImage {
 }
 
 fn thumb_rgba(info: &'static PluginInfo, preset: &Tile, p: f32) -> crate::engine::Rgba8Image {
-    // An OFX plug-in's tile is the sample as it is: tiles are drawn on the UI thread, plug-ins run in their host.
+    // An OFX plug-in's tile is the sample as it is until the plug-in host has rendered it (`thumbs::hosted`): plug-ins
+    // never run on the UI thread.
     if ofx::is_hosted(info.id) {
         return thumbs::sample();
     }
