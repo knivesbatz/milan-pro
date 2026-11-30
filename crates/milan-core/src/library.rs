@@ -355,7 +355,7 @@ fn bin_mut<'a>(project: &'a mut Project, id: &str) -> Option<&'a mut Bin> {
 pub fn new_bin(project: &mut Project, name: &str, parent: Option<&str>) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let parent = parent.filter(|p| bin(project, p).is_some_and(|b| !b.is_smart())).map(str::to_string);
-    project.bins.push(Bin { id: id.clone(), name: unique_name(project, name, parent.as_deref(), false), parent, ..Default::default() });
+    project.bins.push(Bin { id: id.clone(), name: unique_name(project, name, parent.as_deref(), false, None), parent, ..Default::default() });
     project.mark_modified();
     id
 }
@@ -365,7 +365,7 @@ pub fn new_smart_bin(project: &mut Project, name: &str, query: &str) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     project.bins.push(Bin {
         id: id.clone(),
-        name: unique_name(project, name, None, true),
+        name: unique_name(project, name, None, true, None),
         query: Some(query.trim().to_string()),
         ..Default::default()
     });
@@ -373,9 +373,15 @@ pub fn new_smart_bin(project: &mut Project, name: &str, query: &str) -> String {
     id
 }
 
-/// `name`, or `name 2`, `name 3`... when a sibling has it, as Windows Explorer names new folders.
-fn unique_name(project: &Project, name: &str, parent: Option<&str>, smart: bool) -> String {
-    let taken = |n: &str| project.bins.iter().any(|b| b.is_smart() == smart && b.parent.as_deref() == parent && b.name.eq_ignore_ascii_case(n));
+/// `name`, or `name 2`, `name 3`... when a sibling has it, as Windows Explorer names new folders; bin `except` (the
+/// one being renamed or moved) is not a sibling of itself.
+fn unique_name(project: &Project, name: &str, parent: Option<&str>, smart: bool, except: Option<&str>) -> String {
+    let taken = |n: &str| {
+        project
+            .bins
+            .iter()
+            .any(|b| Some(b.id.as_str()) != except && b.is_smart() == smart && b.parent.as_deref() == parent && b.name.eq_ignore_ascii_case(n))
+    };
     let base = if name.trim().is_empty() { "New Bin" } else { name.trim() };
     if !taken(base) {
         return base.to_string();
@@ -388,7 +394,7 @@ pub fn rename_bin(project: &mut Project, id: &str, name: &str) -> bool {
         Some(b) if !name.trim().is_empty() && b.name != name.trim() => (b.parent.clone(), b.is_smart()),
         _ => return false,
     };
-    let name = unique_name(project, name, parent.as_deref(), smart);
+    let name = unique_name(project, name, parent.as_deref(), smart, Some(id));
     if let Some(b) = bin_mut(project, id) {
         b.name = name;
     }
@@ -467,7 +473,7 @@ pub fn move_bin(project: &mut Project, id: &str, parent: Option<&str>) -> bool {
         return false;
     }
     let name = b.name.clone();
-    let name = unique_name(project, &name, parent, false);
+    let name = unique_name(project, &name, parent, false, Some(id));
     if let Some(b) = bin_mut(project, id) {
         (b.parent, b.name) = (parent.map(str::to_string), name);
     }
@@ -837,6 +843,19 @@ mod tests {
         assert!(!add_to_bin(&mut p, &s, &["b".into()]) && !move_bin(&mut p, &b, Some(&s)));
         assert!(set_query(&mut p, &s, "type:video") && rename_bin(&mut p, &s, "Video"));
         assert_eq!((bin(&p, &s).unwrap().name.as_str(), bin(&p, &s).unwrap().query.as_deref()), ("Video", Some("type:video")));
+    }
+
+    /// A rename that changes only the case keeps the name as typed (the bin does not clash with itself), as Windows
+    /// Explorer renames a folder; a sibling of that name still gets a number.
+    #[test]
+    fn a_bin_renamed_to_another_case_keeps_the_name() {
+        let (mut p, _) = library();
+        let a = new_bin(&mut p, "Interviews", None);
+        assert!(rename_bin(&mut p, &a, "interviews"));
+        assert_eq!(bin(&p, &a).unwrap().name, "interviews");
+        let b = new_bin(&mut p, "B", None);
+        assert!(rename_bin(&mut p, &b, "INTERVIEWS"));
+        assert_eq!(bin(&p, &b).unwrap().name, "INTERVIEWS 2");
     }
 
     #[test]
