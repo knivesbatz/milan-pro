@@ -420,6 +420,10 @@ impl Worker {
             if self.mtimes.insert(src.m.id.clone(), t).is_some_and(|old| old != t) {
                 self.pool.forget(&src.m.id);
                 self.failed.remove(&src.m.id);
+                // A proxy made before the rewrite is stale: dropping it replans Draft and Preview onto the source.
+                if src.m.proxy.is_some() && crate::proxy::ready(&src.m.path).is_none() {
+                    crate::proxy::forget(&src.m.path);
+                }
                 changed = true;
             }
         }

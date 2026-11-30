@@ -47,6 +47,8 @@ the minor number for feature releases, the patch number for fixes.
   Preview or, in a later session too, from the disk frame cache.
 - A damaged file in the disk frame cache is dropped as a miss instead of stopping the video preview (a size overflow)
   or showing an empty frame.
+- Draft and Preview quality no longer show a video proxy made before its source was rewritten on disk; they read the
+  source until a new proxy is made.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
