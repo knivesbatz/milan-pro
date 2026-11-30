@@ -53,6 +53,8 @@ the minor number for feature releases, the patch number for fixes.
   the front pair only, so a loud centre channel showed as -Inf. and was never "over the maximum").
 - Plug-in delay compensation leaves out a VST3 / CLAP plug-in that failed or is turned off (it passes the sound
   through undelayed), so its track no longer plays early against the others by the plug-in's latency.
+- Plug-in delay compensation pre-rolls the whole latency after a seek, a loop wrap or a render start however short the
+  first block is (it stopped after eight blocks, so the delayed tracks started with silence).
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
