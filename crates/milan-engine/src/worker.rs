@@ -129,6 +129,15 @@ struct Live<'a> {
     /// Every layer is the frame asked for (none late): the result may be cached.
     exact: bool,
     err: Option<String>,
+    /// Each media file's modified time (`Worker::check_files`): part of a disk-cached frame's key.
+    mtimes: &'a HashMap<Arc<str>, Option<SystemTime>>,
+}
+
+/// R23: a decoded frame's key in the disk cache: the source key and the file's modified time, so a file rewritten on
+/// disk (between sessions too) is not served from frames of the old one.
+fn disk_key(key: &SrcKey, w: u32, h: u32, mtime: Option<SystemTime>) -> u64 {
+    let t = mtime.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+    diskcache::key(&key.0, key.1, w, h, key.3, key.4, key.5, key.6 ^ t)
 }
 
 impl Live<'_> {
@@ -159,7 +168,7 @@ impl Live<'_> {
                 // R23: a paused frame of a heavy source (a seek, a RAM preview build) comes from the disk cache when
                 // it is there, and goes into it once decoded; playback never waits on the disk.
                 let heavy = self.deadline.is_none() && s.m.proxy_for(self.q).is_none() && crate::hw::heavy(s.m.codec.as_deref(), s.m.w);
-                let dkey = self.disk.as_ref().filter(|_| heavy).map(|_| diskcache::key(&key.0, key.1, w, h, key.3, key.4, key.5, key.6));
+                let dkey = self.disk.as_ref().filter(|_| heavy).map(|_| disk_key(&key, w, h, self.mtimes.get(&s.m.id).copied().flatten()));
                 if let Some(img) = dkey.and_then(|k| self.disk.as_mut()?.get(k)) {
                     self.sources.insert(key, img.clone(), img.pixels.len() * 4);
                     return Some(img);
@@ -417,6 +426,11 @@ impl Worker {
         if changed {
             self.sources.clear();
             self.composites.clear();
+            // The RAM preview's frames show the old file too (their key is the plan's, which the file is not in).
+            if !self.ram.is_empty() {
+                (self.ram, self.ram_bytes) = (HashMap::new(), 0);
+                self.publish_bars();
+            }
         }
     }
 
@@ -492,6 +506,7 @@ impl Worker {
             held: &self.held,
             stills: &mut self.stills,
             disk: self.disk.as_mut(),
+            mtimes: &self.mtimes,
             shown: HashMap::new(),
             drawn: HashMap::new(),
             q,
@@ -751,6 +766,18 @@ pub(crate) mod tests {
         }
     }
 
+    /// A frame of a file rewritten on disk (another modified time) has another disk cache key, so the disk cache, which
+    /// outlives the session, never serves the old file's frames.
+    #[test]
+    fn the_disk_cache_key_follows_the_file_time() {
+        let pool = DecoderPool::default();
+        let m = crate::composite::tests::media(64, 36);
+        let key = src_key(&pool, &SrcAt { m, sf: None, generator: None, nested: None }, 64, Quality::Good);
+        let t = SystemTime::now();
+        assert_eq!(disk_key(&key, 64, 36, Some(t)), disk_key(&key, 64, 36, Some(t)));
+        assert_ne!(disk_key(&key, 64, 36, Some(t)), disk_key(&key, 64, 36, Some(t + Duration::from_secs(1))));
+    }
+
     /// No ffmpeg: generated media render in the worker, and the Video Output FX apply to the frame.
     #[test]
     fn generated_media_and_output_fx() {
@@ -885,6 +912,7 @@ pub(crate) mod tests {
             held: &held,
             stills: &mut stills,
             disk: None,
+            mtimes: &HashMap::new(),
             shown: HashMap::new(),
             drawn: HashMap::new(),
             q: Quality::Good,
@@ -936,6 +964,12 @@ pub(crate) mod tests {
         assert_eq!(centre(&mut wk), Rgba8::RED);
         write([0, 0, 255], 10);
         assert_eq!(centre(&mut wk), Rgba8::BLUE);
+        // R23: a Dynamic RAM Preview built over it shows the new picture too once the file is rewritten again.
+        let (_tx, rx) = mpsc::channel();
+        assert!(wk.build(0, 20, 64, 36, Quality::Good, &rx).is_none());
+        assert_eq!(wk.ram.len(), 20);
+        write([0, 255, 0], 20);
+        assert_eq!(centre(&mut wk), Rgba8::GREEN);
         drop(wk);
         std::fs::remove_dir_all(&dir).unwrap();
     }

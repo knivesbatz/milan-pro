@@ -43,6 +43,8 @@ the minor number for feature releases, the patch number for fixes.
 - Video preview: changing Project Properties › Deinterlace method or Color management, or a file's colour matrix,
   shows at once (the preview kept decoded frames, running decoders and disk-cached frames made the old way, unlike the
   render).
+- A media file rewritten on disk (a re-exported graphic or clip) no longer plays its old picture from the Dynamic RAM
+  Preview or, in a later session too, from the disk frame cache.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
