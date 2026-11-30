@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Milan VHS: an OFX plug-in (NTSC composite / VHS tape emulation) bundled with Milan Pro and run in its plug-in host.
+# A separate program under GPL-2.0-only, not part of Milan Pro (MIT): README.md says why. Its own workspace; the
+# installer renames the library to `Milan VHS.ofx` in `Milan VHS.ofx.bundle\Contents\Win64\`
+# (`cargo run --release --example bundle` makes the same bundle for development).
+[package]
+name = "milan-vhs"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-2.0-only"
+description = "NTSC composite and VHS tape emulation as an OFX plug-in (a Rust port of ntscqt)"
+publish = false
+# The oldest Rust Milan Pro builds with (its CI's `msrv` job); clippy then suggests nothing newer.
+rust-version = "1.85"
+
+[lib]
+# cdylib: the OFX binary. rlib: for the examples (`bundle`, `render_raw`).
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+
+# Its own workspace: not a member of Milan Pro's.
+[workspace]

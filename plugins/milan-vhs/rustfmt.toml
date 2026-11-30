@@ -1,0 +1,7 @@
+# Milan Pro's style (its rustfmt.toml): code lines to 150 columns, short constructs on one line while they fit, imports
+# in the order they are written.
+edition = "2024"
+style_edition = "2024"
+max_width = 150
+use_small_heuristics = "Max"
+reorder_imports = false

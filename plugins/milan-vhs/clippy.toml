@@ -1,0 +1,3 @@
+# Milan Pro's clippy settings (its clippy.toml).
+too-many-arguments-threshold = 10
+type-complexity-threshold = 500
