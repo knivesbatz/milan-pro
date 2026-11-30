@@ -34,7 +34,14 @@ fn main() -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     // <target>/<profile>/examples/bundle(.exe)
     let profile = exe.parent().and_then(Path::parent).expect("the example runs from <target>/<profile>/examples").to_path_buf();
-    let lib = profile.join(format!("{}milan_vhs{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX));
+    // The library as this run built it (`deps`: cargo copies it up only when the library itself is the target).
+    let name = format!("{}milan_vhs{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let lib = [profile.join("deps").join(&name), profile.join(&name)]
+        .into_iter()
+        .filter(|p| p.is_file())
+        .max_by_key(|p| modified(p))
+        .expect("the library is built");
     let out = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| profile.parent().unwrap_or(&profile).join("OFX Plugins"));
     let src = Path::new(env!("CARGO_MANIFEST_DIR"));
     let contents = out.join("Milan VHS.ofx.bundle").join("Contents");
