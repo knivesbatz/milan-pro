@@ -172,6 +172,8 @@ pub fn apply(img: &mut Rgba8Image, e: &FxEval, k: usize) {
         "milan.fx.cookie_cutter" => cookie_cutter(img, e, k),
         "milan.fx.bezier_mask" => bezier_mask(img, e, k),
         GRADING => Grade::new(e).apply(img, k),
+        // Film Emulation (ported from the Fotufilm engine).
+        crate::film::ID => crate::film::apply(img, e, k),
         // R33b: an OFX plug-in, through its plug-in host.
         // A4: OFX and AE-format effects, through the plug-in host.
         id if crate::ofx::is_hosted(id) => crate::ofx::apply(img, e),

@@ -358,9 +358,18 @@ fn grade(img: &mut WImage, g: &vfx::Grade, k: usize) {
 
 /// FX `e` on `img` (working values): a float kernel where there is one, else the 8-bit FX through `via8`.
 pub fn apply_fx(img: &mut WImage, e: &FxEval, k: usize) {
+    apply_fx_in(img, e, k, None)
+}
+
+/// `apply_fx` knowing the working space `wk`, which an FX that converts colour (Film Emulation) needs for its float
+/// kernel; without it that FX runs on 8 bits.
+pub fn apply_fx_in(img: &mut WImage, e: &FxEval, k: usize, wk: Option<&Working>) {
     let [w, h] = img.size;
     if w == 0 || h == 0 {
         return;
+    }
+    if let (crate::film::ID, Some(wk)) = (e.id, wk) {
+        return crate::film::apply_wide(img, e, wk, k);
     }
     if let Some(op) = vfx::color_op_for(e) {
         return color_op(img, &op, k);
@@ -454,7 +463,7 @@ pub fn event_image(src: &mut dyn Sources, e: &EventPlan, to_out: Affine, bilinea
         via8(Arc::make_mut(&mut img), |i| crate::mvfx::event_fx(i, e, &mut narrow, (dw, dh), k));
     } else {
         for f in &e.fx {
-            apply_fx(Arc::make_mut(&mut img), f, k);
+            apply_fx_in(Arc::make_mut(&mut img), f, k, Some(wk));
         }
     }
     masks(Arc::make_mut(&mut img), &e.masks, k);
@@ -614,10 +623,10 @@ fn add_halos(img: &mut WImage, halos: [Option<Halo>; 2], k: usize, wk: &Working)
 }
 
 /// `composite::adjust` in float.
-pub fn adjust(dst: &mut WImage, fx: &[FxEval], a: f32, k: usize) {
+pub fn adjust(dst: &mut WImage, fx: &[FxEval], a: f32, k: usize, wk: &Working) {
     let mut img = dst.clone();
     for f in fx {
-        apply_fx(&mut img, f, k);
+        apply_fx_in(&mut img, f, k, Some(wk));
     }
     if a >= 1.0 {
         *dst = img;
@@ -633,7 +642,7 @@ pub fn adjust(dst: &mut WImage, fx: &[FxEval], a: f32, k: usize) {
 
 fn layer_onto(dst: &mut WImage, src: &mut dyn Sources, l: &TrackPlan, bilinear: bool, k: usize, group: bool, wk: &Working) {
     for (fx, a) in &l.adjust {
-        adjust(dst, fx, *a, k);
+        adjust(dst, fx, *a, k, wk);
     }
     if l.items.is_empty() {
         return;
@@ -657,7 +666,7 @@ pub fn layer_image(src: &mut dyn Sources, l: &TrackPlan, [w, h]: [usize; 2], bil
     draw_items(&mut layer, src, l, 1.0, bilinear, k, direct, wk);
     if !direct {
         for f in &l.fx {
-            apply_fx(&mut layer, f, k);
+            apply_fx_in(&mut layer, f, k, Some(wk));
         }
         let mut moved = WImage::new([w, h], [0.0; 4]);
         match l.persp {
@@ -727,7 +736,7 @@ pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, biline
 pub fn finish(acc: &mut WImage, fp: &FramePlan, k: usize, wk: &Working) {
     if !fp.out_fx.is_empty() {
         for f in &fp.out_fx {
-            apply_fx(acc, f, k);
+            apply_fx_in(acc, f, k, Some(wk));
         }
         for p in &mut acc.px {
             p[3] = 1.0;

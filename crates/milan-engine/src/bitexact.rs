@@ -45,7 +45,8 @@ fn eight_bit_plugins_are_bit_identical_to_the_base_engine() {
     };
     let (a, b) = (at("a-r40b", 160, 90), at("m-r40b", 160, 90));
     let mut h = BASIS;
-    for info in plugins::builtins() {
+    // Film Emulation came after the base engine; it is a new FX, not an 8-bit path that may move.
+    for info in plugins::builtins().filter(|p| p.id != crate::film::ID) {
         for pr in info.presets {
             let mut e = preset_eval(info, Some(pr));
             crate::mvfx::frame_vals(&mut e, 1.3, 30.0);
