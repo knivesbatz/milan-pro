@@ -59,6 +59,8 @@ the minor number for feature releases, the patch number for fixes.
   end instead of losing up to the latency's last samples (a click) when an event ends near a block's end.
 - Preferences › Display: envelope colours, snap colours and icon colour strength take effect on OK / Apply and after
   Import Preferences, as the page says (they showed only after a restart).
+- The crashes folder keeps the newest 20 crash reports and minidumps (it grew by a report and a dump per crash for
+  good), and a second crash in the same second is the one offered as newest.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

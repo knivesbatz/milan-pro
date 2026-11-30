@@ -21,6 +21,8 @@ use log::{LevelFilter, Log, Metadata, Record};
 pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_FILES: usize = 5;
 pub const RING: usize = 500;
+/// Crash reports (and, apart, minidumps) kept in the crashes folder.
+pub const MAX_CRASHES: usize = 20;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The per-user local data folder: `MILAN_APPDATA` when set, else %LOCALAPPDATA%\MilanPro.
@@ -252,16 +254,30 @@ fn prune(dir: &Path, max_files: usize) {
 
 /// Every `crash-*.txt` in the crashes folder, newest first.
 pub fn crash_reports(dir: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+    crash_files(dir, ".txt")
+}
+
+/// The `crash-*<ext>` files in `dir`, newest first (by time written, then name: `crash-<time>-2` after `crash-<time>`).
+fn crash_files(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    let mut v: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("crash-") && n.ends_with(".txt")))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("crash-") && n.ends_with(ext)))
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH), p))
         .collect();
-    v.sort();
-    v.reverse();
-    v
+    v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.as_os_str().len().cmp(&a.1.as_os_str().len())).then_with(|| b.1.cmp(&a.1)));
+    v.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Keep the newest `MAX_CRASHES` reports and minidumps.
+fn prune_crashes(dir: &Path) {
+    for ext in [".txt", ".dmp"] {
+        for p in crash_files(dir, ext).into_iter().skip(MAX_CRASHES) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 /// Write `crash-<time>.txt` into `dir`: `what` (the panic or exception), the backtrace, the project and the log tail.
@@ -292,6 +308,8 @@ pub fn write_crash_report(dir: &Path, what: &str, backtrace: &str) -> std::io::R
         writeln!(f, "{l}")?;
     }
     f.flush()?;
+    drop(f);
+    prune_crashes(dir);
     Ok(path)
 }
 
@@ -524,7 +542,7 @@ mod tests {
         let p2 = write_crash_report(&dir, "Panic: again", "bt").unwrap();
         assert!(std::fs::read_to_string(&p2).unwrap().contains("Project: Show.mnle at C:/x"));
         assert_eq!(crash_reports(&dir).len(), 2);
-        assert!(crash_reports(&dir)[0] >= crash_reports(&dir)[1], "newest first");
+        assert_eq!(crash_reports(&dir)[0], p2, "newest first (crash-<time>-2 after crash-<time> in the same second)");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -540,6 +558,23 @@ mod tests {
         set_project("P".into(), "P".into());
         let boom: Option<u8> = None;
         let _ = boom.expect("crash test panic");
+    }
+
+    /// The crashes folder keeps the newest reports (and minidumps) only, as the logs folder does, newest first: a
+    /// crashing plug-in no longer fills the disk with one report and dump per crash.
+    #[test]
+    fn crash_reports_are_pruned_to_the_newest() {
+        let dir = temp("crash-prune");
+        for k in 0..MAX_CRASHES + 5 {
+            std::fs::write(dir.join(format!("crash-2026010{k:02}-000000.dmp")), "dump").unwrap();
+            write_crash_report(&dir, &format!("crash {k}"), "").unwrap();
+        }
+        let reports = crash_reports(&dir);
+        let dumps = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "dmp")).count();
+        let newest = std::fs::read_to_string(&reports[0]).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((reports.len(), dumps), (MAX_CRASHES, MAX_CRASHES));
+        assert!(newest.contains(&format!("crash {}", MAX_CRASHES + 4)), "{newest}");
     }
 
     /// The panic hook writes crash-<time>.txt (checked in a child process, as a panic in this one would fail the test).
