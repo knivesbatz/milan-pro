@@ -231,8 +231,11 @@ the built executable the same way (for example the crash-recovery test in `autos
 - **Benchmarks:** ignored tests that print `BENCH` lines, run by `tools/bench.ps1`, which writes
   [PERFORMANCE.md](PERFORMANCE.md).
 - **Screenshots:** each UI batch is reviewed from harness screenshots of the windows it changes.
-- **CI** (`.github/workflows/ci.yml`): `cargo build --release` and `cargo test --workspace` on `windows-latest` for every push
-  to `main` and every pull request.
+- **CI** (`.github/workflows/ci.yml`, R51) on `windows-latest` for every push to `main` and every pull request:
+  `cargo fmt --check` (and a check that an unformatted file fails it), clippy with `-D warnings` for both painters,
+  both builds and `cargo test --workspace --release`, the ignored tests that need only FFmpeg (after
+  `installer/fetch-ffmpeg.ps1`; the GPU, audio-device, live-network, VEGAS, third-party plug-in and benchmark tests are skipped by name),
+  `cargo deny`, and a Rust 1.85 build. Weekly, `tools/bench.ps1` runs and `PERFORMANCE.md` is kept as an artifact.
 
 ## 10. Decision records
 

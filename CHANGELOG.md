@@ -9,6 +9,8 @@ the minor number for feature releases, the patch number for fixes.
 
 ### Changed
 - Internal: the code is a Cargo workspace of six crates (core model, engine, interchange, updater, plug-in host, app); the engine builds without the UI (R50).
+- Internal: CI checks formatting (rustfmt), clippy, licences and advisories (cargo-deny), the FFmpeg end-to-end tests
+  and the Rust 1.85 build, and runs the benchmarks weekly (R51).
 
 ## 0.12.0
 

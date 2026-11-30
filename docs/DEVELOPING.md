@@ -7,7 +7,7 @@ for what the parts are; [CONTRIBUTING.md](../CONTRIBUTING.md) has the rules for 
 
 - **Windows 10 or 11, x64.** Milan Pro is a Windows application today (WASAPI, Job Objects, DXGI, the installer). The
   engine and most tests are portable Rust, but nothing else is built or tested.
-- **Rust 1.85 or later** (edition 2024), stable, from [rustup](https://rustup.rs). The MSVC toolchain
+- **Rust 1.85 or later** (edition 2024, `rust-version` in `Cargo.toml`; CI's `msrv` job builds with 1.85), stable, from [rustup](https://rustup.rs). The MSVC toolchain
   (`x86_64-pc-windows-msvc`) with the Visual Studio Build Tools' C++ workload, for the linker.
 - **FFmpeg** for running the app and for the ignored tests: `installer/fetch-ffmpeg.ps1` downloads the pinned build
   (9.0.2, checked against its SHA-256) into `installer/ffmpeg`, which is ignored by git. Put that folder on `PATH`, or
@@ -51,6 +51,19 @@ extra folders, given by environment variables (`MILAN_OFX_DIR`, `MILAN_AUDIO_PLU
 Each crate's tests live with its code; tests of `milan-core`'s edits that need the engine's plan are in
 `crates/milan-engine/src/core_tests.rs`. Without `--workspace`, `cargo test` runs only the default members' tests
 (the app's and the plug-in host's).
+
+**Formatting and lints** (R51; CI runs all of them, `.github/workflows/ci.yml`):
+
+```
+cargo fmt --all                                      # rustfmt.toml: the code's measured style (150 columns)
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --no-default-features --features glow -- -D warnings
+cargo deny check licenses advisories bans            # deny.toml; needs cargo-deny (CI installs a pinned one)
+```
+
+`rustup component add clippy rustfmt` installs the first two. Clippy runs against `rust-version` (1.85): it suggests
+nothing a 1.85 compiler lacks. A lint that is wrong for a piece of code is allowed there with `#[allow(clippy::...)]`
+and a one-line comment saying why, never crate-wide.
 
 `tests/doc_links.rs` checks every relative link in the Markdown files of the repository; run it after editing docs.
 
@@ -149,7 +162,8 @@ colour. Change the specification and the tokens together, and screenshot the win
 - **One batch, one commit:** work is planned as batches in [REMAINING.md](REMAINING.md); a commit's subject starts
   with its batch (`R53: ...`). Each batch ends with `cargo build` and `cargo test --workspace` green, the feature wired into the
   UI, and its status written in `REMAINING.md`.
-- **No warnings** in `cargo build --release`.
+- **No warnings** in `cargo build --release` (and the `glow` build), and none from clippy; `cargo fmt --all` before
+  committing.
 - **Persistent fields** get `#[serde(default)]`; a change to the project format bumps `project::FORMAT_VERSION` and
   adds a migration step with a test (`crates/milan-core/src/project/migrate.rs`).
 - **Child processes** go through `proc::spawn` / `proc::output`, never `Command::output` directly.

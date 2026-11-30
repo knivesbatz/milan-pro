@@ -35,9 +35,9 @@ Counts cover the rows of section 2 (roll-up rows in 2.19 are not counted).
 
 | Status | Rows |
 |---|---|
-| DONE | 368 |
-| PARTIAL | 38 |
-| MISSING | 13 |
+| DONE | 372 |
+| PARTIAL | 35 |
+| MISSING | 12 |
 | NOT FEASIBLE | 5 (plus 4 partial infeasibilities inside other rows; section 6 lists all 9) |
 | **Total** | **424** |
 
@@ -84,7 +84,7 @@ What matters most:
 | 2.10 | Issue templates | DONE | (R54) `.github/ISSUE_TEMPLATE/`: `bug_report.yml`, `feature_request.yml`, `plugin_compat.yml`, `format_support.yml`, `config.yml`; `.github/PULL_REQUEST_TEMPLATE.md`. Rendering on GitHub to be checked by the user. |
 | 2.11 | Bug-report template | DONE | (R54) `.github/ISSUE_TEMPLATE/bug_report.yml` (version, Windows build, GPU, steps, expected/actual, media, diagnostic report). |
 | 2.12 | Feature-request template | DONE | (R54) `.github/ISSUE_TEMPLATE/feature_request.yml`. |
-| 2.13 | GitHub Actions CI | DONE | `.github/workflows/ci.yml` (build plus test on windows-latest) |
+| 2.13 | GitHub Actions CI | DONE | `.github/workflows/ci.yml`: fmt, clippy, build and tests, the FFmpeg-backed ignored tests, cargo-deny, MSRV 1.85, weekly benchmarks (R51) |
 | 2.14 | Automated build workflows | DONE | `ci.yml` uploads `milan-pro.exe` as an artifact |
 | 2.15 | Release workflows | DONE | `.github/workflows/release.yml` (Inno Setup, FFmpeg fetch, SHA-256, draft-then-publish) |
 | 2.16 | Version tagging | DONE | `release.yml` triggers on `v*` and checks that the tag matches `Cargo.toml` |
@@ -539,13 +539,13 @@ What matters most:
 | 18.4 | Meaningful error handling | DONE | `anyhow` plus user-facing messages throughout |
 | 18.5 | Logging | DONE | R44: see 15.11 |
 | 18.6 | Automated tests | DONE | 319 unit tests |
-| 18.7 | Integration tests | PARTIAL | 17 `#[ignore]` end-to-end tests need FFmpeg (`grep '#\[ignore'`); there is no `tests/` folder and CI never runs them. → R51 |
-| 18.8 | Performance tests | PARTIAL | R19: the benches run locally through `tools/bench.ps1` into `docs/PERFORMANCE.md`; CI never runs them → R51 |
+| 18.7 | Integration tests | DONE | R51: CI's `ignored` job fetches FFmpeg and runs the `#[ignore]` end-to-end tests that need nothing else (the GPU, audio-device, live-network, VEGAS-install, third-party plug-in and benchmark tests are skipped by name, listed in the workflow) |
+| 18.8 | Performance tests | DONE | R19: the benches run through `tools/bench.ps1` into `docs/PERFORMANCE.md`; R51: CI runs it weekly and keeps `PERFORMANCE.md` as an artifact |
 | 18.9 | Memory-safety-conscious design | DONE | `unsafe` only in `windows-sys` calls (`main.rs`, `proc.rs`) |
 | 18.10 | Documentation | DONE | (R52, R53, R54, R55, R56) Reference analysis, architecture, developer guide, community files, licences and the compatibility matrix are written. |
 | 18.11 | Dependency licensing review | DONE | (R56) [`docs/LICENSES.md`](LICENSES.md); `tools/licenses.ps1 -Check` fails when it is stale. |
 | 18.12 | CI builds | DONE | |
-| 18.13 | Code formatting and linting | MISSING | No `rustfmt.toml`; rustfmt is not even installed locally; no clippy or fmt in CI. → R51 |
+| 18.13 | Code formatting and linting | DONE | R51: `rustfmt.toml` (the measured style), `clippy.toml`, `deny.toml`; CI checks `cargo fmt`, `cargo clippy -D warnings` (both painters) and `cargo deny`, and that an unformatted file fails |
 | 18.14 | No placeholder implementations disguised as complete | DONE | R0: the unlit track meters and every greyed Project Properties combo say on hover that they are not available yet and which batch builds them. |
 | 18.15 | Never leave non-functional controls without marking them unfinished | DONE | R0: `menus::Why` on every greyed row, combo, checkbox and inert button; Help > Unfinished Features (`ui/dialogs/unfinished.rs`); tests `every_greyed_command_says_why` and `every_reason_names_a_batch_of_remaining_md` (`ui/menus.rs`). |
 | 19.1 | Test media import | PARTIAL | `media.rs` unit tests; real files only in ignored tests → R37 |
@@ -562,7 +562,7 @@ What matters most:
 | 19.12 | Test project saving | DONE | `project.rs` tests (atomic save, failed save) |
 | 19.13 | Test project reopening | DONE | `old_projects_load_*` tests |
 | 19.14 | Test project interchange | DONE | VEGAS JSON, OTIO (lossless round trip, two hand-written fixtures), EDL (round trips, goldens at 25 and 29.97 DF, a Resolve-style EDL), FCP7 XML and FCPXML (round trips, hand-written fixtures) tests |
-| 19.15 | Test rendering | PARTIAL | `engine/render.rs:329` ignored e2e → R51 |
+| 19.15 | Test rendering | DONE | `render_e2e` and the other render tests (`crates/milan-engine/src/render/mod.rs`) run in CI's `ignored` job (R51) |
 | 19.16 | Test hardware acceleration | DONE | (R22) `hw_capability_table` (ignored: the probe on this machine) and `render_with_hardware_encoder`; parser and choice unit tests on captured output. |
 | 19.17 | Test recovery after crashes | DONE | R43: `autosave::tests::crash_recovery_e2e` (ignored): the app runs off-screen, autosaves, is killed by pid, and the next start lists the project and screenshots the dialog; unit tests for the stale-marker check, rotation and the unsaved copy |
 | 19.18 | Legally usable test media collection (resolutions, rates, codecs, containers, bit depths, audio configs) | MISSING | → R37 |
@@ -2239,6 +2239,19 @@ Each crate gets its own tests. `egui` types in the engine (`ColorImage`, `Color3
 **Acceptance tests:** `cargo test --workspace` passes the same number of tests; `cargo build -p milan-engine` works without eframe; the release workflow still produces the installer.
 
 ### R51: CI quality gates (M)
+
+**Status: DONE (CI not yet run).** `rustfmt.toml` (measured: `max_width = 150`, `use_small_heuristics = "Max"`, imports
+in their written order) and one `cargo fmt --all` commit; `clippy.toml` and `rust-version = "1.85"`, with
+`cargo clippy --workspace --all-targets -- -D warnings` clean for both painters (what clippy found is in the commit
+messages: fixed where it was a real simplification, allowed with a one-line reason where the code is right, behaviour
+unchanged and the full test list rerun); `deny.toml` for `cargo deny check licenses advisories bans` with the licence
+list of `tools/licenses.ps1`. `.github/workflows/ci.yml` has the jobs `fmt` (with the gate that
+`tests/fixtures/unformatted.rs.txt` fails `rustfmt --check`), `clippy`, `test` (both painters built,
+`cargo test --workspace --release`), `ignored` (`installer/fetch-ffmpeg.ps1`, then the ignored tests that need only
+FFmpeg; the others are skipped by name, with the reason in the workflow), `deny` (cargo-deny 0.18.3 through
+`taiki-e/install-action`), `msrv` (Rust 1.85, dependencies resolved again for it) and, weekly, `bench`
+(`tools/bench.ps1`, `PERFORMANCE.md` as an artifact). `release.yml` is unchanged apart from R50's version check.
+cargo-deny and the workflow itself were not run locally.
 
 **Scope**
 - Add `rustfmt.toml` matching the existing style (`max_width = 150` or measured) and run `cargo fmt` once in its own commit.
