@@ -81,8 +81,8 @@ impl Pow2 {
     pub fn run_split(&self, re: &mut [f32], im: &mut [f32], inverse: bool) {
         let n = self.n;
         assert!(re.len() == n && im.len() == n);
-        for i in 0..n {
-            let j = self.rev[i] as usize;
+        for (i, &r) in self.rev.iter().enumerate().take(n) {
+            let j = r as usize;
             if i < j {
                 re.swap(i, j);
                 im.swap(i, j);

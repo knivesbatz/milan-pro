@@ -47,7 +47,7 @@ pub fn bundle() -> PathBuf {
     DIR.get_or_init(|| {
         assert!(client::host_exe().is_some(), "build milan-plugin-host first: cargo build --release");
         let base = std::env::temp_dir().join("milan-agent").join("vhs-plugin");
-        let place = |dir: PathBuf| -> Option<PathBuf> {
+        let place = |dir: PathBuf| -> Result<PathBuf, String> {
             let _ = std::fs::remove_dir_all(&dir);
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             let mut cmd = std::process::Command::new(cargo);
@@ -57,9 +57,22 @@ pub fn bundle() -> PathBuf {
                 .arg(repo().join("target").join("milan-vhs"))
                 .arg("--")
                 .arg(&dir);
-            crate::proc::output(&mut cmd).ok().filter(|o| o.status.success()).map(|_| dir)
+            match crate::proc::output(&mut cmd) {
+                Ok(o) if o.status.success() => Ok(dir),
+                Ok(o) => Err(format!("cargo failed ({}): {}", o.status, String::from_utf8_lossy(&o.stderr))),
+                Err(e) => Err(format!("cargo did not start: {e}")),
+            }
         };
-        place(base.join("bundles")).or_else(|| place(base.join(format!("bundles-{}", std::process::id())))).expect("the plug-in builds and bundles")
+        match place(base.join("bundles")) {
+            Ok(dir) => dir,
+            Err(first) => place(base.join(format!("bundles-{}", std::process::id()))).unwrap_or_else(|second| {
+                panic!(
+                    "the plug-in builds and bundles:
+{first}
+{second}"
+                )
+            }),
+        }
     })
     .clone()
 }
