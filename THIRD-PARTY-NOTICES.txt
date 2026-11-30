@@ -206,12 +206,12 @@ memchr                          2.8.3                          Unlicense OR MIT
 memmap2                         0.9.12                         MIT OR Apache-2.0
 memoffset                       0.9.1                          MIT
 metal                           0.31.0                         MIT OR Apache-2.0
-milan-core                      0.13.0                         MIT
-milan-engine                    0.13.0                         MIT
-milan-interchange               0.13.0                         MIT
-milan-plugin-host               0.13.0                         MIT
-milan-pro                       0.13.0                         MIT
-milan-updater                   0.13.0                         MIT
+milan-core                      0.14.0                         MIT
+milan-engine                    0.14.0                         MIT
+milan-interchange               0.14.0                         MIT
+milan-plugin-host               0.14.0                         MIT
+milan-pro                       0.14.0                         MIT
+milan-updater                   0.14.0                         MIT
 minimal-lexical                 0.2.1                          MIT/Apache-2.0
 minisign-verify                 0.3.0                          MIT
 miniz_oxide                     0.8.9                          MIT OR Zlib OR Apache-2.0
