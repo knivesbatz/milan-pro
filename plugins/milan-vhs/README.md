@@ -31,8 +31,8 @@ risk: if the original's bare licence file were read as "version 2 only", that ch
 
 The port is kept out of Milan Pro's own code: it is its own Cargo workspace, its own binary, and it talks to Milan Pro
 only through the OpenFX interface across a process boundary (Milan Pro's plug-in host). Milan Pro and this plug-in are
-shipped side by side in one installer (an aggregate, GPL-3.0 section 5); Milan Pro works without it (its own MIT
-"VHS (Classic)" effect is unchanged), and the plug-in works in other hosts.
+shipped side by side in one installer (an aggregate, GPL-3.0 section 5); Milan Pro works without it (a project that
+uses it keeps the FX, bypassed), and the plug-in works in other hosts.
 
 Every source file starts with `SPDX-License-Identifier: GPL-3.0-only` and this provenance, except `src/ofx.rs`: Milan
 Pro's own OpenFX declarations (MIT, copied unchanged; MIT code may be part of a GPL-3.0 work).

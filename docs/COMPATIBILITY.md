@@ -273,10 +273,15 @@ standard OFX folder (a plug-in found twice runs from there):
 
 It is on by default; the Plug-In Manager marks it as bundled with its licence, and can turn it off (projects that
 use it keep it, bypassed). Its presets come from its bundle (`Contents\Resources\org.milanpro.vhs.presets.json`; Milan
-Pro reads `<identifier>.presets.json` there for any OFX bundle). Milan Pro's own effect of the same purpose is
-**VHS (Classic)** (`milan.fx.vhs`, MIT), unchanged; the Camcorder 2003 FX Package stays on it, because a package that
-names a missing plug-in is left out of the Video FX window altogether (`mvfx::packages::builtins`) and the bundled
-plug-in can be turned off or be absent (a development build without it).
+Pro reads `<identifier>.presets.json` there for any OFX bundle). It is the only VHS: Milan Pro's own former effect,
+**VHS (Classic)** (`milan.fx.vhs`), is removed. A project that used it (file format 1 and older) opens with the plug-in
+in its place (`project::migrate::v1_to_v2`), and user presets, FX Packages and default track FX that name it read the
+same way (`plugins::mvfx::upgrade_old_vhs`): enabled state and keyframes kept, Chroma bleed to Color bleed horiz
+(x 6), Tracking noise to Head switching (on above 0), Line jitter to Edge wave (x 10), Noise to Video noise (x 4200)
+and Video chroma noise (x 8192), Date stamp, Stamp text and Seed as they were; Scan lines and Color shift have no
+counterpart. The Camcorder 2003 FX Package uses the plug-in's Camcorder 2003 preset (with Add Noise); when the plug-in
+is turned off or absent (a development build without it) the package still lists, says "needs VHS", and applies with
+VHS added bypassed (`mvfx::packages::builtins`).
 
 ### VST2, DirectX and ASIO
 

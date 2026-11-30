@@ -516,8 +516,8 @@ version 3 only, distributed alongside Milan Pro (an aggregate on one distributio
 licence does not extend to Milan Pro, and Milan Pro's MIT licence does not cover it. It is its own Cargo workspace
 (plugins/milan-vhs, with no dependencies), its own binary (OFX Plugins\Milan VHS.ofx.bundle\Contents\Win64\Milan
 VHS.ofx in the install folder), and it runs in Milan Pro's plug-in host process through the OpenFX interface like any
-third-party OFX plug-in; none of its code is in crates/ or src/, and Milan Pro works without it (its own MIT effect,
-"VHS (Classic)", is unchanged).
+third-party OFX plug-in; none of its code is in crates/ or src/, and Milan Pro works without it (a project that uses
+it keeps the FX, bypassed).
 
 Provenance: joncampbell123/composite-video-simulator (https://github.com/joncampbell123/composite-video-simulator,
 C++, the original, under the GPL-2.0: no licence file in 2019, a bare GPL-2.0 LICENSE since 2026-05-14) ->

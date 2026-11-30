@@ -28,11 +28,20 @@ the minor number for feature releases, the patch number for fixes.
   in the install's `film-profiles` folder under CC BY-SA 4.0.
 
 ### Changed
-- Milan Pro's own VHS effect is now called **VHS (Classic)** (same effect, same id: projects, presets and the
-  Camcorder 2003 FX Package are unchanged); "VHS" is the bundled plug-in.
+- The Camcorder 2003 FX Package uses the VHS plug-in's Camcorder 2003 preset (with Add Noise as before). A built-in FX
+  Package whose plug-in is turned off or missing still lists, says what it needs ("needs VHS"), and applies with that
+  FX added bypassed.
+- Project files are format 2 (VHS (Classic) became the VHS plug-in, below); older builds open them read-only.
 - Internal: the code is a Cargo workspace of six crates (core model, engine, interchange, updater, plug-in host, app); the engine builds without the UI (R50).
 - Internal: CI checks formatting (rustfmt), clippy, licences and advisories (cargo-deny), the FFmpeg end-to-end tests
   and the Rust 1.85 build, and runs the benchmarks weekly (R51).
+
+### Removed
+- Milan Pro's own VHS effect (`milan.fx.vhs`, "VHS (Classic)"): the bundled **VHS** plug-in is the only VHS. Projects
+  that used it open with the plug-in in its place (event, track and Video Output FX; enabled state, keyframes and
+  presets kept), as do user presets, saved FX Packages and default track FX: Chroma bleed becomes Color bleed horiz,
+  Tracking noise Head switching, Line jitter Edge wave, Noise Video noise and Video chroma noise; Date stamp, Stamp
+  text and Seed carry over; Scan lines and Color shift have no counterpart and are dropped.
 
 ## 0.13.0
 
