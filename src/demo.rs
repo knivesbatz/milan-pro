@@ -327,15 +327,7 @@ pub fn overflow(ctx: &egui::Context) -> Vec<String> {
 }
 
 pub fn save_png(path: &Path, image: &ColorImage) -> anyhow::Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    let [w, h] = image.size;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), w as u32, h as u32);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()?.write_image_data(image.as_raw())?;
-    Ok(())
+    crate::engine::rgba::save_png_rgba(path, image.size, image.as_raw())
 }
 
 #[cfg(test)]

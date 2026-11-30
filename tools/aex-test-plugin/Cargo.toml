@@ -1,7 +1,7 @@
 # Milan Pro's own AE-format effect plug-in for the AE-format host tests (not part of the main build), written against
-# Milan's own declarations (src/bin/milan-plugin-host/aex/abi.rs) with no Adobe SDK material. Its PiPL resources are
-# written by Milan's own PiPL writer (src/engine/aex/pipl.rs) into a .res that build.rs links. Built by the ignored
-# tests in src/engine/aex (they run `cargo build --release` here) into target/aex-test-plugin, then copied as .aex.
+# Milan's own declarations (crates/milan-plugin-host/src/aex/abi.rs) with no Adobe SDK material. Its PiPL resources are
+# written by Milan's own PiPL writer (crates/milan-engine/src/aex/pipl.rs) into a .res that build.rs links. Built by the ignored
+# tests in crates/milan-engine/src/aex (they run `cargo build --release` here) into target/aex-test-plugin, then copied as .aex.
 [package]
 name = "milan-aex-test"
 version = "1.0.0"

@@ -1,0 +1,22 @@
+[package]
+name = "milan-updater"
+description = "Milan Pro: the update check, download, signature check and installer hand-off"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+milan-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+# Small blocking HTTPS client (rustls, no OpenSSL) and SHA-256 of the installer.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+sha2.workspace = true
+# R46: minisign signature verification of the update checksum (MIT, no dependencies).
+minisign-verify = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+windows.workspace = true

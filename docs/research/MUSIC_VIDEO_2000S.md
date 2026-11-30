@@ -221,7 +221,7 @@ a six-hour render back through Final Cut [1]. West released his video early beca
 technique *(excerpt)* [7].
 
 **Milan's version is an approximation.** Milan does not corrupt codec streams (unrepeatable, decoder-dependent
-and unsafe to render). Its **Datamosh** FX (`src/engine/mvfx/temporal.rs`) works on decoded pictures: every
+and unsafe to render). Its **Datamosh** FX (`crates/milan-engine/src/mvfx/temporal.rs`) works on decoded pictures: every
 *Keyframe interval* frames of the event, a picture is held as the "keyframe"; for the next *Smear length* frames that
 held picture is dragged along by block motion measured between each pair of consecutive source frames (blocks of
 *Block size*, a full search over +-*Motion search* on a quarter-resolution luma copy, the smallest move winning ties
@@ -244,8 +244,8 @@ clip. The two routes complement each other: procedural for speed and control, ov
 
 ## 7. Technique to Milan implementation
 
-What was built (`src/engine/mvfx/`, GPU twins in `src/engine/gpu/mvfx*.wgsl`). VEGAS names are used where VEGAS had
-a built-in of the same purpose (and VEGAS projects importing those FX now land on them, `src/interchange/vegas_map.rs`);
+What was built (`crates/milan-engine/src/mvfx/`, GPU twins in `crates/milan-engine/src/gpu/mvfx*.wgsl`). VEGAS names are used where VEGAS had
+a built-in of the same purpose (and VEGAS projects importing those FX now land on them, `crates/milan-interchange/src/vegas_map.rs`);
 the rest have plain names. Rows the sources do not back for these scenes are built where the owner asked for them
 and say so.
 

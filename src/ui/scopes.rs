@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use crate::engine::scopes::{self as sc, Channel, Hist, HistMode, Levels, Want};
+use crate::engine::{Rgba8, Rgba8Image};
 use super::icons::Icon;
 use super::theme;
 use super::toolbar::{text_menu, tool_button};
@@ -96,13 +97,13 @@ impl ScopePrefs {
 
 /// A frame to measure: the preview's, with Split-Screen View › Clipboard's region taken from the snapshot.
 struct Job {
-    img: Arc<ColorImage>,
-    split: Option<(Arc<ColorImage>, [f32; 4])>,
+    img: Arc<Rgba8Image>,
+    split: Option<(Arc<Rgba8Image>, [f32; 4])>,
     want: Want,
 }
 
 impl Job {
-    fn same(&self, img: &Arc<ColorImage>, split: Option<(&Arc<ColorImage>, [f32; 4])>, want: &Want) -> bool {
+    fn same(&self, img: &Arc<Rgba8Image>, split: Option<(&Arc<Rgba8Image>, [f32; 4])>, want: &Want) -> bool {
         let split_same = match (&self.split, split) {
             (None, None) => true,
             (Some((a, r)), Some((b, s))) => Arc::ptr_eq(a, b) && *r == s,
@@ -114,16 +115,16 @@ impl Job {
 
 /// The plots drawn on the scope thread, and the histograms.
 struct Done {
-    wave: Option<ColorImage>,
-    vector: Option<ColorImage>,
-    parade: Option<ColorImage>,
+    wave: Option<Rgba8Image>,
+    vector: Option<Rgba8Image>,
+    parade: Option<Rgba8Image>,
     hist: Vec<(Channel, Hist)>,
 }
 
 fn work(job: &Job) -> Done {
     let spliced = job.split.as_ref().map(|(o, r)| sc::splice(&job.img, o, *r));
     let s = sc::analyze(spliced.as_ref().unwrap_or(&job.img), &job.want);
-    let trace = Color32::from_gray(235);
+    let trace = Rgba8::from_gray(235);
     // A composite waveform marks two points per pixel; the parade three, one in each channel's third.
     let wave_n = s.samples * if job.want.composite { 2 } else { 1 };
     let rgb = [Channel::Red, Channel::Green, Channel::Blue];
@@ -175,8 +176,8 @@ impl Scopes {
     fn receive(&mut self, ctx: &Context) {
         let Some((_, rx)) = &self.chan else { return };
         let Some(d) = rx.try_iter().last() else { return };
-        let put = |slot: &mut Option<TextureHandle>, img: Option<ColorImage>, name: &str| {
-            *slot = img.map(|img| match slot.take() {
+        let put = |slot: &mut Option<TextureHandle>, img: Option<Rgba8Image>, name: &str| {
+            *slot = img.map(crate::pixels::into_egui).map(|img| match slot.take() {
                 Some(mut t) => {
                     t.set(img, TextureOptions::LINEAR);
                     t
@@ -215,7 +216,7 @@ pub fn scopes_toolbar(ui: &mut Ui, s: &mut Scopes, p: &mut ScopePrefs) -> bool {
 /// The scopes of `frame` (the Video Preview's composited frame; `split`: Split-Screen View › Clipboard's snapshot and
 /// region). While `playing` they follow the frame only with Update Scopes while Playing on. True when the preferences
 /// changed.
-pub fn draw_scopes(ui: &mut Ui, s: &mut Scopes, p: &mut ScopePrefs, frame: Option<&Arc<ColorImage>>, split: Option<(&Arc<ColorImage>, [f32; 4])>, playing: bool) -> bool {
+pub fn draw_scopes(ui: &mut Ui, s: &mut Scopes, p: &mut ScopePrefs, frame: Option<&Arc<Rgba8Image>>, split: Option<(&Arc<Rgba8Image>, [f32; 4])>, playing: bool) -> bool {
     let before = *p;
     let ctx = ui.ctx().clone();
     s.receive(&ctx);
@@ -426,7 +427,7 @@ fn histograms(ui: &mut Ui, r: Rect, hist: &[(Channel, Hist)]) {
         for (k, &c) in h.bins.iter().enumerate() {
             if c > 0 {
                 let x = g.min.x + k as f32 * bw;
-                mesh.add_colored_rect(Rect::from_min_max(pos2(x, g.max.y - c as f32 / max * g.height()), pos2(x + bw.max(1.0), g.max.y)), ch.color());
+                mesh.add_colored_rect(Rect::from_min_max(pos2(x, g.max.y - c as f32 / max * g.height()), pos2(x + bw.max(1.0), g.max.y)), crate::pixels::color(ch.color()));
             }
         }
         p.add(mesh);
@@ -461,8 +462,8 @@ mod tests {
     /// region is part of what is measured.
     #[test]
     fn a_frame_is_measured_once() {
-        let img = Arc::new(ColorImage::new([4, 4], Color32::WHITE));
-        let snap = Arc::new(ColorImage::new([4, 4], Color32::BLACK));
+        let img = Arc::new(Rgba8Image::new([4, 4], Rgba8::WHITE));
+        let snap = Arc::new(Rgba8Image::new([4, 4], Rgba8::BLACK));
         let want = ScopePrefs::default().want();
         let job = Job { img: img.clone(), split: None, want };
         assert!(job.same(&img, None, &want));

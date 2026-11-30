@@ -338,7 +338,7 @@ fn package_grid(ui: &mut Ui, c: &mut Chooser, out: &mut ChooserOut) {
                 Some(h) => Some(h.id()),
                 None if budget > 0 => {
                     budget -= 1;
-                    let h = ui.ctx().load_texture(format!("package_{}", pk.name), packages::thumb(pk), TextureOptions::LINEAR);
+                    let h = ui.ctx().load_texture(format!("package_{}", pk.name), crate::pixels::into_egui(packages::thumb(pk)), TextureOptions::LINEAR);
                     let id = h.id();
                     c.pkg_thumbs.insert(pk.name.clone(), h);
                     Some(id)
@@ -381,13 +381,17 @@ fn package_grid(ui: &mut Ui, c: &mut Chooser, out: &mut ChooserOut) {
 }
 
 fn thumb_image(info: &'static PluginInfo, preset: &Tile, p: f32) -> ColorImage {
+    crate::pixels::into_egui(thumb_rgba(info, preset, p))
+}
+
+fn thumb_rgba(info: &'static PluginInfo, preset: &Tile, p: f32) -> crate::engine::Rgba8Image {
     // An OFX plug-in's tile is the sample as it is: tiles are drawn on the UI thread, plug-ins run in their host.
     if ofx::is_hosted(info.id) {
         return thumbs::sample();
     }
     match preset {
         Tile::Builtin(k) => thumbs::preset_thumb(info, info.presets.get(*k), p),
-        Tile::User(u) => plugins::eval(&plugins::new_user_fx(info, u), 0.0).map_or_else(|| ColorImage::new([thumbs::W, thumbs::H], Color32::BLACK), |e| thumbs::eval_thumb(info.kind, &e, p)),
+        Tile::User(u) => plugins::eval(&plugins::new_user_fx(info, u), 0.0).map_or_else(|| crate::engine::Rgba8Image::new([thumbs::W, thumbs::H], crate::engine::Rgba8::BLACK), |e| thumbs::eval_thumb(info.kind, &e, p)),
     }
 }
 

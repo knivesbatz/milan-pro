@@ -25,7 +25,7 @@ pub fn update_window(ctx: &Context, up: &mut Updater, auto_check: &mut bool, blo
     };
     let out = match (&up.state, hit) {
         (State::Available(_), Some(0)) => {
-            up.download(ctx);
+            up.download(&crate::repaint(ctx));
             return None;
         }
         (State::Available(r), Some(2)) => Some(UpdateResult::Skip(r.version.clone())),

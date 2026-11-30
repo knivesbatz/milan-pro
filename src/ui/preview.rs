@@ -2,6 +2,7 @@
 use eframe::egui::*;
 use std::sync::Arc;
 use crate::decode::{Isolate, Preview, Quality, Size};
+use crate::engine::Rgba8Image;
 use crate::history::History;
 use crate::project::*;
 use super::icons::{Icon, paint_icon};
@@ -29,7 +30,7 @@ pub struct PreviewView {
     pub split_clipboard: bool,
     pub split_region: [f32; 4],
     /// The last Copy Snapshot to Clipboard frame (Split-Screen View › Clipboard shows it), and its texture.
-    pub snapshot: Option<(Arc<ColorImage>, TextureHandle)>,
+    pub snapshot: Option<(Arc<Rgba8Image>, TextureHandle)>,
     /// Where a drag in the picture started (display 0-1), while one draws a new split region.
     split_drag: Option<Pos2>,
     /// The output rotation the frame was last drawn with (the toolbar's Select Left / Right Half go by it).
@@ -60,7 +61,7 @@ const RIGHT_HALF: [f32; 4] = [0.5, 0.0, 1.0, 1.0];
 
 impl PreviewView {
     /// The frame Split-Screen View › Clipboard puts in the region, while it is on (the scopes measure it too).
-    pub fn split_snapshot(&self) -> Option<(&Arc<ColorImage>, [f32; 4])> {
+    pub fn split_snapshot(&self) -> Option<(&Arc<Rgba8Image>, [f32; 4])> {
         self.snapshot.as_ref().filter(|_| self.split && self.split_clipboard).map(|(img, _)| (img, self.split_region))
     }
 
@@ -165,9 +166,9 @@ pub fn draw_preview_toolbar(ui: &mut Ui, preview: &mut Preview, view: &mut Previ
     let has = preview.image.is_some();
     if tool_button(ui, Icon::SnapshotCopy, "Copy Snapshot to Clipboard", has, false).clicked() {
         if let Some(img) = preview.image.as_ref().map(|p| p.image()) {
-            ui.ctx().copy_image((*img).clone());
+            ui.ctx().copy_image(crate::pixels::to_egui(&img));
             // R16b: kept for Split-Screen View › Clipboard.
-            let tex = ui.ctx().load_texture("split_snapshot", img.clone(), TextureOptions::LINEAR);
+            let tex = ui.ctx().load_texture("split_snapshot", crate::pixels::to_egui(&img), TextureOptions::LINEAR);
             view.snapshot = Some((img.clone(), tex));
             msg = Some(format!("Snapshot copied to the clipboard ({}x{}).", img.width(), img.height()));
         }
@@ -198,7 +199,7 @@ fn quality_menu(ui: &mut Ui, preview: &mut Preview) {
 fn save_snapshot(preview: &Preview) -> Option<String> {
     let img = preview.image.as_ref()?.image();
     let path = rfd::FileDialog::new().add_filter("PNG Image", &["png"]).set_file_name("Snapshot.png").save_file()?;
-    Some(match crate::demo::save_png(&path, &img) {
+    Some(match crate::engine::rgba::save_png(&path, &img) {
         Ok(()) => format!("Snapshot saved to {}", path.display()),
         Err(e) => format!("Could not save snapshot: {e}"),
     })

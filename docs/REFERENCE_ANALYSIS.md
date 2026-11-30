@@ -57,7 +57,7 @@ re-checked on 2026-11-26.
 | Online services | `Online\` (MAGIX account, YouTube, Vimeo, Facebook upload DLLs, OAuth), `sfmarket2.dll` | Upload from the Render dialog. Not in Milan Pro. |
 | Music identification | `gnsdk_*.dll` + `gnsdk_license.txt` (Gracenote) | Used by the Audio CD features. Not in Milan Pro. |
 | Stabiliser | `proDADMercalli20.dll` | The third-party library behind the Stabilize OFX plug-in; the plug-in cannot load without it (section 6.1). |
-| Miscellaneous | `MuCaAudioSync_x64.dll` (multicamera audio sync), `mxmetamux_x64.dll`, `vdlxipp61_x64.dll` (Intel IPP), `sonymvd2pro_xp.dll` (MPEG-2 video decoder), `sftutor*.dll` + `vegas.tut` (Show Me How), `ApplicationRegistration.exe`, `PRSConfig.exe`, `NGenTool.exe`, `eula\`, `Language\`, `de`/`es`/`fr` resource folders, `Protein\`, `install.cfg`, `readme` | The multicamera sync library confirms VEGAS aligns by audio in native code; Milan Pro's R17a does the same in `src/engine/sync.rs`. |
+| Miscellaneous | `MuCaAudioSync_x64.dll` (multicamera audio sync), `mxmetamux_x64.dll`, `vdlxipp61_x64.dll` (Intel IPP), `sonymvd2pro_xp.dll` (MPEG-2 video decoder), `sftutor*.dll` + `vegas.tut` (Show Me How), `ApplicationRegistration.exe`, `PRSConfig.exe`, `NGenTool.exe`, `eula\`, `Language\`, `de`/`es`/`fr` resource folders, `Protein\`, `install.cfg`, `readme` | The multicamera sync library confirms VEGAS aligns by audio in native code; Milan Pro's R17a does the same in `crates/milan-engine/src/sync.rs`. |
 
 ### 1.2 Shared plug-in folder
 
@@ -95,11 +95,11 @@ behaviours no document settles is in section 10.
 
 | Extension | What it is | Milan Pro |
 |---|---|---|
-| `.veg` | The project. A binary, version-specific container with no public specification; projects saved by a newer VEGAS do not open in older ones. No `.veg` exists on this machine (VEGAS 15 ships no sample projects), so its chunk structure could not be observed; `research/VEG_FORMAT.md` records what was tried. | Never written. Read only for the media paths it contains (UTF-16LE strings, `interchange::scan_veg` in `src/interchange/vegas.rs`), as a fallback when the script route is not available. Milan's own project is `.mnle`, JSON (`src/project.rs`, with `format_version` and migrations in `src/project/migrate.rs`). |
+| `.veg` | The project. A binary, version-specific container with no public specification; projects saved by a newer VEGAS do not open in older ones. No `.veg` exists on this machine (VEGAS 15 ships no sample projects), so its chunk structure could not be observed; `research/VEG_FORMAT.md` records what was tried. | Never written. Read only for the media paths it contains (UTF-16LE strings, `interchange::scan_veg` in `crates/milan-interchange/src/vegas.rs`), as a fallback when the script route is not available. Milan's own project is `.mnle`, JSON (`crates/milan-core/src/project.rs`, with `format_version` and migrations in `crates/milan-core/src/project/migrate.rs`). |
 | `.veg.bak` | The copy VEGAS keeps of the previous save. | `.mnle.bak` on save (R42), plus timed autosave and crash recovery (R43). |
 | `.vf` | A VEGAS project template / the Movie Studio project extension (same container family). Not seen here. | Not read. Milan Pro's templates are plain `.mnle` files (`src/ui/dialogs/template.rs`). |
-| `.sfk` | Peak data VEGAS writes beside each audio file, so waveforms draw without decoding again. | Milan Pro keeps peaks in its own cache (`src/engine/caches.rs`), never beside the media; Rebuild Audio Peaks (R18a) rebuilds them. `.sfk` files are not read. |
-| `.sfvp0` | VEGAS's video proxy beside the source (Project Media › Create Video Proxy). Whether FFmpeg can decode one is unconfirmed (section 10). | Milan Pro makes its own proxies (`src/proxy.rs`: 1280 wide, a keyframe every 15 frames). `.sfvp0` files are ignored. |
+| `.sfk` | Peak data VEGAS writes beside each audio file, so waveforms draw without decoding again. | Milan Pro keeps peaks in its own cache (`crates/milan-engine/src/caches.rs`), never beside the media; Rebuild Audio Peaks (R18a) rebuilds them. `.sfk` files are not read. |
+| `.sfvp0` | VEGAS's video proxy beside the source (Project Media › Create Video Proxy). Whether FFmpeg can decode one is unconfirmed (section 10). | Milan Pro makes its own proxies (`crates/milan-engine/src/proxy.rs`: 1280 wide, a keyframe every 15 frames). `.sfvp0` files are ignored. |
 | `.VegasWindowLayout` | A saved window layout (section 1.1). | Milan Pro layouts are JSON under the preferences folder (`src/ui/dock.rs`, `Layout`). The VEGAS files were used as the list of built-in layouts to provide, not parsed. |
 | `.vegprefs` | Exported preferences (VEGAS 23). | Export/Import Preferences is R49. |
 | `.milan.json` | Not a VEGAS file: the interchange document the scripts in `tools/vegas` write and read (format `milan-vegas`, version 2). | The whole VEGAS interchange ([INTERCHANGE.md](INTERCHANGE.md)). |
@@ -154,7 +154,7 @@ What is not here: no ProRes writer (VEGAS 15 reads ProRes through QuickTime only
 no CineForm, no image-sequence EXR. VEGAS 16 to 23 added some of these through later FileIO plug-ins.
 
 **Milan Pro** reads and writes everything through one bundled FFmpeg (`installer/fetch-ffmpeg.ps1` fetches the
-`gyan.dev` full build; `src/decode.rs`, `src/media.rs`, `src/engine/vdecode.rs`), so its format list is FFmpeg's
+`gyan.dev` full build; `crates/milan-engine/src/decode.rs`, `crates/milan-engine/src/media.rs`, `crates/milan-engine/src/vdecode.rs`), so its format list is FFmpeg's
 (`REMAINING.md` section 4.3). The practical differences: Milan Pro decodes RED only if FFmpeg's build does (it does
 not; R3D needs the RED SDK, which is proprietary), has no XDCAM/P2/XAVC MXF *writer* profiles beyond DNxHR MXF, and
 cannot read Sony RAW or MVC; in return it reads and writes ProRes, DNxHR, CineForm, FFV1, VP8/VP9, AV1, Opus and FLAC
@@ -171,7 +171,7 @@ MXF (XDCAM HD/IMX, P2, HDCAM SR), Dolby Digital AC-3 Studio, WAV, AIFF, FLAC, Og
 through WIC (PNG, JPEG, TIFF, BMP) and animated GIF. Hardware encoding goes through the vendor SDK of each plug-in
 (MainConcept CUDA/OpenCL, Intel Media SDK for HEVC, Sony's CUDA/OpenCL motion estimation), chosen per template.
 
-Milan Pro's render path (`src/engine/render.rs`, `src/render.rs`) composes every frame through the same plan,
+Milan Pro's render path (`crates/milan-engine/src/render/mod.rs`, `crates/milan-engine/src/render/templates.rs`) composes every frame through the same plan,
 compositor and mixer as the preview and pipes raw frames into one FFmpeg encoder; the 38 built-in templates and the
 Customize Template dialog cover MP4 H.264/HEVC/AV1, QuickTime ProRes/DNxHR/CineForm, MXF DNxHR, WebM VP8/VP9, Matroska
 FFV1, MPEG-2 TS/PS with AC-3, AVI MJPEG, WAV, MP3, FLAC and image sequences; NVENC, Quick Sync, AMF and Media Foundation
@@ -210,7 +210,7 @@ would: 73 load, 8 describe, none renders, and HitFilm Vegas Basic stops in its d
 host's name. **No VEGAS-installed OFX plug-in runs in Milan Pro, and Milan Pro does not fake a host identity or the
 private suites to change that.**
 
-Milan Pro's OFX host (`src/engine/ofx`, `src/bin/milan-plugin-host`) implements the standard suites and runs
+Milan Pro's OFX host (`crates/milan-engine/src/ofx`, `crates/milan-plugin-host/src`) implements the standard suites and runs
 plug-ins out of process over a named pipe with frames in shared memory. It is verified against the project's own test
 bundle (`tools/ofx-test-plugin`) and third-party plug-ins the user installs ([compat/ofx-spektrafilm.md](compat/ofx-spektrafilm.md)
 is one such report). The VEGAS folder is not scanned by default.
@@ -246,7 +246,7 @@ interchange by *name* (Milan Pro's built-in EQ, Compressor, Noise Gate, Reverb, 
 `sftrans1.dll`, `vidpcore.dll` and `PluginWrapper.dll`. They use a VEGAS-private COM interface from the Sony Vegas
 era; `PluginWrapper.dll` presents them to the OFX-based pipeline. There is no SDK for them, and VEGAS 15 still loads
 them for projects that reference the old effect ids. Milan Pro has no equivalent and needs none: the interchange
-scripts see effects through `Effect.PlugIn.UniqueID`, and `vegas_map` (`src/interchange/vegas_map.rs`) maps the OFX ids.
+scripts see effects through `Effect.PlugIn.UniqueID`, and `vegas_map` (`crates/milan-interchange/src/vegas_map.rs`) maps the OFX ids.
 
 ### 6.5 Other plug-in points
 
@@ -314,7 +314,7 @@ Milan Pro does not implement or emulate it.
 
 ### 7.3 The OFX SDK
 
-Standard OpenFX headers are BSD-licensed and public; Milan Pro's host is written against them (`src/engine/ofx`).
+Standard OpenFX headers are BSD-licensed and public; Milan Pro's host is written against them (`crates/milan-engine/src/ofx`).
 VEGAS's extension headers come with the VEGAS Pro OFX SDK, which is not public and whose terms are MAGIX's; Milan Pro
 does not use them (section 6.1).
 
@@ -335,9 +335,9 @@ feasible if asked), ASIO is not shipped for licensing reasons, SDI output is not
 
 Milan Pro never parses or writes `.veg`. Projects cross in both directions through the two scripts and one JSON
 document; [INTERCHANGE.md](INTERCHANGE.md) lists, field by field, what carries, what converts and what is reported
-as lost. The import side is `src/interchange/vegas.rs` (parsing, media probing, project building) and
-`src/interchange/vegas_map.rs` (VEGAS plug-in ids and parameters to Milan built-ins, with scaling); the export side is
-`src/interchange/vegas_export.rs` (the same map run backwards, plus an export report of what VEGAS lacks). A round-trip
+as lost. The import side is `crates/milan-interchange/src/vegas.rs` (parsing, media probing, project building) and
+`crates/milan-interchange/src/vegas_map.rs` (VEGAS plug-in ids and parameters to Milan built-ins, with scaling); the export side is
+`crates/milan-interchange/src/vegas_export.rs` (the same map run backwards, plus an export report of what VEGAS lacks). A round-trip
 test exports a project and reads it back through the import parser. The media scan of a `.veg` is the no-VEGAS
 fallback.
 
@@ -354,13 +354,13 @@ not feasible as stated, with that route as its deliverable.
 
 VEGAS's EDL export is a bundled JScript (`Export EDL.js`) that writes a CMX-style list from the timeline; there is no
 EDL importer in VEGAS 15. Milan Pro reads and writes CMX3600 (V and A1/A2, cuts, dissolves, speed lines, reel names
-from file names, drop and non-drop frame) in `src/interchange/edl.rs` (R28).
+from file names, drop and non-drop frame) in `crates/milan-interchange/src/edl.rs` (R28).
 
 ### 8.4 XML and other editors
 
 VEGAS has no FCP XML or FCPXML path of its own; third-party scripts do it through the scripting API. Milan Pro
-reads and writes FCP7 `xmeml` (`src/interchange/xmeml.rs`), FCPXML 1.10 (`src/interchange/fcpxml.rs`) and
-OpenTimelineIO (`src/interchange/otio.rs`) directly (R28, R29), which also reach Premiere and Resolve. Milan Pro's own
+reads and writes FCP7 `xmeml` (`crates/milan-interchange/src/xmeml.rs`), FCPXML 1.10 (`crates/milan-interchange/src/fcpxml.rs`) and
+OpenTimelineIO (`crates/milan-interchange/src/otio.rs`) directly (R28, R29), which also reach Premiere and Resolve. Milan Pro's own
 `.mnle` is JSON with a schema version, so other tools can read it without Milan Pro.
 
 ### 8.5 Closed captions and subtitles
@@ -395,7 +395,7 @@ Deprecated Features, and Options › Export / Import Preferences.
 | Deprecated Features (23) | Re-enable features VEGAS removed | No equivalent |
 
 **Project Properties** (Alt+Enter) has Video, Audio, Ruler, Summary and Audio CD tabs; Milan Pro's dialog has the same
-tabs (`src/ui/dialogs` and `src/project.rs`, `ProjectSettings`, `AudioSettings`, `Ruler`), with the 15 ruler formats
+tabs (`src/ui/dialogs` and `crates/milan-core/src/project.rs`, `ProjectSettings`, `AudioSettings`, `Ruler`), with the 15 ruler formats
 and the exact 30000/1001 timebase (R1), master bus mode and the audio properties (R8b).
 
 ---
@@ -408,12 +408,12 @@ documentation. They stand, with the current Milan Pro choice beside each; R55 re
 | Question | Milan Pro today |
 |---|---|
 | The video crossfade rule for a same-track overlap without a transition (true dissolve, or both fades drawn) | A true dissolve: outgoing at full alpha, incoming on top with its fade-in (decision 0.9) |
-| What an Auto Ripple trim of an event's *start* moves | The later events move by the trimmed amount (`src/edit.rs`) |
+| What an Auto Ripple trim of an event's *start* moves | The later events move by the trimmed amount (`crates/milan-core/src/edit.rs`) |
 | Whether the VP16 Selection tool's rubber band also sets the time selection | It selects events only |
 | Whether Insert Track goes above or below the focused track | Above |
 | The exact names of the Fade to Color, Flash and Additive Dissolve transitions | As `vegas_map` names them |
 | Whether new Pan/Crop and Track Motion keys default to Smooth | Smooth |
-| Whether Track FX run before or after Track Motion | Track FX first, then Track Motion (`src/engine/plan.rs`) |
+| Whether Track FX run before or after Track Motion | Track FX first, then Track Motion (`crates/milan-engine/src/plan.rs`) |
 | Whether Bypass All Audio FX affects a render | It does not: it is a monitoring switch |
 | The scripting API property names used by the export and import scripts | Compiled against the assembly, not run |
 | Whether FFmpeg can decode `.sfvp0` proxy files | Unknown; Milan Pro makes its own proxies |
@@ -425,9 +425,9 @@ and which formats `sflgaplg`, `stl2plg`, `sctplug` and `vduplug` really cover (s
 
 ## 11. How VEGAS's model maps onto Milan Pro's
 
-Milan Pro's data model is `src/project.rs` (one `Project`: `ProjectSettings`, a `Timeline` of video and audio
+Milan Pro's data model is `crates/milan-core/src/project.rs` (one `Project`: `ProjectSettings`, a `Timeline` of video and audio
 `Track`s holding `Clip`s, a media pool of `MediaItem`s, `Marker`s, `Region`s, `AudioSettings` with `Bus`es, and a
-`MasterBus`). The engine (`src/engine`) turns it into plans: `plan.rs` compiles the timeline into a video plan (one
+`MasterBus`). The engine (`crates/milan-engine/src`) turns it into plans: `plan.rs` compiles the timeline into a video plan (one
 `frame_plan` per frame) and an audio plan, `composite.rs` (CPU) and `gpu/` (wgpu) compose a frame plan, `mix.rs` mixes
 the audio plan block by block, and `render.rs` runs both into one FFmpeg encoder. The table says, concept by concept,
 what VEGAS has, what Milan Pro has, and where they part on purpose.
@@ -440,7 +440,7 @@ what VEGAS has, what Milan Pro has, and where they part on purpose.
 | Parent/child compositing (Make Compositing Child, Parent Composite Mode, Parent Motion) | `child`, `parent_mode`, `parent_motion`: a child composites into the nearest non-child track above, and the parent's group goes onto the tracks below through `parent_mode` | Same model, including the Custom mode's compositor plug-in (`compositor: Option<Fx>`) |
 | Adjustment Tracks (VEGAS 23) | `adjustment: bool`: the track's FX apply to the composite below it, as strong as its level envelope | Same |
 | Track groups (collapsible, group mute/solo) | `TrackGroup` in the timeline, with `group_of` lookups | Same (R5) |
-| Audio track routing: output to master or a bus, sends, pan type, input monitoring, automation mode | `out: Out`, `sends: Vec<AudioSend>`, `pan_type`, `monitor`, `automation`, `auto_controls` | The six VEGAS pan types are implemented (`src/engine/mix.rs`); stereo output only until R10a |
+| Audio track routing: output to master or a bus, sends, pan type, input monitoring, automation mode | `out: Out`, `sends: Vec<AudioSend>`, `pan_type`, `monitor`, `automation`, `auto_controls` | The six VEGAS pan types are implemented (`crates/milan-engine/src/mix.rs`); stereo output only until R10a |
 
 ### 11.2 Events, takes and media
 
@@ -460,7 +460,7 @@ what VEGAS has, what Milan Pro has, and where they part on purpose.
 
 | VEGAS | Milan Pro | Deliberate differences |
 |---|---|---|
-| Track envelopes (Volume, Pan, Mute, Composite Level, Fade to Color, bus sends, FX automation), event envelopes (Velocity, event Volume/Pan/Mute), bus envelopes; points with Linear, Fast, Slow, Smooth, Sharp, Hold curves | `Envelope { kind: EnvKind, points: Keyframes<f32> }` on tracks, clips and buses; `Keyframe<T> { t, v, curve: Curve }`; FX automation in `Fx.auto` per parameter; automation modes Off / Read / Write (Touch) / Write (Latch) | The same curve set. Milan Pro keeps every keyed value (Pan/Crop, Track Motion, FX parameters, envelopes) in one generic `Keyframes<T>` (`src/engine/keyframes.rs`), so the keyframe controller and the envelope editing share code. |
+| Track envelopes (Volume, Pan, Mute, Composite Level, Fade to Color, bus sends, FX automation), event envelopes (Velocity, event Volume/Pan/Mute), bus envelopes; points with Linear, Fast, Slow, Smooth, Sharp, Hold curves | `Envelope { kind: EnvKind, points: Keyframes<f32> }` on tracks, clips and buses; `Keyframe<T> { t, v, curve: Curve }`; FX automation in `Fx.auto` per parameter; automation modes Off / Read / Write (Touch) / Write (Latch) | The same curve set. Milan Pro keeps every keyed value (Pan/Crop, Track Motion, FX parameters, envelopes) in one generic `Keyframes<T>` (`crates/milan-core/src/keyframes.rs`), so the keyframe controller and the envelope editing share code. |
 | Lock Envelopes to Events | `lock_envelopes` preference; `edit::shift_clip_keys` | Same |
 
 ### 11.4 Busses, FX chains and the master
@@ -469,7 +469,7 @@ what VEGAS has, what Milan Pro has, and where they part on purpose.
 |---|---|---|
 | Audio busses (up to 26), assignable FX chains, input busses, the master bus; each with FX, volume, pan, mute, envelopes, output routing | `AudioSettings { buses: Vec<Bus>, fx: Vec<Bus> (assignable chains), ... }`; `Bus` has `fx`, `volume`, `pan`, `muted`, `envelopes`, `out`, `automation`; `MasterBus` has `gain`, `audio_fx`, `video_fx`, the Video Bus Track's envelopes | Same topology (R8a/b). The master bus is stereo until R10a. |
 | Video Output FX (the Video Bus) with Fade to Color, Motion Blur Amount and Video Supersampling envelopes | `MasterBus.video_fx` and `video_envelopes`, applied in `plan.rs` after the last track | Same |
-| FX chains anywhere: a list of plug-in instances with bypass, parameters, presets | `Fx { id, plugin, enabled, params: BTreeMap<key, Keyframes<f32>>, text, auto }`; one registry for video FX, transitions, generators, audio FX and compositors (`src/engine/plugins.rs`) | VEGAS has separate plug-in models per kind; Milan Pro has one (decision 0.4) and one FX window for every target (decision 0.5). Plug-in ids are `milan.*` for built-ins, `ofx:`, `vst3:` and `clap:` for hosted plug-ins. |
+| FX chains anywhere: a list of plug-in instances with bypass, parameters, presets | `Fx { id, plugin, enabled, params: BTreeMap<key, Keyframes<f32>>, text, auto }`; one registry for video FX, transitions, generators, audio FX and compositors (`crates/milan-core/src/plugins/mod.rs`) | VEGAS has separate plug-in models per kind; Milan Pro has one (decision 0.4) and one FX window for every target (decision 0.5). Plug-in ids are `milan.*` for built-ins, `ofx:`, `vst3:` and `clap:` for hosted plug-ins. |
 
 ### 11.5 Pan/Crop, Track Motion and compositing
 
@@ -480,7 +480,7 @@ the result of the tracks below; parent/child groups composite as a unit; the vid
 envelopes finish the frame. Milan Pro's `plan.rs` produces exactly that order per frame (`TrackPlan` / `EventPlan` with
 an `Affine` per stage, `MaskPlan` for Pan/Crop masks, `Halo` for shadow and glow, `Composite` per track), and
 `composite.rs` or the GPU compositor executes it. The compositing modes are VEGAS's list (`Composite` in
-`src/project.rs`) plus Milan's own extra blend modes behind a preference, which the interchange reports rather than
+`crates/milan-core/src/project.rs`) plus Milan's own extra blend modes behind a preference, which the interchange reports rather than
 converts. Whether Track FX precede Track Motion is on the confirm list (section 10); the plan's order is the one
 VEGAS's FX window layout implies (FX on the track's picture, then the motion).
 
@@ -489,9 +489,9 @@ VEGAS's FX window layout implies (FX on the track's picture, then the motion).
 | VEGAS | Milan Pro | Deliberate differences |
 |---|---|---|
 | Project properties: size, frame rate, field order, pixel aspect, full-resolution rendering quality, motion blur type, deinterlace method, pixel format (8-bit / 32-bit float), sample rate, bit depth, master bus mode, ruler format and tempo | `ProjectSettings` and `AudioSettings` with the same fields; `Ruler` with 15 formats and the 30000/1001 timebase | 8-bit sRGB compositing until R40b; stereo until R10a |
-| Preview: a frame cache, Dynamic RAM Preview, Selectively Prerender, proxies, preview quality Draft/Preview/Good/Best × Auto/Full/Half/Quarter, Adjust Size and Quality for Optimal Playback | The "milan-video" worker composes frame plans from persistent FFmpeg decoder processes (`src/engine/worker.rs`, `src/engine/vdecode.rs`); RAM preview, prerender and a disk frame cache (R23); proxies (`src/proxy.rs`); the same quality grid; adaptive quality (R19) | Decoders are child processes, not in-process codecs: a decoder crash cannot take the editor down, at the cost of a pipe per stream |
-| Playback: audio-clocked, with JKL shuttle and a rate slider | `src/audio.rs` (cpal / WASAPI) drives the clock; the mixer runs on its own thread from the audio plan; the video worker follows the clock frame (`FEATURE_PLAN.md` §1.4 to 1.6) | Same model |
-| Render: per-plug-in encoders with templates, Customize Template, a render queue (VEGAS 23), Batch Render script | `src/engine/render.rs` composes every frame at the template's size and pipes raw video and f32 audio into one FFmpeg process; templates in `src/render.rs`; the queue, Batch Render and Render Audio Tracks (R12) | Everything goes through FFmpeg, so the format list is FFmpeg's (section 5); a render works on a snapshot of the project so editing continues |
+| Preview: a frame cache, Dynamic RAM Preview, Selectively Prerender, proxies, preview quality Draft/Preview/Good/Best × Auto/Full/Half/Quarter, Adjust Size and Quality for Optimal Playback | The "milan-video" worker composes frame plans from persistent FFmpeg decoder processes (`crates/milan-engine/src/worker.rs`, `crates/milan-engine/src/vdecode.rs`); RAM preview, prerender and a disk frame cache (R23); proxies (`crates/milan-engine/src/proxy.rs`); the same quality grid; adaptive quality (R19) | Decoders are child processes, not in-process codecs: a decoder crash cannot take the editor down, at the cost of a pipe per stream |
+| Playback: audio-clocked, with JKL shuttle and a rate slider | `crates/milan-engine/src/audio.rs` (cpal / WASAPI) drives the clock; the mixer runs on its own thread from the audio plan; the video worker follows the clock frame (`FEATURE_PLAN.md` §1.4 to 1.6) | Same model |
+| Render: per-plug-in encoders with templates, Customize Template, a render queue (VEGAS 23), Batch Render script | `crates/milan-engine/src/render/mod.rs` composes every frame at the template's size and pipes raw video and f32 audio into one FFmpeg process; templates in `crates/milan-engine/src/render/templates.rs`; the queue, Batch Render and Render Audio Tracks (R12) | Everything goes through FFmpeg, so the format list is FFmpeg's (section 5); a render works on a snapshot of the project so editing continues |
 | Nested projects (`.veg` as media) | `.mnle` as media, played and rendered through the engine with a cycle guard (R6) | Same idea |
 
 ### 11.7 Windows and docking

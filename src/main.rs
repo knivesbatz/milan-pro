@@ -1,30 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod audio;
-mod autosave;
-mod camera;
 mod decode;
 mod demo;
 mod diagnostics;
-mod edit;
-mod engine;
-mod history;
-mod interchange;
-mod library;
+mod gpu;
 mod logger;
-mod media;
 mod overlays;
-mod proc;
-mod project;
-mod proxy;
-mod record;
-mod render;
+mod pixels;
 mod settings;
 mod ui;
-mod updater;
-#[cfg(windows)]
-mod wasapi;
+
+// R50: the crates of the workspace, under the module names the app's code has always used.
+use milan_core::{autosave, edit, history, library, project};
+use milan_engine as engine;
+use milan_engine::{audio, media, proc, proxy, record, render};
+use milan_interchange as interchange;
+use milan_updater as updater;
 
 use eframe::egui;
 
@@ -81,12 +73,12 @@ fn main() -> eframe::Result<()> {
     }
     let mut options = eframe::NativeOptions { viewport, ..Default::default() };
     // R21a: the UI paints through wgpu (Vulkan), on the adapter Preferences › Video chose, and the compositor shares
-    // that device (`engine::gpu::attach`). Built with `--features glow` only, eframe's OpenGL painter stays.
+    // that device (`gpu::attach`). Built with `--features glow` only, eframe's OpenGL painter stays.
     #[cfg(feature = "wgpu")]
     {
         let gpu = if launch.demo { String::new() } else { settings::Prefs::load().gpu };
         options.renderer = eframe::Renderer::Wgpu;
-        options.wgpu_options = engine::gpu::wgpu_options(&gpu);
+        options.wgpu_options = gpu::wgpu_options(&gpu);
     }
     #[cfg(not(feature = "wgpu"))]
     {
@@ -97,6 +89,15 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(app::MeridianApp::new(cc, launch)))),
     )
+}
+
+/// R50: egui's repaint request as the `Repaint` the engine's threads call.
+pub fn repaint(ctx: &egui::Context) -> milan_core::Repaint {
+    let ctx = ctx.clone();
+    milan_core::Repaint::new(move |after| match after {
+        None => ctx.request_repaint(),
+        Some(d) => ctx.request_repaint_after(d),
+    })
 }
 
 /// The window and taskbar icon of every Milan Pro window (the exe's own icon is assets/brand/milan-pro.ico, build.rs).

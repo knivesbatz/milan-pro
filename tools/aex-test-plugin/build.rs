@@ -1,6 +1,6 @@
 //! Writes the test plug-in's PiPL resources with Milan's own PiPL writer and links them (a `.res` the MSVC linker takes
 //! as an input). No resource compiler, PiPL tool or SDK file is involved.
-#[path = "../../src/engine/aex/pipl.rs"]
+#[path = "../../crates/milan-engine/src/aex/pipl.rs"]
 mod pipl;
 #[path = "src/effects.rs"]
 mod effects;
@@ -8,7 +8,7 @@ mod effects;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/effects.rs");
-    println!("cargo:rerun-if-changed=../../src/engine/aex/pipl.rs");
+    println!("cargo:rerun-if-changed=../../crates/milan-engine/src/aex/pipl.rs");
     let items: Vec<(&str, u16, Vec<u8>)> = effects::ALL
         .iter()
         .enumerate()

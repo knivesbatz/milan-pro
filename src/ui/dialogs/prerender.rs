@@ -36,7 +36,7 @@ pub struct PrerenderDlg {
 impl PrerenderDlg {
     pub fn new(project: &Project, prefs: &Prefs) -> Self {
         let has_loop = project.timeline.loop_region.is_some_and(|(a, b)| b > a);
-        let named = prefs.prerender_template.clone().filter(|n| prerender::templates(prefs).iter().any(|t| &t.name == n));
+        let named = prefs.prerender_template.clone().filter(|n| prerender::templates(&prefs.render_templates).iter().any(|t| &t.name == n));
         Self { template: named.unwrap_or_else(|| prerender::DEFAULT_TEMPLATE.into()), loop_only: has_loop, has_loop, state: State::Setup, sections: Vec::new(), vp: None, folder: prerender::folder().unwrap_or_else(prerender::default_folder), auto_close: false }
     }
 
@@ -78,7 +78,7 @@ impl PrerenderDlg {
     /// Render section `at` (a job in the background); the next starts when it is done.
     fn render_section(&mut self, ctx: &Context, project: &Project, prefs: &Prefs, at: usize) {
         let Some(vp) = self.vp.clone() else { return };
-        let Some(t) = prerender::templates(prefs).into_iter().find(|t| t.name == self.template) else {
+        let Some(t) = prerender::templates(&prefs.render_templates).into_iter().find(|t| t.name == self.template) else {
             self.state = State::Failed(format!("The template \"{}\" is gone.", self.template));
             return;
         };
@@ -91,7 +91,7 @@ impl PrerenderDlg {
         let entry = Entry { file: file.clone(), a, b, fps: vp.fps, fps_str: vp.fps_str.clone(), w: vp.w, h: vp.h, hash, template: t.name.clone(), codec, made: crate::render::utc(std::time::SystemTime::now()) };
         let range = (crate::project::frame_time(a, vp.fps), crate::project::frame_time(b, vp.fps));
         let opts = Opts { quickfade: prefs.quickfade, stretch: false, rotate: false, markers: false, loudness_log: None, multichannel: false, ..Opts::default() };
-        let job = crate::engine::render::start(project, &t, file, range, opts, ctx.clone());
+        let job = crate::engine::render::start(project, &t, file, range, opts, crate::repaint(ctx));
         self.state = State::Running { job, at, entry };
     }
 
@@ -120,7 +120,7 @@ impl PrerenderDlg {
             return true;
         }
         let running = self.running();
-        let templates = prerender::templates(prefs);
+        let templates = prerender::templates(&prefs.render_templates);
         let (a, b) = self.range(project);
         let (hit, close) = super::modal(ctx, "prerender", "Selectively Prerender Video", vec2(520.0, 300.0), |ui| {
             super::row(ui, "Template:", 90.0, !running, |ui| {

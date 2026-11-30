@@ -149,7 +149,7 @@ impl MeridianApp {
             stream: clip.map_or(0, |c| c.stream),
             streams: clip.and_then(|c| edit::media_of(&self.project, c)).map_or(1, |m| m.streams(self.selected_clip.as_ref().is_some_and(|r| r.is_video))),
             pair: self.focus_clip(false).and_then(|id| self.project.clip(&id)).and_then(|c| c.pair),
-            pairs: self.focus_clip(false).and_then(|id| self.project.clip(&id)).map_or(0, |c| edit::channel_pairs(&self.project, c)),
+            pairs: self.focus_clip(false).and_then(|id| self.project.clip(&id)).map_or(0, |c| edit::channel_pairs(&self.project, c, crate::engine::mix::channels)),
             subtitle_tracks: !crate::interchange::subtitles::text_tracks(&self.project).is_empty(),
             named_regions: self.project.timeline.regions.iter().any(|r| r.end > r.start && !r.name.trim().is_empty()),
             audio_streams: self.focus_clip(false).and_then(|id| self.project.clip(&id)).and_then(|c| edit::media_of(&self.project, c)).map_or(0, |m| m.audio_streams),
@@ -779,7 +779,7 @@ impl MeridianApp {
                 None => return,
             },
         };
-        self.loud_log = Some(crate::engine::render::loudness_log(&self.project, range, self.prefs.quickfade, self.prefs.loudness.mode, out, ctx.clone()));
+        self.loud_log = Some(crate::engine::render::loudness_log(&self.project, range, self.prefs.quickfade, self.prefs.loudness.mode, out, crate::repaint(ctx)));
         self.message = Some("Generating the loudness log...".into());
     }
 
@@ -953,7 +953,7 @@ impl MeridianApp {
                 };
                 let (name, exts) = fmt.filter();
                 if let Some(path) = rfd::FileDialog::new().add_filter(name, exts).pick_file() {
-                    self.vegas.start(ctx, path, self.project.settings.frame_rate);
+                    self.vegas.start(&crate::repaint(ctx), path, self.project.settings.frame_rate);
                     self.message = Some(format!("Importing {}...", fmt.label()));
                 }
             }
@@ -1045,7 +1045,7 @@ impl MeridianApp {
             UserManual => dialogs::open_url(dialogs::MANUAL_URL),
             CommandPalette => self.palette.open_with(""),
             About => self.about = true,
-            CheckForUpdates => self.updater.check(ctx, true, std::time::Duration::ZERO, self.prefs.update_channel),
+            CheckForUpdates => self.updater.check(&crate::repaint(ctx), true, std::time::Duration::ZERO, self.prefs.update_channel),
             // R46: Help › Roll Back to Previous Version: the kept installer, after the save prompt.
             RollBack => self.rel.rollback = Some(false),
             // R44: a folder of system info, FFmpeg details, preferences, logs and crash reports.
@@ -1223,7 +1223,7 @@ impl MeridianApp {
             }
             SetPair(p) => {
                 let ids = self.sel.clips.clone();
-                self.edit(|pr| edit::set_pair(pr, &ids, p));
+                self.edit(|pr| edit::set_pair(pr, &ids, p, crate::engine::mix::channels));
             }
             AddStreamTracks => {
                 let Some(id) = self.focus_clip(false) else { return };
@@ -2664,7 +2664,7 @@ impl MeridianApp {
     /// through the save prompt and starts the installer.
     fn show_update(&mut self, ctx: &egui::Context) {
         use crate::updater::State;
-        self.updater.poll(ctx, self.prefs.skipped_update.as_deref());
+        self.updater.poll(&crate::repaint(ctx), self.prefs.skipped_update.as_deref());
         let mut auto_check = self.prefs.auto_update;
         // R46: the roll-back copy follows the preference; no install while recording (a render is R12's guard below).
         self.updater.keep_previous = self.prefs.keep_previous.then(crate::updater::previous_dir).flatten();
@@ -2709,7 +2709,7 @@ impl MeridianApp {
     /// R12: the render queue's progress (a finished Render to New Track file is placed), Exit waiting for it, Batch
     /// Render, Render Audio Tracks.
     pub(super) fn tick_renders(&mut self, ctx: &egui::Context) {
-        for id in self.queue.tick(ctx) {
+        for id in self.queue.tick(&crate::repaint(ctx)) {
             self.place_rendered(&id);
         }
         // Cancelled or failed Render to New Track renders are not waited for.
@@ -2807,7 +2807,7 @@ impl MeridianApp {
         // A seek (a click on the ruler) starts the sound again from the cursor; a new rate is heard on the fly.
         let seek = self.shuttle_audio.is_some() && cursor != self.shuttle_pos;
         if seek || !self.audio.running() || (self.shuttle_audio != Some(rate) && !self.audio.set_rate(rate)) {
-            self.audio.start(ctx, &self.project, cursor, None, rate);
+            self.audio.start(&crate::repaint(ctx), &self.project, cursor, None, rate);
         } else {
             self.audio.set_plan(&self.project);
         }
@@ -2864,7 +2864,7 @@ impl MeridianApp {
                 self.exec(ctx, DefaultTrackFx);
             }
             // R43 review: the Recover Projects dialog over two made-up crashed sessions.
-            "recover" => self.rel.recover = Some(dialogs::Recover::new(crate::autosave::demo_items(&self.project))),
+            "recover" => self.rel.recover = Some(dialogs::Recover::new(crate::autosave::demo_items(&self.project, &crate::demo::media_dir()))),
             // R44 review: the offer made at the start after a crash, over a made-up report beside the demo media.
             "crash-offer" => {
                 let dir = crate::demo::media_dir().join("crashes");
@@ -2988,7 +2988,7 @@ impl MeridianApp {
                 self.project.path = Some(dir.join("Milan Demo.mnle"));
                 let tl = &self.project.timeline;
                 let ids: Vec<String> = tl.video_tracks.iter().take(1).chain(tl.audio_tracks.iter().take(1)).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
-                match edit::create_nested(&mut self.project, &ids, &dir.join("Milan Demo_Untitled Timeline.mnle"), &[]) {
+                match edit::create_nested(&mut self.project, &ids, &dir.join("Milan Demo_Untitled Timeline.mnle"), &[], crate::engine::nested::probe) {
                     Ok(new) => {
                         (self.project.modified, self.sel.clips) = (false, new);
                         self.sync_sel();
@@ -3439,7 +3439,7 @@ impl MeridianApp {
                 ];
                 self.vegas_report = Some((Format::Edl.import_title(), Format::Edl.import_intro(), lines.map(String::from).to_vec()));
             }
-            "update" => self.updater.check(ctx, true, std::time::Duration::ZERO, self.prefs.update_channel),
+            "update" => self.updater.check(&crate::repaint(ctx), true, std::time::Duration::ZERO, self.prefs.update_channel),
             m => {
                 if let Some(k) = m.strip_prefix("menu:").and_then(|k| k.parse::<usize>().ok()) {
                     menus::request_open(ctx, k);

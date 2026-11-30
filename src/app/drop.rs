@@ -54,7 +54,7 @@ impl FileDrop {
         }
         let new: Vec<PathBuf> = paths.iter().filter(|p| !in_pool(pool, p) && self.asked.insert((*p).clone())).cloned().collect();
         if !new.is_empty() {
-            self.importer.import(ctx, new);
+            self.importer.import(&crate::repaint(ctx), new);
         }
     }
 
@@ -87,7 +87,7 @@ impl FileDrop {
             self.asked.insert(p.clone());
         }
         if !again.is_empty() {
-            self.importer.import_with(ctx, again);
+            self.importer.import_with(&crate::repaint(ctx), again);
         }
         self.drop(items.into_iter().map(|(p, _)| p).collect(), place);
     }

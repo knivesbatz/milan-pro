@@ -28,7 +28,7 @@ do not build the same thing.
 
 The batch rules (from [docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md) and `REMAINING.md` section 5.0):
 
-- **One batch, from start to finish.** A batch ends with `cargo build --release` free of warnings, `cargo test` green,
+- **One batch, from start to finish.** A batch ends with `cargo build --release` free of warnings, `cargo test --workspace` green,
   the feature wired into the UI, and nothing half-wired. Its status and evidence go into `REMAINING.md`.
 - **No silent placeholders.** A control that does not work yet is greyed and says on hover which batch builds it
   (`menus::unfinished` or `X(label, Later("R.."))`). The batch that builds the feature removes that label.
@@ -72,7 +72,7 @@ The batch rules (from [docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md) and `REMAININ
 
 Milan Pro can host effect plug-ins written for the Adobe After Effects effect API (`docs/AE_PREMIERE_PLUGINS.md`).
 On 2026-11-26 the project owner approved building this with **Milan's own bindings only**. For every change that
-touches `src/bin/milan-plugin-host/aex/`, `src/engine/aex/`, `tools/aex-test-plugin/` or
+touches `crates/milan-plugin-host/src/aex/`, `crates/milan-engine/src/aex/`, `tools/aex-test-plugin/` or
 `docs/compat/aex-provenance.md`:
 
 1. **No Adobe SDK material, of any kind, in the repository, the build or a release**: no SDK header, sample, shipped
@@ -85,7 +85,7 @@ touches `src/bin/milan-plugin-host/aex/`, `src/engine/aex/`, `tools/aex-test-plu
    An item with no public source is marked as such and stays UNVERIFIED until an open-source plug-in proves it.
 3. **Say in the pull request** that you have not accepted the Adobe Developer Terms of Use and did not consult the
    Adobe SDK (headers, samples or its shipped documentation) while writing the change. Someone who has must not edit
-   `src/bin/milan-plugin-host/aex/abi.rs`; they may build SDK samples on their own machine to cross-check, and report
+   `crates/milan-plugin-host/src/aex/abi.rs`; they may build SDK samples on their own machine to cross-check, and report
    only pass/fail results, never code or numbers copied from the SDK.
 4. **No plug-in binaries in the tree.** Open-source test plug-ins (`docs/AE_PREMIERE_PLUGINS.md` §3.2) are found
    through `MILAN_AEX_TEST_DIR` by `#[ignore]` tests; never vendor them (some of their repositories contain SDK files).

@@ -1,7 +1,7 @@
 # AE-format effect host: provenance of every ABI item
 
 Milan Pro's host for effect plug-ins written for the Adobe After Effects effect API uses its own hand-written
-`#[repr(C)]` declarations (`src/bin/milan-plugin-host/aex/abi.rs`). No Adobe SDK file, sample, PiPL tool or anything
+`#[repr(C)]` declarations (`crates/milan-plugin-host/src/aex/abi.rs`). No Adobe SDK file, sample, PiPL tool or anything
 generated from SDK headers was used or is in the tree (owner's decision of 2026-11-26, `docs/AE_PREMIERE_PLUGINS.md`
 §2.6; rule in `CONTRIBUTING.md`; enforced by `tests/no_adobe_material.rs`). This file says where each item comes from.
 
@@ -58,7 +58,7 @@ PF Transition suites; how Premiere passes transition progress.
 
 Pages are named by their titles in the list above ("PF_InData", "Parameters", ...).
 
-### A1: files and PiPL (`src/engine/aex/pipl.rs`, `src/engine/aex/mod.rs`)
+### A1: files and PiPL (`crates/milan-engine/src/aex/pipl.rs`, `crates/milan-engine/src/aex/mod.rs`)
 
 | Item | Value | Class | Source / observation |
 |---|---|---|---|
@@ -76,7 +76,7 @@ Pages are named by their titles in the list above ("PF_InData", "Parameters", ..
 | Search rules | 10 levels, skip names ending `)` or starting `~`, no links | G | plan §1.5 [S28] |
 | Blocked | match name starting `ADBE `, or a file under `...\Adobe\Adobe <application>\` | M | plan §2.6 (6) |
 
-### A2: commands, structures, constants (`src/bin/milan-plugin-host/aex/abi.rs`)
+### A2: commands, structures, constants (`crates/milan-plugin-host/src/aex/abi.rs`)
 
 | Item | Value | Class | Source / observation |
 |---|---|---|---|
@@ -121,7 +121,7 @@ Pages are named by their titles in the list above ("PF_InData", "Parameters", ..
 | Interaction callback prototypes | | G | Interaction callbacks |
 | Interaction callback order: checkout_param, checkin_param, add_param, abort, progress, register_ui, three audio ones, 3 + 10 reserved slots | | R | the page lists the macros in another order |
 
-### A3: suites and utility callbacks (`src/bin/milan-plugin-host/aex/suites.rs`)
+### A3: suites and utility callbacks (`crates/milan-plugin-host/src/aex/suites.rs`)
 
 | Item | Value | Class | Source / observation |
 |---|---|---|---|

@@ -23,9 +23,11 @@ jobs:
         shell: pwsh
         run: |
           # The app compares releases with its own Cargo version; a mismatch would offer the same update forever.
-          $cargo = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          # R50: a workspace lists several packages, in no promised order; the app's is `milan-pro`.
+          $cargo = ((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'milan-pro' }).version
           if ("v$cargo" -ne '${{ github.ref_name }}') { throw "Tag ${{ github.ref_name }} does not match Cargo.toml version $cargo" }
-      # Builds both executables: MilanPro (milan-pro.exe) and the OFX plug-in host (milan-plugin-host.exe).
+      # Builds both executables (the workspace's default members): MilanPro (milan-pro.exe) and the plug-in host
+      # (milan-plugin-host.exe), into target\release where installer\milan-pro.iss takes them.
       - run: cargo build --release
       - run: choco install innosetup -y --no-progress
       - run: ./installer/fetch-ffmpeg.ps1

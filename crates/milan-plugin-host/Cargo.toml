@@ -1,0 +1,30 @@
+[package]
+name = "milan-plugin-host"
+description = "Milan Pro: the plug-in host process (OFX, AE-format, VST3, CLAP, DMO)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# R32: a second executable installed beside MilanPro.exe (installer/milan-pro.iss). Its messages are milan-engine's
+# `ofx/proto.rs`, compiled in here (`#[path]`), so the host links none of the editor.
+[[bin]]
+name = "milan-plugin-host"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+log.workspace = true
+bytemuck.workspace = true
+# Loads OFX and AE-format plug-in binaries (ISC). MilanPro.exe never calls it: it runs no plug-in code.
+libloading = "0.8"
+# R34a/R35: VST3 (coupler-rs bindings, MIT OR Apache-2.0; not the GPL vst3-sys) and CLAP (MIT OR Apache-2.0) audio
+# effects.
+vst3 = "0.3"
+clap-sys = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+windows.workspace = true

@@ -22,7 +22,7 @@ The acceptance test of both scripts is a pass by the owner in VEGAS 15: export e
 
 <!-- compat-matrix:begin: written by interchange::compat_matrix from docs/compat/*.csv, vegas_map and tests/vegas; do not edit by hand -->
 
-Written from `docs/compat/vegas15-inventory.csv`, `docs/compat/ofx-vegas15.csv`, `docs/compat/tested-plugins.csv`, `src/interchange/vegas_map.rs` and `tests/vegas/` by `interchange::compat_matrix`. `cargo test --release compat_matrix` fails when this section is stale or a row claims support without a test that exists; `MILAN_WRITE_COMPAT=1 cargo test --release compat_matrix` rewrites it.
+Written from `docs/compat/vegas15-inventory.csv`, `docs/compat/ofx-vegas15.csv`, `docs/compat/tested-plugins.csv`, `crates/milan-interchange/src/vegas_map.rs` and `tests/vegas/` by `interchange::compat_matrix`. `cargo test --release -p milan-interchange compat_matrix` fails when this section is stale or a row claims support without a test that exists; `MILAN_WRITE_COMPAT=1 cargo test --release -p milan-interchange compat_matrix` rewrites it.
 
 Each row has exactly one status, in its own column:
 
@@ -225,7 +225,7 @@ The pre-OFX generation, one row per DLL (the effects inside are not listed by an
 
 #### Third-party and test plug-ins, and interfaces (29)
 
-**Only Milan Pro's own test plug-ins have been run.** They are written against Milan Pro's own reading of each interface, so they prove the hosts consistent with themselves, not that every third-party plug-in works. No third-party OFX, VST3, CLAP or AE-format plug-in has been run yet; those named below are candidates. The tests marked `#[ignore]` in the source need the built plug-in host: `cargo build --release`, then `cargo test --release -- --ignored --test-threads=1 ofx:: aplug:: aex::`.
+**Only Milan Pro's own test plug-ins have been run.** They are written against Milan Pro's own reading of each interface, so they prove the hosts consistent with themselves, not that every third-party plug-in works. No third-party OFX, VST3, CLAP or AE-format plug-in has been run yet; those named below are candidates. The tests marked `#[ignore]` in the source need the built plug-in host: `cargo build --release`, then `cargo test --release -p milan-engine -- --ignored --test-threads=1 ofx:: aplug:: aex::`.
 
 | Plug-in | Where | Native equivalent | Standard interface | Adapter | Unsupported (reason) | Needs investigation | Tests |
 |---|---|---|---|---|---|---|---|
@@ -306,15 +306,15 @@ the answer here (`docs/FEATURE_PLAN.md` keeps the original list).
 | # | Behaviour | Milan Pro today | Question to answer in VEGAS 15 | Status |
 |---|---|---|---|---|
 | 1 | Video crossfade without a transition | A true dissolve: the outgoing event at full opacity, the incoming one on top with its fade in (decision 0.9) | Overlap two events on one video track: is the overlap a dissolve, or are both fades drawn over black? | Open |
-| 2 | Auto Ripple trim of an event's start | Later events move by the trimmed amount (`src/edit.rs`) | With Auto Ripple on, trim the start of an event: do the later events move, and by how much? | Open |
+| 2 | Auto Ripple trim of an event's start | Later events move by the trimmed amount (`crates/milan-core/src/edit.rs`) | With Auto Ripple on, trim the start of an event: do the later events move, and by how much? | Open |
 | 3 | VP16 Selection tool rubber band | Selects events only | Does dragging a rubber band with the Selection tool also set the time selection? | Open |
 | 4 | Insert Track position | Above the focused track | Does Insert Video/Audio Track add the track above or below the focused one? | Open |
 | 5 | Names of Fade to Color, Flash and Additive Dissolve | As `vegas_map` names them (`flash` → Milan's Flash) | What do VEGAS 15's Transitions window and the script's `PlugIn.Name` call these three? | Open |
 | 6 | Default interpolation of new Pan/Crop and Track Motion keys | Smooth | Is a new Pan/Crop or Track Motion keyframe Smooth by default? | Open |
-| 7 | Track FX and Track Motion order | Track FX first, then Track Motion (`src/engine/plan.rs`) | Does a track's Video FX chain run before or after its Track Motion? | Open |
+| 7 | Track FX and Track Motion order | Track FX first, then Track Motion (`crates/milan-engine/src/plan.rs`) | Does a track's Video FX chain run before or after its Track Motion? | Open |
 | 8 | Bypass All Audio FX in a render | Monitoring only: a render keeps every audio FX | Does Options › Bypass All Audio FX also bypass the FX in File › Render As? | Open |
 | 9 | Scripting API property names | The scripts use the names in VEGAS 15's `ScriptPortal.Vegas.dll`; they compile, but have not run | Do both scripts run in VEGAS 15 without an error, and does each example above export and import as expected? | Open |
-| 10 | `.sfvp0` proxy files | Not read; Milan Pro makes its own proxies (`src/proxy.rs`) | Can FFmpeg decode a `.sfvp0` that VEGAS 15 wrote? | Open |
+| 10 | `.sfvp0` proxy files | Not read; Milan Pro makes its own proxies (`crates/milan-engine/src/proxy.rs`) | Can FFmpeg decode a `.sfvp0` that VEGAS 15 wrote? | Open |
 
 ## Audio devices
 
@@ -359,7 +359,7 @@ feature, accurate / converted / not representable). In short:
 | AAF | No | No | Route: `otioconvert` with `otio-aaf-adapter` (external, Python) |
 | Premiere `.prproj` | No | No | Undocumented gzip format; the Premiere rows use FCP7 XML, which Premiere imports |
 
-### VEGAS plug-ins that become Milan Pro built-ins (`src/interchange/vegas_map.rs`)
+### VEGAS plug-ins that become Milan Pro built-ins (`crates/milan-interchange/src/vegas_map.rs`)
 
 | VEGAS plug-in (`com.sonycreativesoftware:`) | Milan Pro | Settings carried |
 |---|---|---|

@@ -402,14 +402,14 @@ impl MeridianApp {
         // opens the chosen adapter on a background thread; without one the CPU composes.
         #[cfg(feature = "wgpu")]
         if let Some(rs) = &cc.wgpu_render_state {
-            crate::engine::gpu::attach(rs);
+            crate::gpu::attach(rs);
         }
         crate::engine::gpu::choose(&prefs.gpu);
         // R22: the hardware acceleration table, from its cache or measured on a background thread (the harness reads
         // the cache but never writes it); R23: the caches' sizes.
         crate::engine::hw::set_prefs(&prefs.hw_decode, &prefs.hw_encode);
         crate::engine::hw::start(!launch.demo, false);
-        crate::engine::caches::configure(&prefs);
+        crate::engine::caches::configure(prefs.ram_preview_mb, prefs.disk_cache_mb);
         theme::set_palette(&cc.egui_ctx, prefs.palette());
         // R49: "Automatically open last project on startup" (the demo harness reads no preferences); the Start dialog
         // is not shown then.
@@ -422,7 +422,7 @@ impl MeridianApp {
         let mut updater = crate::updater::Updater::from_env();
         if updater.auto || (prefs.auto_update && !launch.demo && launch.screenshot.is_none()) {
             // Off the startup path: the check waits a few seconds on its own thread.
-            updater.check(&cc.egui_ctx, false, std::time::Duration::from_secs(if updater.auto { 0 } else { 5 }), prefs.update_channel);
+            updater.check(&crate::repaint(&cc.egui_ctx), false, std::time::Duration::from_secs(if updater.auto { 0 } else { 5 }), prefs.update_channel);
         }
         let (mut project, mut sel, mut message) = (Project::new("Untitled"), Selection::default(), None);
         // R49: Project Properties › "Start all new projects with these settings".
@@ -494,11 +494,11 @@ impl MeridianApp {
             drag_state: None,
             env_drag: None,
             timeline_scroll_y: 0.0,
-            preview: Preview::timeline(&cc.egui_ctx),
+            preview: Preview::timeline(crate::decode::Screen::new(&cc.egui_ctx)),
             audio: Player::new(launch.screenshot.is_none(), prefs.device()),
-            waves: Waveforms::new(&cc.egui_ctx),
+            waves: Waveforms::new(&crate::repaint(&cc.egui_ctx)),
             normalizer: crate::audio::Normalizer::new(),
-            thumbs: Thumbs::new(&cc.egui_ctx),
+            thumbs: crate::decode::thumbs(&cc.egui_ctx),
             proxies: Default::default(),
             render: RenderDialog::default(),
             queue,
@@ -792,7 +792,7 @@ impl MeridianApp {
                 if !new.is_empty() {
                     // R45b: compared with the pool by content on the worker (duplicates under another name or folder).
                     let known = self.project.media_pool.iter().filter(|m| m.generator.is_none() && m.subclip.is_none() && !m.missing).map(|m| crate::library::Known { id: m.id.clone(), name: m.name.clone(), path: m.path.clone() }).collect();
-                    self.importer.import_checked(ctx, new, known);
+                    self.importer.import_checked(&crate::repaint(ctx), new, known);
                 }
             }
         }
@@ -809,7 +809,7 @@ fn aplug_owner(p: &crate::project::Project, fx: &str) -> Option<String> {
 impl eframe::App for MeridianApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // The preview textures replaced during the last frame, painted by now (the GPU preview flicker fix).
-        crate::engine::gpu::free_retired();
+        crate::gpu::free_retired();
         // R48: the painters' pixel grid, and View › Interface Scale (the harness sets its own scale).
         if self.shot.is_none() {
             ctx.set_zoom_factor(theme::zoom_for(self.prefs.ui_scale, ctx.native_pixels_per_point().unwrap_or(1.0)));
@@ -1285,14 +1285,14 @@ impl eframe::App for MeridianApp {
             let added = self.project.media_pool.get(pool_len..).unwrap_or_default();
             self.proxies.add(added.iter().filter(|m| crate::proxy::wants_auto(m)));
         }
-        self.proxies.scan(ctx, &self.project.media_pool);
+        self.proxies.scan(&crate::repaint(ctx), &self.project.media_pool);
         if let Some(e) = self.proxies.poll() {
             self.message = Some(e);
         }
         if self.proxies.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
-        self.normalizer.tick(ctx, &mut self.project);
+        self.normalizer.tick(&crate::repaint(ctx), &mut self.project);
         self.tick_renders(ctx);
         self.render.quickfade = self.prefs.quickfade;
         if self.render.show(ctx, &self.project, &mut self.prefs, &mut self.queue) {
@@ -1309,7 +1309,9 @@ impl eframe::App for MeridianApp {
         }
         if self.rel.autosave {
             let parents: Vec<&Project> = self.parents.iter().map(|p| &p.project).collect();
-            self.autosave.tick(ctx, &self.project, &parents, self.prefs.autosave_minutes(), self.prefs.autosave_keep.clamp(1, 20));
+            if let Some(after) = self.autosave.tick(ctx.input(|i| i.time), &self.project, &parents, self.prefs.autosave_minutes(), self.prefs.autosave_keep.clamp(1, 20)) {
+                ctx.request_repaint_after(after);
+            }
         }
 
         // A clip selection replaces a media selection in Properties.
@@ -1352,7 +1354,7 @@ impl eframe::App for MeridianApp {
             self.shuttle_audio = None;
             if self.playing {
                 self.preview.play(lp);
-                self.audio.start(ctx, &self.project, cursor, lp, 1.0);
+                self.audio.start(&crate::repaint(ctx), &self.project, cursor, lp, 1.0);
             } else {
                 self.preview.stop();
             }
@@ -1364,7 +1366,7 @@ impl eframe::App for MeridianApp {
                 self.audio.reopen();
             } else if !self.audio.running() {
                 // The device has (re)opened: carry on from the cursor.
-                self.audio.start(ctx, &self.project, cursor, lp, 1.0);
+                self.audio.start(&crate::repaint(ctx), &self.project, cursor, lp, 1.0);
             } else {
                 self.audio.set_plan(&self.project);
             }
@@ -1378,7 +1380,7 @@ impl eframe::App for MeridianApp {
         // R23: the prerendered sections of this project (its folder under Preferences › Video's).
         crate::engine::prerender::sync(&self.project, self.prefs.prerender_folder.as_deref());
         // After the timeline and the play edges, so this frame's cursor/clip edits are what gets requested.
-        self.preview.update(ctx, &self.project);
+        self.preview.update(&self.project);
         // MILAN_UPDATE_AUTO: the app being updated takes no screenshot; the relaunched one shots its final message.
         let updating = self.updater.auto && !matches!(self.updater.state, crate::updater::State::Message(_));
         if let Some(shot) = self.shot.as_mut().filter(|_| !updating) {

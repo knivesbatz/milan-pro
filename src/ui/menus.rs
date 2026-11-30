@@ -1841,7 +1841,8 @@ mod tests {
             .flat_map(|l| l.rsplit('|').nth(1).unwrap_or("").split(',').map(str::trim))
             .collect();
         assert!(done.contains(&"R0") && done.contains(&"R4b") && done.contains(&"R18b") && done.len() > 25, "{done:?}");
-        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        // R50: the app and the crates of the workspace.
+        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/crates"))];
         let mut bad = Vec::new();
         while let Some(p) = files.pop() {
             if p.is_dir() {
@@ -2084,7 +2085,8 @@ mod tests {
     #[test]
     fn every_reason_names_a_batch_of_remaining_md() {
         let doc = include_str!("../../docs/REMAINING.md");
-        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        // R50: the app and the crates of the workspace.
+        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/crates"))];
         let mut found = 0;
         while let Some(p) = files.pop() {
             if p.is_dir() {

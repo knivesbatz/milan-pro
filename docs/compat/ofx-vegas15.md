@@ -10,7 +10,7 @@ The six `com.sonycreativesoftware` bundles are VEGAS Pro's own code, licensed to
 
 ## How the probe ran
 
-`engine::ofx::tests::vegas15_compat_report` (`src/engine/ofx/tests.rs`) scans `C:\Program Files\VEGAS\VEGAS Pro 15.0\OFX Video Plug-Ins` read-only and runs every binary in `milan-plugin-host.exe` as Milan Pro does (load, each plug-in's load and describe actions, describeInContext in the context Milan Pro would use, then one 96x54 frame: a filter on a gradient, a transition at p = 0.5, a generator), with these probe settings (`client::PROBE_LOG`, `main.rs::probe_mode`):
+`engine::ofx::tests::vegas15_compat_report` (`crates/milan-engine/src/ofx/tests.rs`) scans `C:\Program Files\VEGAS\VEGAS Pro 15.0\OFX Video Plug-Ins` read-only and runs every binary in `milan-plugin-host.exe` as Milan Pro does (load, each plug-in's load and describe actions, describeInContext in the context Milan Pro would use, then one 96x54 frame: a filter on a gradient, a transition at p = 0.5, a generator), with these probe settings (`client::PROBE_LOG`, `main.rs::probe_mode`):
 
 - the host is started with `CREATE_NO_WINDOW` and no console, as always, and in the Job Object so it dies with the test;
 - its main thread moves to a hidden desktop of its own (`CreateDesktopW("milan-ofx-probe")` + `SetThreadDesktop`) before any plug-in code runs, so a licence or registration dialog cannot appear on the user's screen or take focus;

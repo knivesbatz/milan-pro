@@ -664,7 +664,7 @@ impl Library {
             self.probed.extend(batch.into_iter().map(|(p, r)| (p, r.ok())));
         }
         if !self.want.is_empty() {
-            self.importer.import(ctx, std::mem::take(&mut self.want));
+            self.importer.import(&crate::repaint(ctx), std::mem::take(&mut self.want));
         }
         let mut k = 0;
         while k < self.jobs.len() {

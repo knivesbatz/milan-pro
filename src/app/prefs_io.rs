@@ -35,7 +35,7 @@ impl MeridianApp {
         }
         crate::engine::gpu::choose(&self.prefs.gpu);
         crate::engine::hw::set_prefs(&self.prefs.hw_decode, &self.prefs.hw_encode);
-        crate::engine::caches::configure(&self.prefs);
+        crate::engine::caches::configure(self.prefs.ram_preview_mb, self.prefs.disk_cache_mb);
         // R49: what an import can change besides the Preferences dialog's pages.
         crate::ui::keymap::set_overrides(&self.prefs.keys);
         crate::project::set_default_track_fx(self.prefs.default_track_fx.clone());

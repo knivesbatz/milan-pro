@@ -1,0 +1,37 @@
+[package]
+name = "milan-engine"
+description = "Milan Pro: the timeline engine (plan, decode, composite, mix, render, built-in plug-ins); no UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+milan-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+log.workspace = true
+# vdecode.rs: decoder pipes read straight into `Rgba8` frames. Already in Cargo.lock (via egui).
+bytemuck = { workspace = true, features = ["derive"] }
+# rgba.rs: PNG output (the review sheets of the tests, the screenshot harness through the app).
+png.workspace = true
+# generate.rs: Titles & Text glyph outlines. Already in Cargo.lock (via epaint).
+ab_glyph = "0.2"
+# fonts.rs: Titles & Text's fallback font, the one egui bundles (the crate epaint takes it from; MIT OR Apache-2.0,
+# the font itself UFL-1.0).
+epaint_default_fonts = "0.31"
+# R21a: gpu/, the GPU compositor on Vulkan. The version eframe's wgpu painter uses; the default dx12 feature would add
+# gpu-allocator, which is not in Cargo.lock, so only the Vulkan (and GL, unused) backends are built.
+wgpu = { version = "24.0.5", default-features = false, features = ["wgsl"] }
+# R9: the audio device layer (playback, recording, input monitoring).
+cpal = "0.15.3"
+# R34a/R35: plug-in state blobs travel as base64 (ofx/proto.rs, shared with milan-plugin-host).
+base64.workspace = true
+
+# proc.rs: the Job Object that kills ffmpeg children with Milan. wasapi.rs (R9): the WASAPI exclusive output, which
+# cpal 0.15 lacks. aex/: the AE-format plug-in folders named in the registry (read-only).
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+windows.workspace = true

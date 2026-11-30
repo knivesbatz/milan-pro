@@ -67,7 +67,7 @@ impl MeridianApp {
             let asked: Vec<(usize, f64)> = units.iter().enumerate().filter(|(_, u)| !u.reference).filter_map(|(k, u)| Some((k, key(u)?.position))).collect();
             let others = asked.iter().filter_map(|&(k, _)| sound(p, key(&units[k])?)).collect();
             let range = p.timeline.loop_region.filter(|(a, b)| b > a);
-            self.syncing = Some(Syncing { job: AudioJob::start(refs, others, range, ctx.clone()), units, asked });
+            self.syncing = Some(Syncing { job: AudioJob::start(refs, others, range, crate::repaint(ctx)), units, asked });
             return;
         }
         // Timecode and date: a unit's stamp is its media's at the key event's start (its in point into the file).

@@ -25,7 +25,7 @@ script route in both directions (R25 import, R26 export).** Nothing in this note
     everything a project holds can be *built* through the API, which is what `tools/vegas/Import from Milan Pro.cs`
     does (R26). Both scripts compile against this assembly (`csc` from the .NET Framework 4.8 SDK, read-only
     reference), so the API use is checked without launching VEGAS.
-- What the existing media scan (`interchange::scan_veg`, `src/interchange/vegas.rs`) reads, see below.
+- What the existing media scan (`interchange::scan_veg`, `crates/milan-interchange/src/vegas.rs`) reads, see below.
 
 ## What is known without a sample
 

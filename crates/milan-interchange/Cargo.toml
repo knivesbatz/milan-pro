@@ -1,0 +1,17 @@
+[package]
+name = "milan-interchange"
+description = "Milan Pro: VEGAS, OpenTimelineIO, EDL, FCP7 XML and FCPXML interchange and the project archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+milan-core.workspace = true
+milan-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+# R29: xml.rs reads FCP7 XML and FCPXML. MIT.
+quick-xml = "0.41"

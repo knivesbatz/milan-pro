@@ -14,7 +14,7 @@
 
 ## Checklist
 
-- [ ] `cargo build --release` has no warnings and `cargo test --release` passes.
+- [ ] `cargo build --release` has no warnings and `cargo test --workspace --release` passes.
 - [ ] New behaviour has tests; heavy tests are `#[ignore]` and I ran them.
 - [ ] Controls that do not work yet are greyed with a reason; the labels for what this builds are removed.
 - [ ] New persistent fields have `#[serde(default)]`; a project format change bumps `FORMAT_VERSION` with a migration test.

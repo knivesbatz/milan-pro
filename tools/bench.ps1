@@ -3,7 +3,7 @@
     R19: runs Milan Pro's playback benchmarks and writes docs/PERFORMANCE.md from what they measure.
 .DESCRIPTION
     Generates the synthetic bench media with ffmpeg lavfi (4 x 12 s 1080p29.97 H.264, GOP 250, cached in -Media),
-    then runs each ignored benchmark alone in a release build (`cargo test --release -- --ignored --test-threads=1`)
+    then runs each ignored benchmark alone in a release build (`cargo test --release -p milan-engine -- --ignored --test-threads=1`)
     and fills the tables from the `BENCH` lines they print. The R20 tests make their own media and proxies in -Media
     too. Needs ffmpeg on PATH. Takes about 5 minutes; keep the machine otherwise idle while it runs.
 .EXAMPLE
@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
-# Synthetic media: what `bench_project` in src/engine/worker.rs reads (it makes any file missing the same way).
+# Synthetic media: what `bench_project` in crates/milan-engine/src/worker.rs reads (it makes any file missing the same way).
 New-Item -ItemType Directory -Force $Media | Out-Null
 for ($i = 0; $i -lt 4; $i++) {
     $f = Join-Path $Media "bench$i-12.mp4"
@@ -28,21 +28,21 @@ for ($i = 0; $i -lt 4; $i++) {
 $env:MILAN_BENCH_DIR = $Media
 
 $tests = @(
-    'engine::worker::tests::bench_playback',
-    'engine::worker::tests::bench_scrub',
-    'engine::worker::tests::bench_playback_with_scopes',
-    'engine::worker::tests::bench_playback_multicam_grid',
-    'engine::tests::bench_adaptive_quality',
-    'engine::worker::tests::seeks_are_frame_exact_on_long_gop',
-    'engine::worker::tests::scrub_drag_follows_the_cursor',
-    'engine::worker::tests::reverse_playback_shows_every_frame',
-    'engine::ofx::tests::bench_ofx_roundtrip_1080p',
-    'engine::aplug::tests::bench_vst3_block_overhead',
-    'engine::gpu::tests::bench_compose',
-    'engine::mvfx::temporal_tests::bench_mvfx_1080p',
-    'engine::worker::tests::bench_ram_preview',
-    'engine::worker::tests::bench_disk_cache',
-    'engine::hw::tests::hw_capability_table'
+    'worker::tests::bench_playback',
+    'worker::tests::bench_scrub',
+    'worker::tests::bench_playback_with_scopes',
+    'worker::tests::bench_playback_multicam_grid',
+    'tests::bench_adaptive_quality',
+    'worker::tests::seeks_are_frame_exact_on_long_gop',
+    'worker::tests::scrub_drag_follows_the_cursor',
+    'worker::tests::reverse_playback_shows_every_frame',
+    'ofx::tests::bench_ofx_roundtrip_1080p',
+    'aplug::tests::bench_vst3_block_overhead',
+    'gpu::tests::bench_compose',
+    'mvfx::temporal_tests::bench_mvfx_1080p',
+    'worker::tests::bench_ram_preview',
+    'worker::tests::bench_disk_cache',
+    'hw::tests::hw_capability_table'
 )
 # Each BENCH line: "BENCH <name> key=value ...".
 $bench = @()
@@ -50,7 +50,8 @@ Push-Location $root
 try {
     foreach ($t in $tests) {
         Write-Host "Running $t"
-        $lines = & cargo test --release -q -- --ignored --nocapture --test-threads=1 --exact $t | ForEach-Object { "$_" }
+        # R50: the benchmarks are the engine crate's tests (milan-engine).
+        $lines = & cargo test --release -q -p milan-engine -- --ignored --nocapture --test-threads=1 --exact $t | ForEach-Object { "$_" }
         if ($LASTEXITCODE) { $lines | Write-Host; throw "$t failed" }
         foreach ($l in $lines | Where-Object { $_ -like 'BENCH *' }) {
             $parts = $l.Split(' ')
@@ -101,7 +102,7 @@ L ''
 L '## Method'
 L ''
 L '- **Media.** Four 12 s clips made with ffmpeg lavfi: `testsrc2` 1920x1080 at 29.97 fps, each hue-shifted, H.264 (libx264 `veryfast`, GOP 250, yuv420p). One track per clip at Level 50 %, so every layer is decoded and blended; no proxies.'
-L '- **Playback** (`bench_playback`, `bench_playback_with_scopes`, `bench_playback_multicam_grid` in `src/engine/worker.rs`). The video worker plays the project at the default preview, Preview (Auto) at 960x540, against a 29.97 fps clock that starts with the first frame, as the audio clock drives it in the app. Like the Video Preview, the test takes a frame once its number is due, polling every 1 ms, for 240 frames.'
+L '- **Playback** (`bench_playback`, `bench_playback_with_scopes`, `bench_playback_multicam_grid` in `crates/milan-engine/src/worker.rs`). The video worker plays the project at the default preview, Preview (Auto) at 960x540, against a 29.97 fps clock that starts with the first frame, as the audio clock drives it in the app. Like the Video Preview, the test takes a frame once its number is due, polling every 1 ms, for 240 frames.'
 L '  - *fps*: frames shown per second of wall time.'
 L '  - *Dropped*: frames never shown (the worker skipped them to catch up, or a newer one was already due), as a share of the frames due.'
 L '  - *Late layer frames*: layer pictures that missed their 25 ms deadline (the layer held its last picture) or that a decoder read past.'
@@ -114,13 +115,13 @@ L '- **Scrub** (`bench_scrub`): 40 paused frame requests on one layer at 960x540
 L '- **Seeks** (`seeks_are_frame_exact_on_long_gop`): a 20 s 1920x1080 30 fps H.264 clip, one keyframe every 250 frames, with its frame number burnt in as 10 black or white blocks; 200 random paused frames at 960x540 (Good on the source, Preview on its proxy), each checked to be exactly the frame asked for.'
 L '- **Scrub drag** (`scrub_drag_follows_the_cursor`): the same clip, the cursor dragged at 2x for 3 s backwards and forwards through `VideoEngine` as the Video Preview drives it (60 Hz); at every UI frame, how far the frame on screen (read from its burnt-in number) is from the cursor.'
 L '- **Reverse playback** (`reverse_playback_shows_every_frame`): the same clip as a reversed event, played at 1x for 10 s against a 30 fps clock as above; a frame counts when the one on screen is exactly the source frame due.'
-L '- **Adjust Size and Quality for Optimal Playback** (`bench_adaptive_quality` in `src/engine/mod.rs`): the four layers at Best (Full), 1920x1080, looped for 60 s through the Video Preview itself (`decode::Preview`, a 60 Hz UI loop against the wall clock), with the option off and then on.'
-L '- **GPU compositor** (`bench_compose` in `src/engine/gpu/mod.rs`, R21a-c): four decoded layers composed into one frame, on the CPU and on the GPU, median of 30 after a warm-up: four full 1920x1080 frames at Level 50 % (the project of the playback benches), four 1920x1080 picture-in-pictures at 45 % turned 15 degrees, and four full 3840x2160 frames (a 4K project at Best (Full)). *As the preview gets it*: the frame stays on the GPU (R21c); *read back*: its pixels copied to the CPU too, as a render needs them. The GPU times include uploading the decoded pictures (32 MB a frame at 1080p full, 133 MB at 4K).
-- **OFX host round trip** (`bench_ofx_roundtrip_1080p` in `src/engine/ofx/tests.rs`, R33b): one 1920x1080 frame through the test bundle''s invert plug-in in `milan-plugin-host.exe` (the frame to shared memory as 32-bit float or 8-bit RGBA, the render action, the result back and converted), 20 frames after a warm-up, against the built-in invert on all cores. The overhead is the float round trip less the built-in time: what hosting costs on top of a plug-in''s own work.
-- **Dynamic RAM Preview** (`bench_ram_preview` in `src/engine/worker.rs`, R23): Build Dynamic RAM Preview over the first 8 s (240 frames) of the four-layer project at Preview (960x540), then that range played against the 29.97 fps clock as above with every decoder closed, so each frame comes from the RAM preview.
+L '- **Adjust Size and Quality for Optimal Playback** (`bench_adaptive_quality` in `crates/milan-engine/src/lib.rs`): the four layers at Best (Full), 1920x1080, looped for 60 s through the Video Preview itself (`decode::Preview`, a 60 Hz UI loop against the wall clock), with the option off and then on.'
+L '- **GPU compositor** (`bench_compose` in `crates/milan-engine/src/gpu/mod.rs`, R21a-c): four decoded layers composed into one frame, on the CPU and on the GPU, median of 30 after a warm-up: four full 1920x1080 frames at Level 50 % (the project of the playback benches), four 1920x1080 picture-in-pictures at 45 % turned 15 degrees, and four full 3840x2160 frames (a 4K project at Best (Full)). *As the preview gets it*: the frame stays on the GPU (R21c); *read back*: its pixels copied to the CPU too, as a render needs them. The GPU times include uploading the decoded pictures (32 MB a frame at 1080p full, 133 MB at 4K).
+- **OFX host round trip** (`bench_ofx_roundtrip_1080p` in `crates/milan-engine/src/ofx/tests.rs`, R33b): one 1920x1080 frame through the test bundle''s invert plug-in in `milan-plugin-host.exe` (the frame to shared memory as 32-bit float or 8-bit RGBA, the render action, the result back and converted), 20 frames after a warm-up, against the built-in invert on all cores. The overhead is the float round trip less the built-in time: what hosting costs on top of a plug-in''s own work.
+- **Dynamic RAM Preview** (`bench_ram_preview` in `crates/milan-engine/src/worker.rs`, R23): Build Dynamic RAM Preview over the first 8 s (240 frames) of the four-layer project at Preview (960x540), then that range played against the 29.97 fps clock as above with every decoder closed, so each frame comes from the RAM preview.
 - **Disk frame cache** (`bench_disk_cache`, R23): 30 paused seeks (as dragging the cursor makes them) into a 10 s 1920x1080 HEVC clip (libx265 `ultrafast`, GOP 250) at 960x540 Good, with the cache off, with it filling, and again with every frame cached; the cache holds raw RGBA frames under `%LOCALAPPDATA%\MilanPro\framecache` (off by default; Preferences > Video).
-- **Hardware acceleration** (`hw_capability_table` in `src/engine/hw.rs`, R22): the capability probe Milan Pro runs at startup: each FFmpeg hardware decoder path (d3d11va, cuda, qsv) on a 5 s 1080p H.264, HEVC and AV1 clip against the 2-thread software decoder (the better of two runs each, ffmpeg start-up included; the hardware path downloads its frames to system memory as playback needs them), and each hardware encoder on the same 150 generated frames. Automatic decode acceleration uses a path only where it measured faster than software.
-- **VST3 block** (`bench_vst3_block_overhead` in `src/engine/aplug/tests.rs`, R34a): one 1024-frame stereo block through the test module''s gain effect in `milan-plugin-host.exe` (the block to shared memory, the process request, the result back), 500 blocks after a warm-up, against a built-in audio plug-in at a plain gain (the compressor at 1:1 with output gain) in the same chain. The overhead is the difference: what hosting an audio plug-in costs per block.'
+- **Hardware acceleration** (`hw_capability_table` in `crates/milan-engine/src/hw.rs`, R22): the capability probe Milan Pro runs at startup: each FFmpeg hardware decoder path (d3d11va, cuda, qsv) on a 5 s 1080p H.264, HEVC and AV1 clip against the 2-thread software decoder (the better of two runs each, ffmpeg start-up included; the hardware path downloads its frames to system memory as playback needs them), and each hardware encoder on the same 150 generated frames. Automatic decode acceleration uses a path only where it measured faster than software.
+- **VST3 block** (`bench_vst3_block_overhead` in `crates/milan-engine/src/aplug/tests.rs`, R34a): one 1024-frame stereo block through the test module''s gain effect in `milan-plugin-host.exe` (the block to shared memory, the process request, the result back), 500 blocks after a warm-up, against a built-in audio plug-in at a plain gain (the compressor at 1:1 with output gain) in the same chain. The overhead is the difference: what hosting an audio plug-in costs per block.'
 L ''
 
 L '## Playback, Preview (960x540)'
@@ -229,7 +230,7 @@ foreach ($kind in @(@('full', '1920x1080, four full frames'), @('pip', '1920x108
 L ''
 L '## Music-video FX (one 1920x1080 event, MVFX)'
 L ''
-L 'The three heaviest of the 2001-2009 music-video FX (`bench_mvfx_1080p` in `src/engine/mvfx/temporal_tests.rs`): one 1920x1080 event with the FX, composed at 1920x1080 on the CPU (all stripes) and on the GPU (read back, as a render takes it), median of 9 after a warm-up. Datamosh is twelve frames into its smear (twelve motion searches on the CPU, twelve warps), Film Burn evaluates six octaves of value noise per pixel, Radial Blur takes 24 bilinear samples. The times include fetching the (cached) source pictures and, on the GPU, uploading them.'
+L 'The three heaviest of the 2001-2009 music-video FX (`bench_mvfx_1080p` in `crates/milan-engine/src/mvfx/temporal_tests.rs`): one 1920x1080 event with the FX, composed at 1920x1080 on the CPU (all stripes) and on the GPU (read back, as a render takes it), median of 9 after a warm-up. Datamosh is twelve frames into its smear (twelve motion searches on the CPU, twelve warps), Film Burn evaluates six octaves of value noise per pixel, Radial Blur takes 24 bilinear samples. The times include fetching the (cached) source pictures and, on the GPU, uploading them.'
 L ''
 L '| FX | CPU | GPU |'
 L '|---|---|---|'

@@ -1325,7 +1325,7 @@ mod tests {
     fn large_library_frame_time_stays_under_4ms() {
         let mut p = synthetic(10_000);
         let ctx = Context::default();
-        let mut thumbs = Thumbs::new(&ctx);
+        let mut thumbs = crate::decode::thumbs(&ctx);
         thumbs.set_paused(true); // no decodes: the frame cost is the view's own
         let mut history = History::default();
         let (mut sel, mut clips, mut actions) = (None, Vec::new(), Vec::new());

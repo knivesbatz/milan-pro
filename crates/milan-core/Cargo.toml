@@ -1,0 +1,20 @@
+[package]
+name = "milan-core"
+description = "Milan Pro: the project model, timeline edits, undo, keyframes and the plug-in registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+log.workspace = true
+# library.rs: media hashes for the library's duplicate check.
+sha2.workspace = true
+
+# autosave.rs: is a crashed session's process still running.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

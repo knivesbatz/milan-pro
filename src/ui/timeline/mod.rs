@@ -1473,7 +1473,7 @@ mod tests {
             crate::ui::fonts::install(&ctx);
             let mut project = Project::new("t");
             project.timeline.video_tracks[0].clips.push(Clip::new("c", 2.0, 4.0));
-            let (waves, thumbs) = (Waveforms::new(&ctx), Thumbs::new(&ctx));
+            let (waves, thumbs) = (Waveforms::new(&crate::repaint(&ctx)), crate::decode::thumbs(&ctx));
             let drops = crate::ui::FileDrag { still_len: 5.0, ..Default::default() };
             let opts = EditOpts { auto_crossfade: true, ..Default::default() };
             // Track list 249 + 6 px gap: the lanes start at x 255, as the coordinates below have them.

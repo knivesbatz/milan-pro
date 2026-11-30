@@ -5,7 +5,7 @@
 //! that edits its own parameters: a starting seed, a linked value, a hidden parameter, push buttons, choice options
 //! changed at run time, a value set while rendering, and an error message with printf arguments).
 #![allow(non_upper_case_globals, clippy::missing_safety_doc)]
-#[path = "../../../src/bin/milan-plugin-host/ofx.rs"]
+#[path = "../../../crates/milan-plugin-host/src/ofx.rs"]
 mod ofx;
 
 use ofx::*;

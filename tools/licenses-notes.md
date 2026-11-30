@@ -28,7 +28,7 @@ with the crates that carry it, so the copyright and permission notices travel wi
 ### FFmpeg (GPL v3)
 
 Milan Pro decodes, encodes and probes media by running `ffmpeg.exe` and `ffprobe.exe` as separate processes
-(`src/decode.rs`, `src/render.rs`, `src/media.rs`); it never links FFmpeg's libraries. The installer bundles the
+(`crates/milan-engine/src/decode.rs`, `crates/milan-engine/src/render/templates.rs`, `crates/milan-engine/src/media.rs`); it never links FFmpeg's libraries. The installer bundles the
 build pinned in `installer/fetch-ffmpeg.ps1`: **FFmpeg 9.0.2, `ffmpeg-9.0.2-full_build-shared`, built by Gyan
 Doshi** (https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2). The build's own `README.txt` (installed as
 `FFMPEG-README.txt`) states "License: GPL v3", and `fetch-ffmpeg.ps1` writes the same into `FFMPEG-SOURCE.txt`: the
@@ -54,7 +54,7 @@ Milan Pro gives you the tools; the codec licensing position is yours to check.
 
 ### OpenFX (BSD 3-Clause)
 
-`src/bin/milan-plugin-host/ofx.rs` holds hand-written Rust `#[repr(C)]` declarations of the parts of the OpenFX 1.4 C
+`crates/milan-plugin-host/src/ofx.rs` holds hand-written Rust `#[repr(C)]` declarations of the parts of the OpenFX 1.4 C
 API that Milan Pro hosts. The names, constants and string values come from the OpenFX headers (`ofxCore.h`,
 `ofxProperty.h`, `ofxImageEffect.h`, `ofxParam.h` and others), Copyright (c) 2003-2015 The Open Effects Association
 Ltd, under the BSD 3-Clause licence. No header file is vendored; the attribution is in that file and in `README.md`.
@@ -80,7 +80,7 @@ headers; the CLAP specification itself is MIT.
 
 The Steinberg ASIO SDK may not be redistributed, so Milan Pro does not use it: audio runs through WASAPI, via `cpal`
 (Apache-2.0, its `asio` feature off: `Cargo.toml` enables none) and the project's own WASAPI exclusive-mode output
-(`src/wasapi.rs`). Preferences offer no ASIO device type (`docs/COMPATIBILITY.md`, Audio devices).
+(`crates/milan-engine/src/wasapi.rs`). Preferences offer no ASIO device type (`docs/COMPATIBILITY.md`, Audio devices).
 
 ### Camera RAW SDKs (not used)
 

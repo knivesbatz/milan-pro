@@ -3,7 +3,7 @@
 What each route into and out of Milan Pro carries, converts or loses. Every import ends in the same report dialog
 (what did not carry over, line by line); every export's report lists what the file has no place for. The format is
 picked by the file's extension (`.milan.json` / `.veg`, `.otio`, `.edl` / `.txt`, `.xml`, `.fcpxml`;
-`src/interchange/mod.rs::Format`).
+`crates/milan-interchange/src/lib.rs::Format`).
 
 ## Summary: accurate, converted, not representable
 
@@ -23,7 +23,7 @@ picked by the file's extension (`.milan.json` / `.veg`, `.otio`, `.edl` / `.txt`
 
 ## OpenTimelineIO (R28): File > Import / Export > OpenTimelineIO...
 
-`src/interchange/otio.rs`, hand-written serde structs for `Timeline.1`, `Stack.1`, `Track.1`, `Clip.2` (`Clip.1`
+`crates/milan-interchange/src/otio.rs`, hand-written serde structs for `Timeline.1`, `Stack.1`, `Track.1`, `Clip.2` (`Clip.1`
 read too), `Gap.1`, `Transition.1`, `Marker.2`, `ExternalReference.1`, `MissingReference.1`, `RationalTime.1`,
 `TimeRange.1`, `LinearTimeWarp.1`, `FreezeFrame.1` and `Effect.1`; other schemas are skipped with a warning.
 
@@ -59,7 +59,7 @@ Effects other than time warps are listed and dropped. The hand-written fixtures 
 
 ## EDL (R28): File > Import / Export > EDL Text File...
 
-`src/interchange/edl.rs`, two kinds told apart by the file (`.edl` writes CMX 3600, `.txt` writes VEGAS's table;
+`crates/milan-interchange/src/edl.rs`, two kinds told apart by the file (`.edl` writes CMX 3600, `.txt` writes VEGAS's table;
 import reads either by content):
 
 **CMX 3600** (what Resolve, Premiere and Avid read): `TITLE:`, `FCM: DROP FRAME` / `NON-DROP FRAME` (drop frame
@@ -80,7 +80,7 @@ times in milliseconds, play rate (negative for reverse), fades, levels (opacity 
 
 ## Final Cut Pro 7 XML (R29): File > Import / Export > Final Cut Pro 7/DaVinci Resolve (*.xml)... and the Premiere rows
 
-`src/interchange/xmeml.rs` (`xmeml` version 5, read with quick-xml 0.41 through `src/interchange/xml.rs`). This is
+`crates/milan-interchange/src/xmeml.rs` (`xmeml` version 5, read with quick-xml 0.41 through `crates/milan-interchange/src/xml.rs`). This is
 the sequence XML Premiere Pro (File > Import, File > Export > Final Cut Pro XML) and DaVinci Resolve (File > Import
 Timeline / Export > Timeline, "FCP 7 XML") read and write; the Premiere/After Effects rows of VEGAS's menu point at
 it because `.prproj` is an undocumented gzip format nothing but Premiere reads.
@@ -105,7 +105,7 @@ markers).
 
 ## Final Cut Pro X XML, FCPXML 1.10 (R29): File > Import / Export > Final Cut Pro X (*.fcpxml)...
 
-`src/interchange/fcpxml.rs`. Out: `<resources>` (one `<format>`, one `<asset>` per file with its `<media-rep>`,
+`crates/milan-interchange/src/fcpxml.rs`. Out: `<resources>` (one `<format>`, one `<asset>` per file with its `<media-rep>`,
 the Cross Dissolve `<effect>`), a library / event / project / `<sequence>` whose primary storyline is Milan's bottom
 video track; the other video tracks are connected storylines (`<spine lane="1">`, `lane="2"`, ...) and the audio
 tracks lanes -1, -2, ..., all anchored to the first spine element. Times are rationals on the frame ("3003/30000s").
@@ -162,7 +162,7 @@ not been done here (the user's VEGAS 15 pass is the manual acceptance test).
 | Track envelopes: Volume, Pan, Mute, Composite Level, Fade to Color | The same (volume in dB, +6 dB ceiling); bus sends and FX automation envelopes are reported |
 | Events: start, length, in point, playback rate, reversed subclips, fades and curves, gain/opacity, mute, lock, loop, normalize, groups, takes, stream, Pan/Crop keyframes (as corners, any rotation or flip) | The same; Pan/Crop "Stretch to fill frame" is reported (imported letterboxed) |
 | Event envelopes: Velocity | The same (a 0 % hold is a freeze frame); Transition Progress is reported |
-| Event, track, media and video output FX: `PlugIn.UniqueID`, bypass, every OFX parameter with its keyframes | Mapped plug-ins become Milan built-ins with their settings converted (`src/interchange/vegas_map.rs`: Gaussian Blur, Brightness and Contrast, Color Corrector (sliders), Levels, HSL Adjust, Chroma Keyer, Sharpen, Unsharp Mask, Sepia, Invert, Black and White, Mirror, Border, Vignette, Crop, Cookie Cutter, LUT Filter). Unmapped ones are kept as **disabled `ofx:<id>` placeholders** holding every parameter; the OFX host plays them once the plug-in is installed (`docs/compat/ofx-vegas15.md`: VEGAS's own bundles need VEGAS, so they stay placeholders). Media FX are put on each event of the file. The import report lists every unmapped plug-in by name |
+| Event, track, media and video output FX: `PlugIn.UniqueID`, bypass, every OFX parameter with its keyframes | Mapped plug-ins become Milan built-ins with their settings converted (`crates/milan-interchange/src/vegas_map.rs`: Gaussian Blur, Brightness and Contrast, Color Corrector (sliders), Levels, HSL Adjust, Chroma Keyer, Sharpen, Unsharp Mask, Sepia, Invert, Black and White, Mirror, Border, Vignette, Crop, Cookie Cutter, LUT Filter). Unmapped ones are kept as **disabled `ofx:<id>` placeholders** holding every parameter; the OFX host plays them once the plug-in is installed (`docs/compat/ofx-vegas15.md`: VEGAS's own bundles need VEGAS, so they stay placeholders). Media FX are put on each event of the file. The import report lists every unmapped plug-in by name |
 | Transitions on a fade in or out | Dissolve, Linear Wipe, Clock Wipe, Iris, Push, Slide, Zoom and Flash (as an additive Fade to Color) map; others play as a crossfade until the plug-in is installed |
 | Generated media (Solid Color, Color Gradient, Checkerboard, Noise Texture, Test Pattern, Titles & Text) | Milan generators with their colours, text (plain text out of the RTF) and font; others are disabled placeholders |
 | Audio FX on tracks, events and the master bus, by plug-in name and preset | Track EQ, Track Compressor, Track Noise Gate, Graphic / Paragraphic / Parametric EQ, Reverb, Simple / Multi-Tap Delay, Wave Hammer and the ExpressFX set map to Milan's audio FX (DirectX plug-ins expose no parameters to scripts, so settings do not travel); others are reported |
@@ -173,7 +173,7 @@ Media and the dialog explains the script route.
 
 ### Milan Pro to VEGAS: File > Export > VEGAS Project (via script)..., then `Import from Milan Pro.cs`
 
-The same table in reverse (`src/interchange/vegas_export.rs`, `vegas_map` run backwards): built-ins that stand for a
+The same table in reverse (`crates/milan-interchange/src/vegas_export.rs`, `vegas_map` run backwards): built-ins that stand for a
 VEGAS plug-in go out as that plug-in with converted parameters and keyframes, `ofx:` placeholders go back to the
 plug-in they came from with every parameter, and Milan's own FX (Exposure, Bezier Masking, Color Grading apart from
 its LUT, the extra blend modes, Pan/Crop masks, pitch changes, nested timelines as media, adjustment events) are

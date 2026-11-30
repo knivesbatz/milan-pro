@@ -1,5 +1,5 @@
 //! A0 (docs/AE_PREMIERE_PLUGINS.md §2.6, decision of 2026-11-26): no Adobe SDK material in the tree. The effect
-//! plug-in host (`src/bin/milan-plugin-host/aex`) is written from public documentation with its own declarations;
+//! plug-in host (`crates/milan-plugin-host/src/aex`) is written from public documentation with its own declarations;
 //! this check fails `cargo test` (and so CI) when a file carries the SDK's copyright line, its confidentiality banner,
 //! or the name of its main effect header. The banned strings are assembled here from pieces so that this file and the
 //! docs that describe the rule do not trip it themselves.

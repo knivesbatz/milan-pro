@@ -529,7 +529,7 @@ the plug-ins of (2) prove the ABI is right, so A2-A4 are not "done" until at lea
 - **Acceptance:** `pipl_round_trips` (writer → parser); `pipl_rejects_truncated_and_oversized` (fuzz-style table of
   bad inputs, no panic); `aex_scan_lists_the_test_plugin`; `adobe_match_names_are_blocked`; `scan_is_off_by_default`;
   `#[ignore]` `pipl_of_open_source_plugins_parses` over `MILAN_AEX_TEST_DIR` printing name/match name/flags.
-- **Status: DONE (2026-11-26).** `src/engine/aex/{mod.rs,pipl.rs,tests.rs}`, PiPL writer and `.res` writer, `scan_all` in `engine/ofx/scan.rs` (the cache source is the existing `Binary` with `PluginDesc::aex`), Status Blocked and Untested in the Plug-In Manager, the switch in Folders. Tests: `pipl_round_trips`, `pipl_rejects_truncated_and_oversized`, `aex_scan_lists_the_test_plugin` (ignored: builds the test plug-in), `adobe_match_names_are_blocked`, `scan_is_off_by_default`, `aex_files_are_found_as_after_effects_finds_them`; `pipl_of_open_source_plugins_parses` ignored, not run (no plug-in available). Bounds: one PiPL per effect, several per file supported.
+- **Status: DONE (2026-11-26).** `crates/milan-engine/src/aex/{mod.rs,pipl.rs,tests.rs}`, PiPL writer and `.res` writer, `scan_all` in `engine/ofx/scan.rs` (the cache source is the existing `Binary` with `PluginDesc::aex`), Status Blocked and Untested in the Plug-In Manager, the switch in Folders. Tests: `pipl_round_trips`, `pipl_rejects_truncated_and_oversized`, `aex_scan_lists_the_test_plugin` (ignored: builds the test plug-in), `adobe_match_names_are_blocked`, `scan_is_off_by_default`, `aex_files_are_found_as_after_effects_finds_them`; `pipl_of_open_source_plugins_parses` ignored, not run (no plug-in available). Bounds: one PiPL per effect, several per file supported.
 
 ### A2: ABI bindings, load, GLOBAL_SETUP and PARAM_SETUP (L)
 
@@ -538,7 +538,7 @@ the plug-ins of (2) prove the ABI is right, so A2-A4 are not "done" until at lea
   field on the existing requests); describe result → `PluginDesc`-like struct → `ParamSpec` (4.3) → registry entries
   `aex:<match name>`; choosers list them under "Third Party"; capability line; compile-time `size_of`/`offset_of`
   assertions for every struct.
-- **Files:** `src/bin/milan-plugin-host/aex/{abi.rs,host.rs,suites.rs}` (new), `main.rs`, `engine/ofx/proto.rs`,
+- **Files:** `crates/milan-plugin-host/src/aex/{abi.rs,host.rs,suites.rs}` (new), `main.rs`, `engine/ofx/proto.rs`,
   `engine/aex/mod.rs`, `ui/choosers.rs`.
 - **Risks:** the biggest in the plan: wrong struct layout = memory corruption (contained by the host process, but
   silent wrong behaviour is possible). Layout facts not in the public guide (2.4). Plug-ins that call a NULL callback
@@ -547,7 +547,7 @@ the plug-ins of (2) prove the ABI is right, so A2-A4 are not "done" until at lea
   `parameters_map_both_ways_aex`; `a_plugin_that_crashes_in_global_setup_is_contained`; `#[ignore]`
   `open_source_plugins_describe` (ntsc-rs and the `after-effects` crate examples `simplest`, `paramarama`: parameter
   names and counts equal those in their source); the unserved-suite log is non-empty and exported.
-- **Status: DONE, self-consistent only (2026-11-26).** `src/bin/milan-plugin-host/aex/{abi.rs,mod.rs,suites.rs}`; the requests are the OFX ones (`Load`, `Describe`, `Render`) routed by the `.aex` extension; described effects go into the OFX registry as `aex:<match name>` (one registry, one FX window path). Every structure has compile-time size/offset assertions; every `utils` slot is filled (unserved ones note their name and return an error). Tests: `aex_test_plugin_describes`, `parameters_map_both_ways_aex` (host unit test), `a_plugin_that_crashes_in_global_setup_is_contained`; the refused-suite list is in `AexInfo::refused`, the Plug-In Manager details and tooltips. `open_source_plugins_describe` ignored, not run. Proven self-consistent only (Milan's own test plug-in); the open-source tests are `#[ignore]` over `MILAN_AEX_TEST_DIR` and were not run (no such plug-in was available), so by this plan's own rule the batch is not "done" against third-party binaries.
+- **Status: DONE, self-consistent only (2026-11-26).** `crates/milan-plugin-host/src/aex/{abi.rs,mod.rs,suites.rs}`; the requests are the OFX ones (`Load`, `Describe`, `Render`) routed by the `.aex` extension; described effects go into the OFX registry as `aex:<match name>` (one registry, one FX window path). Every structure has compile-time size/offset assertions; every `utils` slot is filled (unserved ones note their name and return an error). Tests: `aex_test_plugin_describes`, `parameters_map_both_ways_aex` (host unit test), `a_plugin_that_crashes_in_global_setup_is_contained`; the refused-suite list is in `AexInfo::refused`, the Plug-In Manager details and tooltips. `open_source_plugins_describe` ignored, not run. Proven self-consistent only (Milan's own test plug-in); the open-source tests are `#[ignore]` over `MILAN_AEX_TEST_DIR` and were not run (no such plug-in was available), so by this plan's own rule the batch is not "done" against third-party binaries.
 
 ### A3: Core suites and callbacks (L)
 

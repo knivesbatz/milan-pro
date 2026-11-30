@@ -7,7 +7,7 @@
 //! Callbacks (every tier-a callback and suite, checked), Previous Frame (checks out its input one frame earlier),
 //! Supervisor (a supervised checkbox greys and sets its sibling), Layer (a layer parameter), Echo (ten checkouts).
 #![allow(clippy::missing_safety_doc, dead_code)]
-#[path = "../../../src/bin/milan-plugin-host/aex/abi.rs"]
+#[path = "../../../crates/milan-plugin-host/src/aex/abi.rs"]
 mod abi;
 mod effects;
 

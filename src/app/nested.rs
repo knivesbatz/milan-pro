@@ -45,7 +45,7 @@ impl MeridianApp {
         let Some(path) = dialog.save_file() else { return };
         let path = with_mnle(path);
         let (before, inside) = (self.project.clone(), self.inside());
-        match edit::create_nested(&mut self.project, &ids, &path, &inside) {
+        match edit::create_nested(&mut self.project, &ids, &path, &inside, crate::engine::nested::probe) {
             Ok(new) => {
                 self.history.push(before);
                 (self.sel.clips, self.sel.list_focus, self.sel.env) = (new, false, None);

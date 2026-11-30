@@ -686,7 +686,7 @@ impl FxWindow {
             if let Some(b) = pressed.filter(|_| editable) {
                 // The button's action runs in the plug-in host on a thread of its own; its edits come back through the
                 // app as one undo step (`App::take_ofx_edits`).
-                ofx::press(Some(ui.ctx()), fx, at, &b, size, fps, par);
+                ofx::press(Some(&crate::repaint(ui.ctx())), fx, at, &b, size, fps, par);
             }
             if animating {
                 let lanes = lane(fx, fps);

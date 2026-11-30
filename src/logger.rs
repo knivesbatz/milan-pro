@@ -538,7 +538,9 @@ mod tests {
             }
         }
         let mut files = Vec::new();
+        // R50: the app and every crate of the workspace.
         walk(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").as_path(), &mut files);
+        walk(Path::new(env!("CARGO_MANIFEST_DIR")).join("crates").as_path(), &mut files);
         assert!(files.len() > 50);
         let needle = concat!("eprint", "ln!");
         let hits: Vec<String> = files.iter().filter(|f| std::fs::read_to_string(f).unwrap_or_default().contains(needle)).map(|f| f.display().to_string()).collect();

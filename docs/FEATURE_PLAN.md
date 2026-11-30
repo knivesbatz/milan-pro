@@ -1,6 +1,6 @@
 # Milan Pro: implementation plan
 
-Status: the original implementation plan (written 2026-11-11, before `src/engine/` existed). Batches 1-18 below are built; what the code does today, and where it departs from this plan, is in `docs/ARCHITECTURE.md`, and what is still open is tracked batch by batch in `docs/REMAINING.md` (section 5), which is the roadmap. Keep reading this file for the design reasoning and the batch rules; do not read it as a status report.
+Status: the original implementation plan (written 2026-11-11, before `crates/milan-engine/src/` existed). Batches 1-18 below are built; what the code does today, and where it departs from this plan, is in `docs/ARCHITECTURE.md`, and what is still open is tracked batch by batch in `docs/REMAINING.md` (section 5), which is the roadmap. Keep reading this file for the design reasoning and the batch rules; do not read it as a status report.
 Sources: the engine verdict (design A plus grafts from B and C), the three feature designs (editing, video plug-ins, audio/other) and the three code maps. Where those documents disagreed, section 0 says which way this plan goes.
 
 User priorities, in order: editing functionality > VEGAS workflow familiarity > preview performance > compatibility > plugins > media formats > reliability > modern UI > open source.
@@ -122,7 +122,7 @@ Rules for every batch:
 
 ### 1.3 Modules
 
-**`src/proc.rs` (batch 1)**
+**`crates/milan-engine/src/proc.rs` (batch 1)**
 - `ffmpeg() -> Command` and `ffprobe() -> Command`: set `-nostdin`, null stdin and `creation_flags(0x08000000)`.
 - `spawn(&mut Command) -> io::Result<Child>`:
   - spawns the child, then calls `AssignProcessToJobObject(job(), handle)`;
@@ -133,9 +133,9 @@ Rules for every batch:
 - `tool_error(e, tool) -> String` returns `"<tool> not found next to Milan or on PATH"`.
 - Cargo: `[target.'cfg(windows)'.dependencies] windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }`. This version is already locked.
 
-**`src/project.rs`: data model (batch 1, see 1.7)**
+**`crates/milan-core/src/project.rs`: data model (batch 1, see 1.7)**
 
-**`src/engine/mod.rs`**
+**`crates/milan-engine/src/lib.rs`**
 - `pub struct VideoEngine`, with fields:
   - `tx: Sender<VCmd>`
   - `latest: Arc<Mutex<Option<(i64, Arc<ColorImage>)>>>`
@@ -155,7 +155,7 @@ Rules for every batch:
   - shortcut: hashes the whole project every UI frame (about 1 ms on big projects); switch to a generation counter in `mark_modified` if a profile shows it.
 - `Stats { fps_x100: AtomicU32, dropped: AtomicU64, live_decoders: AtomicU32 }`.
 
-**`src/engine/keyframes.rs` (batch 1, pure)**
+**`crates/milan-core/src/keyframes.rs` (batch 1, pure)**
 - `Curve::shape(x)`: `Smooth` reuses `project::smooth_fade`; `Hold` is a step.
 - `Keyframes<T: Lerp + Default>::at(t)`: an empty list gives the default; values hold before the first key and after the last.
 - `trait Lerp` for `f32`, `[f32; N]`, `PanCrop` and `Motion`.
@@ -169,7 +169,7 @@ Rules for every batch:
   - `times`;
   - `shift`.
 
-**`src/engine/plan.rs` (pure, fully unit-tested)**
+**`crates/milan-engine/src/plan.rs` (pure, fully unit-tested)**
 
 `compile(&Project) -> (VideoPlan, AudioPlan)`.
 
@@ -208,7 +208,7 @@ Other plan functions:
 - `AEvent { clip_id, path, pos, dur, in_point, rate, reverse, gain, fade_in, fade_out, curves, vol_env, fx }`.
 - `effective_end(p, looping) = max(content_end, loop end)` when looping. This fixes the loop-past-end hang.
 
-**`src/engine/vdecode.rs`**
+**`crates/milan-engine/src/vdecode.rs`**
 
 `DecSpec { path, sf, fps_str, fps, w, h, scaler, hw: bool, matrix, interlaced }`.
 
@@ -241,12 +241,12 @@ Other plan functions:
 - Reversed events: sf decreases, so the pool respawns per frame, about 5 fps.
   - Built in R20: a picture read backwards (reversed events, J shuttle, dragging left) comes from 1 s chunks decoded forward (`-frames:v`) that end at the frame asked for, with two chunks before it decoding ahead; all chunks stay under 256 MB. Paused seeks and chunks of source media decode with up to 4 threads. See `REMAINING.md` R20.
 
-**`src/engine/cache.rs`**
+**`crates/milan-engine/src/cache.rs`**
 - `ByteLru<K, V>`, about 40 lines, no crate.
 - `SourceCache: (Arc<str>, i64, u32, bool proxy) -> Arc<Img>`, 192 MB.
 - `CompositeCache: (u64 plan_hash, u32 w) -> Arc<ColorImage>`, 256 MB. A light Dynamic RAM Preview; it needs no invalidation on edits.
 
-**`src/engine/composite.rs`**
+**`crates/milan-engine/src/composite.rs`**
 - `Img { w, h, px: Vec<Color32> }`.
 - `Affine { a, b, c, d, tx, ty }` with `then`, `inverse`, and `fit(sw, sh, dw, dh)` (keeps aspect; outside the image is transparent).
 
@@ -269,7 +269,7 @@ FX order: event FX on a clone of the source (`Arc::make_mut`) before `draw`, the
 - the real implementation is the pool plus the caches plus `generate::render`;
 - tests use a fake.
 
-**`src/engine/worker.rs`** (thread "milan-video")
+**`crates/milan-engine/src/worker.rs`** (thread "milan-video")
 - Owns the plan, the pool and both caches.
 - `Show`:
   1. drain to the newest command;
@@ -284,7 +284,7 @@ FX order: event FX on a clone of the source (`Arc::make_mut`) before `draw`, the
   - Every 0.5 s: call `upcoming(t, t + 1.5 s)` and update `Stats`.
 - `Plan` swaps the plan. Live decoders survive if the sf they are asked for is still reachable.
 
-**`src/engine/mix.rs` (audio)**
+**`crates/milan-engine/src/mix.rs` (audio)**
 
 `AudioStream { clip, next_frame, rx: Receiver<Vec<f32>> /* sync_channel(8), 0.25 s chunks */, buf, pos, child }`:
 - Spawned with `-ss SRC -i PATH -vn -map 0:a:0 -ac 2 -ar 48000 [-af atempo chain | areverse] -f f32le -`.
@@ -308,7 +308,7 @@ Stream lifecycle:
 - Chains `sync()` when the plan Arc changes.
 - Chains reset on a session start, but not on a loop wrap.
 
-**`src/engine/render.rs`** (batch 4): see 1.6.
+**`crates/milan-engine/src/render/mod.rs`** (batch 4): see 1.6.
 
 **Plug-in modules** (batches 14 and 16): `plugins.rs`, `vfx.rs`, `transition.rs`, `generate.rs`, `fonts.rs`, `lut.rs`, `thumbs.rs`, `afx.rs`. Section 2 has the designs.
 
@@ -569,12 +569,12 @@ Why this order:
 **Files owned**
 - `Cargo.toml`, `Cargo.lock` (windows-sys features; nothing is downloaded)
 - `src/main.rs` (`mod proc; mod engine;`)
-- `src/proc.rs` (new)
-- `src/engine/mod.rs` (new, stub)
-- `src/engine/keyframes.rs` (new)
-- `src/project.rs`
-- `src/media.rs`
-- `src/decode.rs`, `src/audio.rs`, `src/render.rs`, `src/demo.rs`, `src/edit.rs` (spawn sites and MediaItem literals only)
+- `crates/milan-engine/src/proc.rs` (new)
+- `crates/milan-engine/src/lib.rs` (new, stub)
+- `crates/milan-core/src/keyframes.rs` (new)
+- `crates/milan-core/src/project.rs`
+- `crates/milan-engine/src/media.rs`
+- `crates/milan-engine/src/decode.rs`, `crates/milan-engine/src/audio.rs`, `crates/milan-engine/src/render/templates.rs`, `src/demo.rs`, `crates/milan-core/src/edit.rs` (spawn sites and MediaItem literals only)
 
 **Design notes**
 - **Spawn sites.**
@@ -644,9 +644,9 @@ Why this order:
   - Generators: render transparent until batch 14.
 
 **Files owned**
-- `src/engine/plan.rs` (video half, plus `src_time` and `effective_end`)
-- `src/engine/vdecode.rs`, `src/engine/cache.rs`, `src/engine/composite.rs`, `src/engine/worker.rs`, `src/engine/mod.rs`
-- `src/decode.rs`: `Preview::timeline`, `play`, `stop`, `visible`; delete `frame_source`; pause flag on Thumbs
+- `crates/milan-engine/src/plan.rs` (video half, plus `src_time` and `effective_end`)
+- `crates/milan-engine/src/vdecode.rs`, `crates/milan-engine/src/cache.rs`, `crates/milan-engine/src/composite.rs`, `crates/milan-engine/src/worker.rs`, `crates/milan-engine/src/lib.rs`
+- `crates/milan-engine/src/decode.rs`: `Preview::timeline`, `play`, `stop`, `visible`; delete `frame_source`; pause flag on Thumbs
 - `src/app.rs` **(UI-shared, small)**:
   - construct with `timeline()`
   - `play`/`stop` on play edges
@@ -710,9 +710,9 @@ Why this order:
 - FX chains are present as empty slots, filled in batch 16.
 
 **Files owned**
-- `src/engine/mix.rs` (new)
-- `src/engine/plan.rs` (audio half)
-- `src/audio.rs`: `Player`, `Feed`; `render()` and `decode_pcm` are deleted after their tests are ported
+- `crates/milan-engine/src/mix.rs` (new)
+- `crates/milan-engine/src/plan.rs` (audio half)
+- `crates/milan-engine/src/audio.rs`: `Player`, `Feed`; `render()` and `decode_pcm` are deleted after their tests are ported
 - `src/app.rs` **(UI-shared, small)**: restart conditions (1.6 step 3) and the stall branch
 
 **Test plan**
@@ -746,8 +746,8 @@ Why this order:
 - Delete `build_args`, its graph tests and the batch-1 graph-file interim.
 
 **Files owned**
-- `src/engine/render.rs` (new)
-- `src/render.rs`
+- `crates/milan-engine/src/render/mod.rs` (new)
+- `crates/milan-engine/src/render/templates.rs`
 - `src/app.rs` **(UI-shared, 1 line)**
 - `src/ui/dialogs/render.rs` **(UI-shared)**:
   - lines 353-354 become `self.job = Some(engine::render::start(project, preset, out, range, master_gain, ctx.clone()))`
@@ -785,7 +785,7 @@ Why this order:
 - Track heights and minimize.
 
 **Files owned** (all **UI-shared** except edit.rs, project.rs, media.rs, settings.rs)
-- `src/edit.rs`, `src/project.rs` (find helpers), `src/media.rs` (`merge_new`), `src/settings.rs` (`quantize`)
+- `crates/milan-core/src/edit.rs`, `crates/milan-core/src/project.rs` (find helpers), `crates/milan-engine/src/media.rs` (`merge_new`), `src/settings.rs` (`quantize`)
 - `src/app.rs`, `src/app/commands.rs`
 - `src/ui/menus.rs`, `src/ui/toolbar.rs`, `src/ui/media_panel.rs`, `src/ui/mod.rs`, `src/ui/transport.rs`, `src/ui/properties.rs`, `src/ui/trimmer.rs`
 - `src/ui/timeline/mod.rs`, `events.rs`, `ctx.rs`, `tracks.rs`, `scroll.rs`
@@ -915,7 +915,7 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - Auto Ripple modes and Post-Edit Ripple.
 
 **Files owned** (**UI-shared** except edit.rs and settings.rs)
-- `src/edit.rs`, `src/settings.rs`
+- `crates/milan-core/src/edit.rs`, `src/settings.rs`
 - `src/app.rs`, `src/app/commands.rs`
 - `src/ui/mod.rs`, `src/ui/keymap.rs`, `src/ui/menus.rs`, `src/ui/transport.rs`, `src/ui/trimmer.rs`
 - `src/ui/timeline/mod.rs`, `ctx.rs`, `events.rs`
@@ -1033,7 +1033,7 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - Playback already honours all of these (batches 2-3).
 
 **Files owned**
-- `src/edit.rs`, `src/project.rs` (`Clip::opacity`, `set_opacity`)
+- `crates/milan-core/src/edit.rs`, `crates/milan-core/src/project.rs` (`Clip::opacity`, `set_opacity`)
 - **UI-shared:** `src/app/commands.rs`, `src/ui/mod.rs`, `src/ui/keymap.rs`, `src/ui/menus.rs`, `src/ui/timeline/mod.rs`, `events.rs`, `ctx.rs`
 
 **Design**
@@ -1095,7 +1095,7 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - Everything is audible and visible already (batches 2-3).
 
 **Files owned**
-- `src/edit.rs`, `src/settings.rs` (`show_envelopes`, `lock_envelopes`)
+- `crates/milan-core/src/edit.rs`, `src/settings.rs` (`show_envelopes`, `lock_envelopes`)
 - `src/ui/timeline/envelopes.rs` (new)
 - **UI-shared:** `src/app.rs`, `src/app/commands.rs`, `src/ui/keymap.rs`, `src/ui/menus.rs`, `src/ui/transport.rs`, `src/ui/timeline/mod.rs`, `ctx.rs`, `events.rs`
 
@@ -1186,7 +1186,7 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - The Event Properties dialog.
 
 **Files owned**
-- `src/edit.rs`
+- `crates/milan-core/src/edit.rs`
 - `src/ui/dialogs/event_props.rs` (new)
 - **UI-shared:** `src/ui/dialogs/mod.rs`, `src/app.rs`, `src/app/commands.rs`, `src/ui/menus.rs`, `src/ui/timeline/mod.rs`, `ctx.rs`, `events.rs`
 
@@ -1324,8 +1324,8 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - A preference to proxy 4K, HEVC and AV1 automatically on import.
 
 **Files owned**
-- `src/proxy.rs` (new), `src/main.rs`, `src/settings.rs` (`auto_proxy`)
-- `src/engine/plan.rs`, `src/engine/vdecode.rs` / `worker.rs` (proxy choice, cache key), `src/decode.rs` (Thumbs)
+- `crates/milan-engine/src/proxy.rs` (new), `src/main.rs`, `src/settings.rs` (`auto_proxy`)
+- `crates/milan-engine/src/plan.rs`, `crates/milan-engine/src/vdecode.rs` / `worker.rs` (proxy choice, cache key), `crates/milan-engine/src/decode.rs` (Thumbs)
 - **UI-shared:** `src/app.rs`, `src/app/commands.rs`, `src/ui/menus.rs`, `src/ui/media_panel.rs`, `src/ui/status.rs`
 
 **Design**
@@ -1379,7 +1379,7 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 
 **Files owned**
 - `tools/vegas/Export to Milan Pro.cs` (new), `tools/vegas/Export to Milan Pro (VEGAS 13).cs` (new)
-- `src/interchange.rs` (new), `src/main.rs`
+- `crates/milan-interchange/src.rs` (new), `src/main.rs`
 - `installer/milan-pro.iss` (installs to `{app}\vegas\`)
 - **UI-shared:** `src/app/commands.rs` (`ImportVegas`, applied like Open with the save prompt), `src/ui/menus.rs` (File > Import > VEGAS Project...), `src/ui/dialogs/mod.rs` (warnings modal)
 
@@ -1419,11 +1419,11 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - When it lands, FX, transitions and generators already stored in a project render in the preview and in the final render.
 
 **Files owned**
-- `src/engine/plugins.rs`, `vfx.rs`, `transition.rs`, `generate.rs`, `fonts.rs`, `lut.rs`, `thumbs.rs` (all new)
-- `src/engine/composite.rs` and `plan.rs` (call sites)
-- `src/decode.rs` (Thumbs and Trimmer render generator media)
-- `src/audio.rs` (waveforms skip generators)
-- `src/edit.rs` (`media_limit` returns infinity for generators)
+- `crates/milan-core/src/plugins/mod.rs`, `vfx.rs`, `transition.rs`, `generate.rs`, `fonts.rs`, `lut.rs`, `thumbs.rs` (all new)
+- `crates/milan-engine/src/composite.rs` and `plan.rs` (call sites)
+- `crates/milan-engine/src/decode.rs` (Thumbs and Trimmer render generator media)
+- `crates/milan-engine/src/audio.rs` (waveforms skip generators)
+- `crates/milan-core/src/edit.rs` (`media_limit` returns infinity for generators)
 - `Cargo.toml` (`ab_glyph = "0.2"`, already in the lock)
 
 **Design**
@@ -1553,7 +1553,7 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - The Color Grading panel.
 
 **Files owned**
-- `src/edit.rs`: `FxTarget`, `fx_chain_mut`, `add_fx`, `remove_fx`, `move_fx`, `set_fx_enabled`, `set_transition`, `remove_transition`, `insert_generated`
+- `crates/milan-core/src/edit.rs`: `FxTarget`, `fx_chain_mut`, `add_fx`, `remove_fx`, `move_fx`, `set_fx_enabled`, `set_transition`, `remove_transition`, `insert_generated`
 - `src/settings.rs`: `fx_favorites`, `cut_overlap` (default 1.0)
 - `src/ui/fx_window.rs` (new), `src/ui/color_grading.rs` (new)
 - **UI-shared:**
@@ -1655,8 +1655,8 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - Default track chain and Set Default Track Properties.
 
 **Files owned**
-- `src/engine/afx.rs` (new), `src/engine/plugins.rs` (entries), `src/engine/mix.rs`, `src/engine/plan.rs`
-- `src/project.rs` (new audio tracks get the default chain)
+- `crates/milan-engine/src/afx.rs` (new), `crates/milan-core/src/plugins/mod.rs` (entries), `crates/milan-engine/src/mix.rs`, `crates/milan-engine/src/plan.rs`
+- `crates/milan-core/src/project.rs` (new audio tracks get the default chain)
 - `src/settings.rs` (`default_track_fx`)
 - **UI-shared:**
   - `src/ui/fx_window.rs` (audio targets), `src/ui/master_bus.rs` (fx icon)
@@ -1725,9 +1725,9 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - A live input meter while armed.
 
 **Files owned**
-- `src/record.rs` (new), `src/main.rs`
-- `src/project.rs` (`Track.armed` with `serde(skip)`, `Timeline.record_dir`)
-- `src/edit.rs` (`place_recording`)
+- `crates/milan-engine/src/record.rs` (new), `src/main.rs`
+- `crates/milan-core/src/project.rs` (`Track.armed` with `serde(skip)`, `Timeline.record_dir`)
+- `crates/milan-core/src/edit.rs` (`place_recording`)
 - `src/settings.rs` (`record_input`, `record_offset_ms`)
 - **UI-shared:** `src/app.rs`, `src/app/commands.rs`, `src/ui/menus.rs`, `src/ui/transport.rs`, `src/ui/timeline/tracks.rs`, `ctx.rs`, `src/ui/dialogs/prefs.rs` (Audio Device page), `src/ui/dialogs/mod.rs`, `src/ui/status.rs`
 
@@ -1777,7 +1777,7 @@ The user asked for this explicitly. Today a drag from Project Media, the Explore
 - Keep the installer launch out of the Job Object.
 
 **Files owned**
-- `src/updater.rs`, `src/main.rs` (named mutex "MilanProRunning" through windows-sys)
+- `crates/milan-updater/src/lib.rs`, `src/main.rs` (named mutex "MilanProRunning" through windows-sys)
 - `installer/milan-pro.iss` (`[Code] InitializeSetup` polls `CheckForMutexes` for up to 20 s; do not use the AppMutex directive, which aborts silent setup)
 - `src/app.rs` (one call to `clean_downloads` at startup; **UI-shared**, 1 line)
 

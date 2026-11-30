@@ -1,5 +1,5 @@
 # A tiny CLAP module for Milan Pro's plug-in host tests (not part of the main build). Built by the ignored tests in
-# src/engine/aplug (they run `cargo build --release` here) into target/clap-test-plugin and placed as
+# crates/milan-engine/src/aplug (they run `cargo build --release` here) into target/clap-test-plugin and placed as
 # `MilanTestGain.clap`. Written with the same `clap-sys` bindings the host uses (MIT OR Apache-2.0).
 [package]
 name = "milan-clap-test"
