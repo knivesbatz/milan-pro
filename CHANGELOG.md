@@ -51,6 +51,8 @@ the minor number for feature releases, the patch number for fixes.
   source until a new proxy is made.
 - Loudness log of a 5.1 / 7.1 project: "Maximum true peak" covers every channel, as the per-second rows do (it read
   the front pair only, so a loud centre channel showed as -Inf. and was never "over the maximum").
+- Plug-in delay compensation leaves out a VST3 / CLAP plug-in that failed or is turned off (it passes the sound
+  through undelayed), so its track no longer plays early against the others by the plug-in's latency.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
