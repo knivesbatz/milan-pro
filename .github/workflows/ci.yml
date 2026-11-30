@@ -67,6 +67,30 @@ jobs:
             target/release/milan-pro.exe
             target/release/milan-plugin-host.exe
 
+  # Milan VHS, the bundled OFX plug-in (plugins/milan-vhs): a separate GPL-2.0 program with its own workspace, so the
+  # gates above (and cargo-deny's licence list, which allows no GPL) do not cover it. Its own formatting, clippy, build
+  # and tests (the port's determinism, fixed-frame hashes, resolution independence and ringing); and no dependencies,
+  # so it has no licences but its own to check.
+  vhs-plugin:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: plugins/milan-vhs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo build --release
+      - run: cargo test --release
+      - name: No dependencies
+        shell: pwsh
+        run: |
+          $n = (Select-String -Path Cargo.lock -Pattern '^\[\[package\]\]').Count
+          if ($n -ne 1) { throw "plugins/milan-vhs depends on other crates ($n packages in Cargo.lock): check their licences against GPL-2.0-only" }
+
   # The ignored tests that need FFmpeg (and the built executables and test plug-ins) but no hardware: the runner has
   # no GPU, no audio device and no VEGAS, and its timing is not a benchmark's. Skipped by name (`--skip` matches
   # substrings):
@@ -93,7 +117,7 @@ jobs:
         shell: pwsh
         run: (Resolve-Path installer\ffmpeg).Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       # The executables the tests start (the plug-in host, the app), and the test plug-ins' dependencies: the tests
-      # build tools/*-test-plugin with --offline.
+      # build tools/*-test-plugin with --offline (and plugins/milan-vhs, which has none, into target/milan-vhs).
       - run: cargo build --release
       - name: Keep the plug-in host for the tests
         shell: pwsh

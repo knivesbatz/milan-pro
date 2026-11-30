@@ -1,6 +1,9 @@
 # R51: `cargo deny check licenses advisories bans` (CI, `.github/workflows/ci.yml`). The licence list is the one
 # `tools/licenses.ps1` accepts and `docs/LICENSES.md` reports: permissive licences only; a crate that offers a copyleft
 # licence beside MIT or Apache-2.0 (r-efi) is taken under the permissive one.
+# The bundled OFX plug-in in plugins/milan-vhs (GPL-2.0-only) is a separate program with its own workspace, never a
+# member or a dependency of this one, so this check does not see it and GPL stays off this list; it has no
+# dependencies, which CI's `vhs-plugin` job keeps so.
 
 [graph]
 # Milan Pro is built for 64-bit Windows only; other targets' dependencies never reach the installer.

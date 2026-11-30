@@ -29,6 +29,9 @@ jobs:
       # Builds both executables (the workspace's default members): MilanPro (milan-pro.exe) and the plug-in host
       # (milan-plugin-host.exe), into target\release where installer\milan-pro.iss takes them.
       - run: cargo build --release
+      # Milan VHS, the bundled OFX plug-in: a separate GPL-2.0 program with its own workspace, into
+      # plugins\milan-vhs\target\release\milan_vhs.dll, which the installer renames into its bundle beside its source.
+      - run: cargo build --release --manifest-path plugins/milan-vhs/Cargo.toml
       - run: choco install innosetup -y --no-progress
       - run: ./installer/fetch-ffmpeg.ps1
         shell: pwsh
@@ -40,7 +43,7 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CODE_SIGN_PFX_BASE64))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:CODE_SIGN_PASSWORD target\release\milan-pro.exe target\release\milan-plugin-host.exe
+          & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:CODE_SIGN_PASSWORD target\release\milan-pro.exe target\release\milan-plugin-host.exe plugins\milan-vhs\target\release\milan_vhs.dll
           if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
           Remove-Item $pfx
       - name: Build installer
