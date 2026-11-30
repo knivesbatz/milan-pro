@@ -28,6 +28,10 @@ const T_MAX: f32 = 8.0;
 const T_N: usize = 8192;
 
 impl Table {
+    /// The tabulated densities (`T_N` of them over log exposure -8..8), for the GPU's copy (`gpu::film`).
+    pub fn values(&self) -> &[f32] {
+        &self.v
+    }
     pub fn of(c: &Curve) -> Table {
         Table { v: (0..T_N).map(|i| c.density(T_MIN + (T_MAX - T_MIN) * i as f32 / (T_N - 1) as f32)).collect() }
     }
@@ -240,7 +244,7 @@ pub fn par_planes<const P: usize>(planes: &mut [Vec<f32>; P], w: usize, h: usize
 
 /// The Gaussian's taps for `sigma`, or None where it is the identity to float precision (no radius, or an outer tap
 /// under a millionth of the centre: fotufilm's floor sigma of 0.151 px lays such a kernel).
-fn taps(sigma: f32) -> Option<Vec<f32>> {
+pub(crate) fn taps(sigma: f32) -> Option<Vec<f32>> {
     let r = radius(sigma);
     let t: Vec<f32> = (0..=r).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
     (r > 0 && t[1] >= 1e-6).then_some(t)
@@ -332,7 +336,7 @@ fn gauss_planes(src: &[&[f32]], sigmas: &[f32], w: usize, h: usize, k: usize) ->
 
 /// The decimation fotufilm blurs a wide Gaussian on: the largest power of two keeping its sigma at a sample or more
 /// (`gaussian_grid_stride`).
-fn stride_for(sigma: f32, w: usize, h: usize) -> usize {
+pub(crate) fn stride_for(sigma: f32, w: usize, h: usize) -> usize {
     let mut s = 1usize;
     while sigma / (s * 2) as f32 >= 1.0 && s < 64 && (w / (s * 2)).min(h / (s * 2)) >= 4 {
         s *= 2;
@@ -496,7 +500,7 @@ fn sampled_corr(sigma: f32) -> f32 {
     if zero > 0.0 { (one / zero) as f32 } else { 0.0 }
 }
 
-const SIGMA_FLOOR: f32 = 0.151;
+pub(crate) const SIGMA_FLOOR: f32 = 0.151;
 
 fn solved_sigma(target: f32) -> f32 {
     if target <= 0.0 {
@@ -726,7 +730,7 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
                 let mut d = if st.reversal { 2.0 * dev.d_min[c] + dev.range[c] - f } else { f };
                 if let (Some(g), Some(dr)) = (&grain, &draws) {
                     let net = (d - dev.d_min[c]).clamp(0.0, dev.range[c]);
-                    d += g.amp[c] * g.mods[c].at(net) * dr[c][x];
+                    d += g.plan.amp[c] * g.plan.mods[c].at(net) * dr[c][x];
                 }
                 row[x] = d;
             }
@@ -792,22 +796,29 @@ fn creative(rgb: V3, fr: &Frame) -> V3 {
 }
 
 /// The clump grain of a frame (`Stages/Grain.h`, `FilmEngineInvocation`'s grain block): per-record amplitude, the
-/// density modulation, and either the blurred fields or the draws made per row where the field needs no blur.
+/// density modulation, the draws' quantile table and the lattice blur (`GrainPlan`, shared with the GPU's twin), and
+/// either the blurred fields or the draws made per row where the field needs no blur.
 struct Grain {
-    amp: V3,
-    mods: [Table1; 3],
-    table: Vec<f32>,
+    plan: GrainPlan,
     fields: Option<[Vec<f32>; 3]>,
-    seed: u32,
-    mono: bool,
-    own: f32,
-    shared: f32,
 }
 
-impl Grain {
-    fn new(dev: &Develop, fr: &Frame) -> Grain {
+/// Everything about a frame's grain but its fields.
+pub(crate) struct GrainPlan {
+    pub amp: V3,
+    pub mods: [Table1; 3],
+    pub table: Vec<f32>,
+    /// The lattice blur of each record's draws, px.
+    pub sigmas: V3,
+    pub seed: u32,
+    pub mono: bool,
+    pub own: f32,
+    pub shared: f32,
+}
+
+impl GrainPlan {
+    pub fn new(dev: &Develop, fr: &Frame) -> GrainPlan {
         let st = &dev.stock;
-        let (w, h, k) = (fr.w, fr.h, fr.threads.max(1));
         let px = fr.px_mm;
         let size = st.grain_size_mm * fr.grain_size;
         let clump_mm: V3 = st.grain_size_ratio.map(|r| size / 2.0 * r);
@@ -826,17 +837,29 @@ impl Grain {
         let lambda = -(1.0 - coverage).ln() / (std::f32::consts::PI * size * size) / (px * px);
         let mono = st.monochrome;
         let rho = st.grain_correlation.clamp(0.0, 1.0);
-        let mut g = Grain {
+        GrainPlan {
             amp,
             mods: std::array::from_fn(|l| Table1::modulation(st, l, dev.range[l])),
             table: quantiles(lambda, mono || st.grain_law == GrainLaw::Silver),
-            fields: None,
+            sigmas,
             seed: fr.seed,
             mono,
             own: (1.0 - rho).sqrt(),
             shared: rho.sqrt(),
-        };
-        if sigmas.iter().any(|&s| blurs(s)) {
+        }
+    }
+
+    /// The draws are blurred into fields (some record's lattice blur changes anything).
+    pub fn blurred(&self) -> bool {
+        self.sigmas.iter().any(|&s| blurs(s))
+    }
+}
+
+impl Grain {
+    fn new(dev: &Develop, fr: &Frame) -> Grain {
+        let (w, h, k) = (fr.w, fr.h, fr.threads.max(1));
+        let mut g = Grain { plan: GrainPlan::new(dev, fr), fields: None };
+        if g.plan.blurred() {
             let mut noise: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; w * h]);
             par_planes(&mut noise, w, h, k, |y, [r, gg, b]| {
                 let d = g.row(y, w);
@@ -844,7 +867,7 @@ impl Grain {
                 gg.copy_from_slice(&d[1]);
                 b.copy_from_slice(&d[2]);
             });
-            let b = gauss_planes(&[&noise[0], &noise[1], &noise[2]], &sigmas, w, h, k);
+            let b = gauss_planes(&[&noise[0], &noise[1], &noise[2]], &g.plan.sigmas, w, h, k);
             g.fields = Some(b.try_into().unwrap_or(noise));
         }
         g
@@ -855,15 +878,16 @@ impl Grain {
         if let Some(f) = &self.fields {
             return std::array::from_fn(|c| f[c][y * w..(y + 1) * w].to_vec());
         }
-        let draw = |x: usize, layer: u32| self.table[(pixel_hash(x as u32, y as u32, self.seed, layer) >> 22) as usize];
+        let p = &self.plan;
+        let draw = |x: usize, layer: u32| p.table[(pixel_hash(x as u32, y as u32, p.seed, layer) >> 22) as usize];
         let mut out: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; w]);
         for x in 0..w {
             let shared = draw(x, 3);
-            if self.mono {
+            if p.mono {
                 (out[0][x], out[1][x], out[2][x]) = (shared, shared, shared);
             } else {
                 for (c, o) in out.iter_mut().enumerate() {
-                    o[x] = self.own * draw(x, c as u32) + self.shared * shared;
+                    o[x] = p.own * draw(x, c as u32) + p.shared * shared;
                 }
             }
         }
@@ -872,9 +896,9 @@ impl Grain {
 }
 
 /// The grain modulation of a record tabulated over its density range.
-struct Table1 {
-    v: Vec<f32>,
-    range: f32,
+pub(crate) struct Table1 {
+    pub v: Vec<f32>,
+    pub range: f32,
 }
 
 impl Table1 {
