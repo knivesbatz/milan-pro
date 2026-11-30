@@ -394,19 +394,22 @@ pub fn apply(img: &mut Rgba8Image, e: &FxEval, k: usize) {
         return;
     }
     let decode: [f32; 256] = std::array::from_fn(|v| crate::wide::video_to_lin(v as f32 / 255.0));
-    let mut input = vec![[0.0f32; 3]; w * h];
+    let mut input = INPUTS.take(w * h);
     let px = &img.pixels;
     par_rows(&mut input, w, k, |y, row| {
         for (x, v) in row.iter_mut().enumerate() {
             let [r, g, b, a] = px[y * w + x].to_array();
             if a == 0 {
+                *v = [0.0; 3];
                 continue;
             }
             let un = |c: u8| if a == 255 { decode[c as usize] } else { crate::wide::video_to_lin((c as f32 / a as f32).min(1.0)) };
             *v = spectral::mul(&spectral::SRGB_TO_2020, [un(r), un(g), un(b)]);
         }
     });
-    let Some((out, code)) = render(&input, w, h, e, k) else {
+    let rendered = render(&input, w, h, e, k);
+    INPUTS.give([input]);
+    let Some((out, code)) = rendered else {
         missing(Settings::of(e).stock);
         return;
     };
@@ -424,6 +427,7 @@ pub fn apply(img: &mut Rgba8Image, e: &FxEval, k: usize) {
             *p = Rgba8::from_rgba_premultiplied(q(out[0][i]), q(out[1][i]), q(out[2][i]), a);
         }
     });
+    develop::PLANES.give(out);
 }
 
 /// The effect on a float picture in working space `wk` (premultiplied).
@@ -434,18 +438,22 @@ pub fn apply_wide(img: &mut crate::wide::WImage, e: &FxEval, wk: &crate::wide::W
         return;
     }
     let to2020 = conv(wk.prim, Prim::Rec2020);
-    let mut input = vec![[0.0f32; 3]; w * h];
+    let mut input = INPUTS.take(w * h);
     let px = &img.px;
     par_rows(&mut input, w, k, |y, row| {
         for (x, v) in row.iter_mut().enumerate() {
             let p = px[y * w + x];
-            if p[3] > 0.0 {
+            *v = if p[3] > 0.0 {
                 let lin = [p[0], p[1], p[2]].map(|c| wk.decode(c / p[3]));
-                *v = to2020.map_or(lin, |m| mul(m, lin));
-            }
+                to2020.map_or(lin, |m| mul(m, lin))
+            } else {
+                [0.0; 3]
+            };
         }
     });
-    let Some((out, code)) = render(&input, w, h, e, k) else {
+    let rendered = render(&input, w, h, e, k);
+    INPUTS.give([input]);
+    let Some((out, code)) = rendered else {
         missing(Settings::of(e).stock);
         return;
     };
@@ -462,4 +470,8 @@ pub fn apply_wide(img: &mut crate::wide::WImage, e: &FxEval, wk: &crate::wide::W
             *p = [c[0] * a, c[1] * a, c[2] * a, a];
         }
     });
+    develop::PLANES.give(out);
 }
+
+/// The effect's scene-light pictures, kept between frames as the develop's planes are (`develop::Kept`).
+static INPUTS: develop::Kept<V3> = develop::Kept::new();
