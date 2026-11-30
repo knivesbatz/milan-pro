@@ -57,6 +57,8 @@ the minor number for feature releases, the patch number for fixes.
   first block is (it stopped after eight blocks, so the delayed tracks started with silence).
 - Plug-in delay compensation: a track without FX, delayed to meet a latent plug-in elsewhere, plays its events to the
   end instead of losing up to the latency's last samples (a click) when an event ends near a block's end.
+- Preferences › Display: envelope colours, snap colours and icon colour strength take effect on OK / Apply and after
+  Import Preferences, as the page says (they showed only after a restart).
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

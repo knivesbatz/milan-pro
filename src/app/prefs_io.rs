@@ -11,11 +11,7 @@ const EXT: &str = "milanprefs";
 impl MeridianApp {
     /// `new` becomes the preferences: everything that follows them is told, and they are saved.
     pub(super) fn apply_prefs(&mut self, ctx: &egui::Context, new: Prefs) {
-        if new.track_colors != self.prefs.track_colors {
-            theme::set_palette(ctx, new.palette());
-        }
-        // The theme applies at once (no restart).
-        theme::set_kind(ctx, new.theme);
+        apply_theme(ctx, &self.prefs, &new);
         if new.record_input != self.prefs.record_input && self.rec_start.is_none() {
             (self.input, self.input_failed) = (None, false); // the meter reopens on the new input
         }
@@ -97,5 +93,39 @@ impl MeridianApp {
             self.dock.apply(&l, &theme::get());
         }
         self.message = Some(format!("Preferences imported from {}.", path.display()));
+    }
+}
+
+/// The theme follows `new` at once (no restart): the track colours, the token set and (R49) the Display page's
+/// envelope and snap colours and icon colour strength.
+fn apply_theme(ctx: &egui::Context, old: &Prefs, new: &Prefs) {
+    if new.track_colors != old.track_colors {
+        theme::set_palette(ctx, new.palette());
+    }
+    theme::set_kind(ctx, new.theme);
+    if new.user_colors() != old.user_colors() {
+        theme::set_user_colors(ctx, new.user_colors());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Preferences › Display's envelope colours (and snap colours, icon strength) show on OK / Apply and after Import
+    /// Preferences, as the page says, not only after a restart.
+    #[test]
+    fn display_colours_take_effect_when_applied() {
+        let ctx = egui::Context::default();
+        let old = Prefs::default();
+        let mut new = old.clone();
+        new.envelope_colors.insert("Volume".into(), [1, 2, 3]);
+        new.icon_strength = 40;
+        apply_theme(&ctx, &old, &new);
+        let t = theme::get();
+        assert_eq!(t.envelope_volume, egui::Color32::from_rgb(1, 2, 3));
+        assert!((t.icon_strength - 0.4).abs() < 1e-6);
+        apply_theme(&ctx, &new, &old);
+        assert_ne!(theme::get().envelope_volume, egui::Color32::from_rgb(1, 2, 3), "and back");
     }
 }
