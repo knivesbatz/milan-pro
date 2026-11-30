@@ -50,7 +50,18 @@ pub fn bundle() -> PathBuf {
         let place = |dir: PathBuf| -> Result<PathBuf, String> {
             let _ = std::fs::remove_dir_all(&dir);
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-            let mut cmd = std::process::Command::new(cargo);
+            // The DLL first: `cargo run --example` builds only the rlib the example links against.
+            let mut lib = std::process::Command::new(&cargo);
+            lib.args(["build", "--release", "--offline", "--quiet", "--lib", "--manifest-path"])
+                .arg(repo().join("plugins").join("milan-vhs").join("Cargo.toml"))
+                .arg("--target-dir")
+                .arg(repo().join("target").join("milan-vhs"));
+            match crate::proc::output(&mut lib) {
+                Ok(o) if o.status.success() => {}
+                Ok(o) => return Err(format!("cargo build failed ({}): {}", o.status, String::from_utf8_lossy(&o.stderr))),
+                Err(e) => return Err(format!("cargo did not start: {e}")),
+            }
+            let mut cmd = std::process::Command::new(&cargo);
             cmd.args(["run", "--release", "--offline", "--quiet", "--example", "bundle", "--manifest-path"])
                 .arg(repo().join("plugins").join("milan-vhs").join("Cargo.toml"))
                 .arg("--target-dir")

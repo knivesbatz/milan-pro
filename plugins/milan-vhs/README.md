@@ -64,10 +64,11 @@ a render.
 ```
 cargo build --release          # target/release/milan_vhs.dll: rename to "Milan VHS.ofx" in a bundle
 cargo test --release           # determinism, fixed hashes, resolution independence, ringing, presets file
-cargo run --release --example bundle -- "<folder>"   # writes <folder>\Milan VHS.ofx.bundle
+cargo run --release --example bundle -- "<folder>"   # after the build: writes <folder>\Milan VHS.ofx.bundle
 ```
 
-From Milan Pro's repository, `cargo run --release --manifest-path plugins/milan-vhs/Cargo.toml --target-dir
-target/milan-vhs --example bundle` writes `target/milan-vhs/OFX Plugins`, which Milan Pro searches when it runs from
+From Milan Pro's repository, `cargo build --release --manifest-path plugins/milan-vhs/Cargo.toml --target-dir
+target/milan-vhs` and then `cargo run --release --manifest-path plugins/milan-vhs/Cargo.toml --target-dir
+target/milan-vhs --example bundle` write `target/milan-vhs/OFX Plugins`, which Milan Pro searches when it runs from
 `target/<profile>` (a development build). `MILAN_VHS_WRITE_PRESETS=1 cargo test` rewrites the presets file from
 `src/params.rs`.

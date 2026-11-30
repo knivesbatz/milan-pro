@@ -88,7 +88,8 @@ pub fn folders(prefs: &OfxPrefs) -> Vec<PathBuf> {
 /// The folder of the OFX plug-ins installed with Milan Pro (`OFX Plugins` beside `MilanPro.exe`; the installer puts
 /// Milan VHS there, a separate GPL-2.0 program, `plugins/milan-vhs`), and, for a development build run from
 /// `<repository>\target\<profile>` (or its tests, from `...\deps`), `<repository>\target\milan-vhs\OFX Plugins`, where
-/// `cargo run --release --manifest-path plugins/milan-vhs/Cargo.toml --target-dir target/milan-vhs --example bundle`
+/// `cargo build --release --manifest-path plugins/milan-vhs/Cargo.toml --target-dir target/milan-vhs`, then the same
+/// with `cargo run --release ... --example bundle`
 /// puts the bundle.
 pub fn bundled_folders() -> Vec<PathBuf> {
     std::env::current_exe().map(|exe| bundled_folders_of(&exe)).unwrap_or_default()

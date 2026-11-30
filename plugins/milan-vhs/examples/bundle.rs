@@ -41,7 +41,7 @@ fn main() -> std::io::Result<()> {
         .into_iter()
         .filter(|p| p.is_file())
         .max_by_key(|p| modified(p))
-        .expect("the library is built");
+        .expect("the library is built: run `cargo build --release` (same --target-dir) before this example");
     let out = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| profile.parent().unwrap_or(&profile).join("OFX Plugins"));
     let src = Path::new(env!("CARGO_MANIFEST_DIR"));
     let contents = out.join("Milan VHS.ofx.bundle").join("Contents");
