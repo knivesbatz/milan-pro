@@ -154,7 +154,11 @@ impl PluginManager {
         let ofx_names: std::collections::HashSet<String> =
             entries.iter().filter(|e| e.kind.starts_with("OFX")).map(|e| e.name.to_lowercase()).collect();
         let found = entries.into_iter().map(|e| {
-            let caps = if e.kind == aex::KIND { self.aex_caps(&e, &ofx_names) } else { String::new() };
+            let caps = match &e.bundled {
+                _ if e.kind == aex::KIND => self.aex_caps(&e, &ofx_names),
+                Some(licence) => bundled_note(licence),
+                None => String::new(),
+            };
             Row {
                 key: if e.id.is_empty() { e.binary.display().to_string() } else { e.id.clone() },
                 id: e.id,
@@ -187,6 +191,13 @@ impl PluginManager {
         });
         v
     }
+}
+
+/// What a row says of a plug-in installed with Milan Pro (in its `OFX Plugins` folder): a separate program, under the
+/// licence its bundled source states, with that source in the bundle.
+fn bundled_note(licence: &str) -> String {
+    let licence = if licence.is_empty() { String::new() } else { format!(", {licence}") };
+    format!("bundled with Milan Pro: a separate program{licence}, its source in the bundle's Contents\\Source folder")
 }
 
 /// An external plug-in's row kind (OFX, VST3, CLAP, AE-format): it has a check box and a file.

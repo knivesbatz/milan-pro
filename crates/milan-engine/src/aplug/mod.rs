@@ -207,6 +207,7 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 kind,
                 binary: b.path.clone(),
                 status: Status::Failed(e.clone()),
+                bundled: None,
             });
         }
         for d in &b.audio {
@@ -231,6 +232,7 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 kind,
                 binary: b.path.clone(),
                 status,
+                bundled: None,
             });
         }
     }

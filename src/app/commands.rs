@@ -3007,6 +3007,25 @@ impl MeridianApp {
                 self.dock.open(crate::ui::dock::Panel::VideoFx);
                 self.choosers[1].show_for_harness(Some("milan.fx.film"));
             }
+            // The bundled VHS plug-in (from MILAN_OFX_DIR: the bundle `plugins/milan-vhs` makes): the Video FX window
+            // searching "VHS" (the plug-in and VHS (Classic), the plug-in's preset tiles), and the FX window with it on
+            // the focus event.
+            "video-fx-vhs" => {
+                self.dock.open(crate::ui::dock::Panel::VideoFx);
+                self.choosers[1].search_for_harness("VHS", "ofx:org.milanpro.vhs@1");
+            }
+            "fx-vhs" => {
+                if let (Some(id), Some(info)) = (self.focus_clip(true), crate::engine::plugins::find("ofx:org.milanpro.vhs@1")) {
+                    let target = edit::FxTarget::Event(id);
+                    edit::add_fx(
+                        &mut self.project,
+                        &target,
+                        crate::engine::plugins::new_fx(info, info.presets.iter().find(|p| p.name == "Camcorder 2003")),
+                    );
+                    self.project.modified = false;
+                    self.open_fx(target);
+                }
+            }
             "fx-film" => {
                 if let (Some(id), Some(info)) = (self.focus_clip(true), crate::engine::plugins::find("milan.fx.film")) {
                     let target = edit::FxTarget::Event(id);

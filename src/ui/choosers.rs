@@ -114,6 +114,13 @@ impl Chooser {
         }
     }
 
+    /// The screenshot harness: the list searched for `query` on the All chip, with plug-in `id` selected.
+    pub fn search_for_harness(&mut self, query: &str, id: &str) {
+        self.refresh();
+        self.query = query.to_string();
+        (self.chip, self.plugin, self.preset) = (0, self.plugins.iter().position(|p| p.id == id), None);
+    }
+
     /// R33a: after a plug-in scan, or a plug-in turned on or off, list the plug-ins again (keeping the one selected).
     fn refresh(&mut self) {
         if self.generation == ofx::generation() {

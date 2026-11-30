@@ -79,14 +79,75 @@ pub fn cache_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("MilanPro").join("plugins.json"))
 }
 
-/// The folders searched, in order, each once: the standard OFX folder, OFX_PLUGIN_PATH, then the user's.
+/// The folders searched, in order, each once: the plug-ins bundled with Milan Pro (`bundled_folders`), the standard
+/// OFX folder, OFX_PLUGIN_PATH, then the user's. A plug-in found twice runs from the first folder.
 pub fn folders(prefs: &OfxPrefs) -> Vec<PathBuf> {
-    folders_with(prefs, &|k| std::env::var_os(k).filter(|v| !v.is_empty()))
+    folders_with(prefs, &bundled_folders(), &|k| std::env::var_os(k).filter(|v| !v.is_empty()))
 }
 
-fn folders_with(prefs: &OfxPrefs, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+/// The folder of the OFX plug-ins installed with Milan Pro (`OFX Plugins` beside `MilanPro.exe`; the installer puts
+/// Milan VHS there, a separate GPL-2.0 program, `plugins/milan-vhs`), and, for a development build run from
+/// `<repository>\target\<profile>` (or its tests, from `...\deps`), `<repository>\target\milan-vhs\OFX Plugins`, where
+/// `cargo run --release --manifest-path plugins/milan-vhs/Cargo.toml --target-dir target/milan-vhs --example bundle`
+/// puts the bundle.
+pub fn bundled_folders() -> Vec<PathBuf> {
+    std::env::current_exe().map(|exe| bundled_folders_of(&exe)).unwrap_or_default()
+}
+
+/// `bundled_folders` for the executable at `exe`.
+pub fn bundled_folders_of(exe: &Path) -> Vec<PathBuf> {
+    let Some(mut dir) = exe.parent() else { return Vec::new() };
+    if dir.file_name().is_some_and(|n| n == "deps") {
+        dir = dir.parent().unwrap_or(dir);
+    }
+    let mut v = vec![dir.join("OFX Plugins")];
+    if let Some(target) = dir.parent().filter(|t| t.file_name().is_some_and(|n| n == "target")) {
+        v.push(target.join("milan-vhs").join("OFX Plugins"));
+    }
+    v
+}
+
+/// `binary` was installed with Milan Pro (it is in a `bundled_folders` folder).
+pub fn is_bundled(binary: &Path) -> bool {
+    bundled_folders().iter().any(|f| binary.starts_with(f))
+}
+
+/// A bundled plug-in's licence, as the `license` of the source its bundle carries (`Contents\Source\Cargo.toml`);
+/// None when the bundle has no source.
+pub fn bundled_licence(binary: &Path) -> Option<String> {
+    let contents = binary.parent()?.parent()?;
+    let toml = std::fs::read_to_string(contents.join("Source").join("Cargo.toml")).ok()?;
+    toml.lines().find_map(|l| Some(l.trim().strip_prefix("license")?.trim_start().strip_prefix('=')?.trim().trim_matches('"').to_string()))
+}
+
+/// Milan presets an OFX bundle carries for plug-in `ident`: `Contents\Resources\<ident>.presets.json`, a list of
+/// `{"name", "params": {key: number}, "text": {key: string}}` by the plug-in's parameter names (the FX choosers show
+/// them as preset tiles after "Default"). Empty when there is no such file or it cannot be read.
+pub fn bundle_presets(binary: &Path, ident: &str) -> Vec<BundlePreset> {
+    let Some(contents) = binary.parent().and_then(Path::parent) else { return Vec::new() };
+    std::fs::read_to_string(contents.join("Resources").join(format!("{ident}.presets.json")))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<BundlePreset>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| !p.name.is_empty() && p.name != "Default")
+        .collect()
+}
+
+/// One preset of a bundle's presets file (`bundle_presets`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BundlePreset {
+    pub name: String,
+    #[serde(default)]
+    pub params: std::collections::BTreeMap<String, f32>,
+    #[serde(default)]
+    pub text: std::collections::BTreeMap<String, String>,
+}
+
+fn folders_with(prefs: &OfxPrefs, bundled: &[PathBuf], env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let common = env("CommonProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"), PathBuf::from);
-    let mut v = vec![common.join("OFX").join("Plugins")];
+    let mut v: Vec<PathBuf> = bundled.iter().filter(|d| d.is_dir()).cloned().collect();
+    v.push(common.join("OFX").join("Plugins"));
     v.extend(env("OFX_PLUGIN_PATH").map(|p| std::env::split_paths(&p).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()).unwrap_or_default());
     v.extend(prefs.folders.iter().cloned());
     let mut seen = BTreeSet::new();
@@ -309,7 +370,7 @@ pub(crate) mod tests {
             vst_folders: vec![r"G:\vst".into(), r"c:\cf\VST3".into()],
             ..Default::default()
         };
-        assert_eq!(folders_with(&p, &env), [r"C:\CF\OFX\Plugins", r"D:\ofx", r"E:\more", r"F:\mine"].map(PathBuf::from));
+        assert_eq!(folders_with(&p, &[], &env), [r"C:\CF\OFX\Plugins", r"D:\ofx", r"E:\more", r"F:\mine"].map(PathBuf::from));
         // R34a: the VST3 and CLAP folders, the user's after them (one of theirs is a standard one spelt differently).
         let env2 = |k: &str| match k {
             "CommonProgramFiles" => Some(r"C:\CF".into()),
@@ -321,6 +382,46 @@ pub(crate) mod tests {
             [r"C:\CF\VST3", r"C:\U\AppData\Local\Programs\Common\VST3", r"C:\CF\CLAP", r"C:\U\AppData\Local\Programs\Common\CLAP", r"G:\vst"]
                 .map(PathBuf::from)
         );
+    }
+
+    /// The bundled plug-ins' folder: `OFX Plugins` beside the executable (installed, a development build, its tests)
+    /// and, for a build in `target\<profile>`, `target\milan-vhs\OFX Plugins`; searched before the standard folder,
+    /// only when it exists. A bundle there is found first; its presets file and its source's licence are read.
+    #[test]
+    fn the_bundled_folder_is_searched_first() {
+        assert_eq!(
+            bundled_folders_of(Path::new(r"C:\Program Files\Milan Pro\MilanPro.exe")),
+            [PathBuf::from(r"C:\Program Files\Milan Pro\OFX Plugins")]
+        );
+        let dev = [r"C:\repo\target\release\OFX Plugins", r"C:\repo\target\milan-vhs\OFX Plugins"].map(PathBuf::from);
+        assert_eq!(bundled_folders_of(Path::new(r"C:\repo\target\release\milan-pro.exe")), dev);
+        assert_eq!(bundled_folders_of(Path::new(r"C:\repo\target\release\deps\milan_engine-0123.exe")), dev);
+        let d = temp("bundled");
+        let app = d.join("Milan Pro");
+        let contents = app.join("OFX Plugins").join("Milan VHS.ofx.bundle").join("Contents");
+        std::fs::create_dir_all(contents.join("Win64")).unwrap();
+        std::fs::create_dir_all(contents.join("Resources")).unwrap();
+        std::fs::create_dir_all(contents.join("Source")).unwrap();
+        let bin = contents.join("Win64").join("Milan VHS.ofx");
+        std::fs::write(&bin, b"dll").unwrap();
+        std::fs::write(contents.join("Source").join("Cargo.toml"), "[package]\nname = \"x\"\nlicense = \"GPL-2.0-only\"\n").unwrap();
+        let presets = r#"[{"name": "Default"}, {"name": "Tape", "params": {"noise": 3}, "text": {"t": "PLAY"}}, {"name": "Bare"}]"#;
+        std::fs::write(contents.join("Resources").join("org.example.x.presets.json"), presets).unwrap();
+        let other = d.join("Common").join("OFX").join("Plugins").join("Other.ofx.bundle").join("Contents").join("Win64");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("Other.ofx"), b"dll").unwrap();
+        let env = |k: &str| (k == "CommonProgramFiles").then(|| d.join("Common").into_os_string());
+        let bundled = bundled_folders_of(&app.join("MilanPro.exe"));
+        let dirs = folders_with(&OfxPrefs::default(), &bundled, &env);
+        assert_eq!(dirs, [app.join("OFX Plugins"), d.join("Common").join("OFX").join("Plugins")], "an existing bundled folder first");
+        assert_eq!(find_binaries(&dirs), [bin.clone(), other.join("Other.ofx")]);
+        assert_eq!(bundled_licence(&bin).as_deref(), Some("GPL-2.0-only"));
+        assert_eq!(bundled_licence(&other.join("Other.ofx")), None);
+        let p = bundle_presets(&bin, "org.example.x");
+        assert_eq!(p.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Tape", "Bare"], "Default is the host's own");
+        assert_eq!((p[0].params["noise"], p[0].text["t"].as_str()), (3.0, "PLAY"));
+        assert!(bundle_presets(&bin, "org.example.none").is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// R34a: VST3 bundles, single-file VST3 modules and CLAP files are found beside OFX bundles; moduleinfo.json is read.

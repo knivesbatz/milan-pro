@@ -77,6 +77,9 @@ pub struct Entry {
     pub kind: &'static str,
     pub binary: PathBuf,
     pub status: Status,
+    /// Installed with Milan Pro (`scan::bundled_folders`): its licence as its bundled source states it ("" when the
+    /// bundle has none). The Plug-In Manager says so.
+    pub bundled: Option<String>,
 }
 
 #[derive(Default)]
@@ -162,6 +165,7 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
     for b in &cache.binaries {
         let file = b.path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
         let aex = scan::kind_of(&b.path) == "aex";
+        let bundled = (!aex && scan::is_bundled(&b.path)).then(|| scan::bundled_licence(&b.path).unwrap_or_default());
         for (i, e) in &b.errors {
             r.entries.push(Entry {
                 id: String::new(),
@@ -171,6 +175,7 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 kind: if aex { super::aex::KIND } else { "OFX" },
                 binary: b.path.clone(),
                 status: Status::Failed(e.clone()),
+                bundled: bundled.clone(),
             });
         }
         for d in &b.plugins {
@@ -194,7 +199,8 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 Status::Ok
             };
             if let (Status::Ok, false, Some(depth)) = (&status, r.usable.contains_key(&id), Depth::pick(&d.depths)) {
-                let info = leak_info(d);
+                let presets = if d.aex.is_none() { scan::bundle_presets(&b.path, &d.id) } else { Vec::new() };
+                let info = leak_info_with(d, &presets, bundled.is_some());
                 let mut specs: HashMap<String, Vec<usize>> = HashMap::new();
                 for (i, s) in info.params.iter().enumerate() {
                     specs.entry(param_of(d, s.key).to_string()).or_default().push(i);
@@ -216,6 +222,7 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 kind,
                 binary: b.path.clone(),
                 status,
+                bundled: bundled.clone(),
             });
         }
     }
@@ -403,10 +410,18 @@ fn leak(s: &str) -> &'static str {
 static DEFAULT_ONLY: &[Preset] = &[Preset { name: "Default", vals: &[], text: &[] }];
 
 /// A registry entry for `d`, made once per description (a rescan that finds it unchanged leaks nothing new).
+#[cfg(test)]
 fn leak_info(d: &PluginDesc) -> &'static PluginInfo {
+    leak_info_with(d, &[], false)
+}
+
+/// `leak_info` with the presets its bundle carries (`scan::bundle_presets`: tiles after "Default"), for a plug-in
+/// installed with Milan Pro (`bundled`: on the Creative chip, beside the built-ins) or not (Third Party).
+fn leak_info_with(d: &PluginDesc, presets: &[scan::BundlePreset], bundled: bool) -> &'static PluginInfo {
     static LEAKED: LazyLock<Mutex<HashMap<String, &'static PluginInfo>>> = LazyLock::new(Default::default);
-    let key = serde_json::to_string(d).unwrap_or_default();
+    let key = format!("{}{}{bundled}", serde_json::to_string(d).unwrap_or_default(), serde_json::to_string(presets).unwrap_or_default());
     lock(&LEAKED).entry(key).or_insert_with(|| {
+        let params: &'static [ParamSpec] = Box::leak(specs(d).into_boxed_slice());
         Box::leak(Box::new(PluginInfo {
             id: leak(&id_of(d)),
             gpu: None,
@@ -419,12 +434,25 @@ fn leak_info(d: &PluginDesc) -> &'static PluginInfo {
             } else {
                 "OFX"
             }),
-            category: "Third Party",
+            category: if bundled { "Creative" } else { "Third Party" },
             desc: leak(d.description.lines().next().unwrap_or_default()),
-            params: Box::leak(specs(d).into_boxed_slice()),
-            presets: DEFAULT_ONLY,
+            params,
+            presets: if presets.is_empty() { DEFAULT_ONLY } else { leak_presets(presets, params) },
         }))
     })
+}
+
+/// "Default", then `presets` with only the keys of `params` (a number for a number, a text for a text).
+fn leak_presets(presets: &[scan::BundlePreset], params: &[ParamSpec]) -> &'static [Preset] {
+    let is_text = |k: &str| params.iter().find(|s| s.key == k).map(|s| matches!(s.kind, ParamKind::Text { .. }));
+    let mut v = vec![Preset { name: "Default", vals: &[], text: &[] }];
+    for p in presets {
+        let vals: Vec<(&'static str, f32)> = p.params.iter().filter(|(k, _)| is_text(k) == Some(false)).map(|(k, &x)| (leak(k), x)).collect();
+        let text: Vec<(&'static str, &'static str)> =
+            p.text.iter().filter(|(k, _)| is_text(k) == Some(true)).map(|(k, t)| (leak(k), leak(t))).collect();
+        v.push(Preset { name: leak(&p.name), vals: Box::leak(vals.into_boxed_slice()), text: Box::leak(text.into_boxed_slice()) });
+    }
+    Box::leak(v.into_boxed_slice())
 }
 
 const XYZ: [(&str, &str); 3] = [("x", "X"), ("y", "Y"), ("z", "Z")];
@@ -1230,3 +1258,5 @@ fn act(p: &Plugin, r: Render, button: &str) -> Result<Outcome, String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod vhs_tests;

@@ -330,7 +330,9 @@ pub mod looks {
         ),
         row(
             "milan.fx.vhs",
-            "VHS",
+            // "VHS" is the bundled OFX plug-in (Milan VHS, ntscqt's emulation, a separate GPL-2.0 program); this is Milan
+            // Pro's own (MIT), kept for its projects, presets and the Camcorder 2003 package.
+            "VHS (Classic)",
             "Video",
             "Creative",
             "Camcorder tape: chroma bleed, scan lines, tracking noise, line jitter and a date stamp",

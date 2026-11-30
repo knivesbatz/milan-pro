@@ -192,3 +192,104 @@ fn mvfx_contact_sheets() {
     }
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// The bundled VHS plug-in (Milan VHS, `plugins/milan-vhs`, through Milan's OFX host) at each of its presets on Milan's
+/// demo footage (testsrc2 and SMPTE HD bars at 1920 x 1080), rendered through the real render path at 1080p, laid out
+/// as the in-engine port's sheets were (`vhs_contact_sheets` on wip-ntsc, captions "new: <preset>"): an overview (each
+/// frame at a third of its size) and a detail sheet (a 1:1 crop of each), into %TEMP%\milan-review\vhs-plugin\ as
+/// `plugin_overview.png` and `plugin_detail.png`. When the port's sheets are in %TEMP%\milan-review\vhs\
+/// (`new_overview.png`, `new_detail.png`), `port_vs_plugin_*.png` stacks the two and the difference is printed.
+/// Needs ffmpeg and the plug-in host: `cargo test --release -p milan-engine -- --ignored --nocapture vhs_plugin_contact_sheets`.
+#[test]
+#[ignore]
+fn vhs_plugin_contact_sheets() {
+    crate::ofx::vhs_tests::registered();
+    let dir = std::env::temp_dir().join("milan-review").join("vhs-plugin");
+    let work = std::env::temp_dir().join("milan-agent").join("vhs-plugin").join("sheets");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = footage(&work, "testsrc2.mp4", "testsrc2=size=1920x1080:rate=30:duration=4");
+    let b = footage(&work, "smptebars.mp4", "smptehdbars=size=1920x1080:rate=30:duration=4");
+    let info = find(crate::ofx::vhs_tests::VHS).expect("the VHS plug-in");
+    let mut p = Project::new("vhs plug-in review");
+    (p.settings.width, p.settings.height, p.settings.frame_rate) = (1920, 1080, 30.0);
+    p.timeline.video_tracks = vec![Track::new("Titles", TrackKind::Video), Track::new("Video", TrackKind::Video)];
+    p.media_pool = vec![a.clone(), b.clone()];
+    let presets: Vec<&str> = info.presets.iter().map(|p| p.name).collect();
+    let mut items: Vec<(&MediaItem, Option<&str>)> = vec![(&a, None), (&b, None)];
+    items.extend(presets.iter().map(|n| (&a, Some(*n))));
+    items.extend(presets.iter().map(|n| (&b, Some(*n))));
+    let seg = 0.5;
+    for (i, (m, preset)) in items.iter().enumerate() {
+        let at = i as f64 * seg;
+        let mut c = clip(m, at, seg, 1.0 + (i % 4) as f64 * 0.5);
+        if let Some(name) = preset {
+            c.fx = vec![new_fx(info, info.presets.iter().find(|p| p.name == *name))];
+        }
+        p.timeline.video_tracks[1].clips.push(c);
+        caption(&mut p, at, seg, &format!("new: {}", preset.unwrap_or("source")));
+    }
+    let frames = render(&p, &work, "vhs", items.len() as f64 * seg);
+    assert!(crate::ofx::failure(info.id).is_none(), "{:?}", crate::ofx::failure(info.id));
+    let pick = |i: usize| load(&frames[((i as f64 * seg + 0.25) * 30.0).round() as usize]);
+    let third = |img: &Rgba8Image| -> Rgba8Image {
+        let (w, h) = (img.size[0] / 3, img.size[1] / 3);
+        let px = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w * 3, i / w * 3);
+                let mut s = [0u32; 3];
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let p = img.pixels[(y + dy) * img.size[0] + x + dx].to_array();
+                        (0..3).for_each(|c| s[c] += p[c] as u32);
+                    }
+                }
+                Rgba8::from_rgb((s[0] / 9) as u8, (s[1] / 9) as u8, (s[2] / 9) as u8)
+            })
+            .collect();
+        Rgba8Image { size: [w, h], pixels: px }
+    };
+    let crop = |img: &Rgba8Image, x0: usize, y0: usize| -> Rgba8Image {
+        let (w, h) = (640, 360);
+        Rgba8Image { size: [w, h], pixels: (0..w * h).map(|i| img.pixels[(y0 + i / w) * img.size[0] + x0 + i % w]).collect() }
+    };
+    let tiles: Vec<Rgba8Image> = (0..items.len()).map(|i| third(&pick(i))).collect();
+    let testsrc = |i: usize| i == 0 || (2..2 + presets.len()).contains(&i);
+    let details: Vec<Rgba8Image> = (0..items.len()).map(|i| if testsrc(i) { crop(&pick(i), 520, 300) } else { crop(&pick(i), 640, 600) }).collect();
+    let cols = presets.len() + 1;
+    let order: Vec<usize> = std::iter::once(0).chain(2..2 + presets.len()).chain(std::iter::once(1)).chain(2 + presets.len()..items.len()).collect();
+    for (kind, set) in [("overview", &tiles), ("detail", &details)] {
+        let ours = sheet(&order.iter().map(|&i| set[i].clone()).collect::<Vec<_>>(), cols);
+        let path = dir.join(format!("plugin_{kind}.png"));
+        crate::rgba::save_png(&path, &ours).unwrap();
+        println!("contact sheet: {}", path.display());
+        let port = std::env::temp_dir().join("milan-review").join("vhs").join(format!("new_{kind}.png"));
+        if !port.exists() {
+            continue;
+        }
+        let old = load(&port);
+        if old.size != ours.size {
+            println!("the port's {kind} sheet is {:?}, this one {:?}: not compared", old.size, ours.size);
+            continue;
+        }
+        let diffs: Vec<u8> =
+            old.pixels.iter().zip(&ours.pixels).flat_map(|(a, b)| (0..3).map(move |c| a.to_array()[c].abs_diff(b.to_array()[c]))).collect();
+        let mean = diffs.iter().map(|&d| d as f64).sum::<f64>() / diffs.len() as f64;
+        let over = diffs.iter().filter(|&&d| d > 8).count() as f64 / diffs.len() as f64 * 100.0;
+        let same = diffs.iter().filter(|&&d| d == 0).count() as f64 / diffs.len() as f64 * 100.0;
+        println!(
+            "{kind}: against the in-engine port's sheet, mean difference {mean:.3}, {same:.2} % of values equal, {over:.3} % differ by more than 8"
+        );
+        let w = old.size[0];
+        let mut both = Rgba8Image::new([w, old.size[1] * 2], Rgba8::from_gray(40));
+        both.pixels[..old.pixels.len()].copy_from_slice(&old.pixels);
+        both.pixels[old.pixels.len()..].copy_from_slice(&ours.pixels);
+        let ba = dir.join(format!("port_vs_plugin_{kind}.png"));
+        crate::rgba::save_png(&ba, &both).unwrap();
+        println!("port (top) and plug-in (bottom): {}", ba.display());
+        assert!(mean < 1.0, "{kind}: the plug-in's sheet differs from the port's by {mean:.3} on average");
+    }
+    crate::ofx::close_hosts();
+    let _ = std::fs::remove_dir_all(&work);
+}
