@@ -7,6 +7,9 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+### Changed
+- Internal: the code is a Cargo workspace of six crates (core model, engine, interchange, updater, plug-in host, app); the engine builds without the UI (R50).
+
 ## 0.12.0
 
 ### Added

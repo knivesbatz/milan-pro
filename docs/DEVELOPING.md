@@ -1,6 +1,6 @@
 # Developing Milan Pro
 
-Status: R53 (2026-11-26). How to build, run, test and extend Milan Pro. Read [ARCHITECTURE.md](ARCHITECTURE.md) first
+Status: R50 (2026-11-30). How to build, run, test and extend Milan Pro. Read [ARCHITECTURE.md](ARCHITECTURE.md) first
 for what the parts are; [CONTRIBUTING.md](../CONTRIBUTING.md) has the rules for pull requests.
 
 ## Toolchain
@@ -24,6 +24,10 @@ target\release\milan-pro.exe
 ```
 
 `cargo build` builds both binaries: `milan-pro.exe` and `milan-plugin-host.exe`, which must stay in the same folder.
+The repository is a Cargo workspace (R50; [ARCHITECTURE.md](ARCHITECTURE.md) section 2 has the crate map): the root
+package is the app, and `crates/` holds `milan-core`, `milan-engine`, `milan-interchange`, `milan-updater` and
+`milan-plugin-host`. A plain `cargo build` builds the default members, the app and the plug-in host, with everything
+they use; `cargo build -p milan-engine` builds the engine alone (it has no eframe or egui in its dependencies).
 Release builds use the Windows subsystem (no console); debug builds keep the console for `log` output.
 
 `cargo build --release --no-default-features --features glow` builds the OpenGL painter instead of wgpu; the GPU
@@ -32,9 +36,10 @@ compositor then opens its own device and reads frames back. Keep both building.
 ## Tests
 
 ```
-cargo test --release                       # the unit tests: no FFmpeg, GPU or network needed
-cargo test --release -- --ignored          # the heavy ones: need FFmpeg on PATH, a GPU, the built host
-cargo test --release some_name -- --ignored --nocapture   # one of them, with its output
+cargo test --workspace --release                    # the unit tests of every crate: no FFmpeg, GPU or network needed
+cargo test --workspace --release -- --ignored       # the heavy ones: need FFmpeg on PATH, a GPU, the built host
+cargo test --release -p milan-engine some_name -- --ignored --nocapture   # one of them, with its output
+cargo test --release -p milan-core                  # one crate's tests
 ```
 
 The ignored tests decode and render real media made with FFmpeg's `lavfi` sources, compare the GPU compositor with the
@@ -42,6 +47,10 @@ CPU one, crash and hang plug-in hosts on purpose, build and host the test plug-i
 screenshot harness. Run `cargo build --release` before them: they start the built executables. Some of them read
 extra folders, given by environment variables (`MILAN_OFX_DIR`, `MILAN_AUDIO_PLUGIN_DIR`, `MILAN_VEGAS_OFX`,
 `MILAN_COMPAT_OUT`, `MILAN_R26_SAMPLE_DIR`); without them they skip. Temporary files go under `%TEMP%`.
+
+Each crate's tests live with its code; tests of `milan-core`'s edits that need the engine's plan are in
+`crates/milan-engine/src/core_tests.rs`. Without `--workspace`, `cargo test` runs only the default members' tests
+(the app's and the plug-in host's).
 
 `tests/doc_links.rs` checks every relative link in the Markdown files of the repository; run it after editing docs.
 
@@ -100,7 +109,7 @@ focus or plays sound on someone's desktop, and keep test output in `%TEMP%`.
 2. If it has a default key, add a row to `TABLE` there (check that the chord is free).
 3. Put it in the menu tables in `src/ui/menus.rs` (`C(label, Command)`), and decide
    when it is enabled in `CmdState::enabled` (and `checked` for a toggle).
-4. Execute it in `MeridianApp::exec_one` (`src/app/commands.rs`). Edits go through `src/edit.rs` functions and push
+4. Execute it in `MeridianApp::exec_one` (`src/app/commands.rs`). Edits go through `crates/milan-core/src/edit.rs` functions and push
    undo history.
 5. Until it works, leave it greyed with a reason: `X(label, Later("R..."))` in the menu table, or an entry in
    `menus::unfinished`. A greyed control without a reason fails `menus::tests`.
@@ -117,16 +126,16 @@ the user chose; the app applies it through `edit.rs` or `settings.rs` so undo wo
 
 ### A built-in plug-in (video FX, transition, generator, audio FX)
 
-1. Add a `PluginInfo` to `PLUGINS` in `src/engine/plugins.rs`: a `milan.*` id (never renamed: projects store it), the
+1. Add a `PluginInfo` to `PLUGINS` in `crates/milan-core/src/plugins/mod.rs`: a `milan.*` id (never renamed: projects store it), the
    VEGAS-style name, kind, chooser group and category, `ParamSpec`s and presets.
 2. Implement it: video FX in `engine/vfx.rs`, transitions in `engine/transition.rs`, generators in
    `engine/generate.rs`, audio FX in `engine/afx.rs`. Spatial sizes are fractions of the picture height.
 3. For the GPU compositor, give it a `GpuPort` and a pass in `engine/gpu/fx.wgsl`, with a test that it matches the
    CPU; without a port the CPU code runs and the picture is uploaded.
-4. If VEGAS has the same effect, map it in `src/interchange/vegas_map.rs` so imports convert it.
+4. If VEGAS has the same effect, map it in `crates/milan-interchange/src/vegas_map.rs` so imports convert it.
 
 Hosting a new third-party plug-in format follows the OFX/VST3/CLAP pattern: describe and run it in
-`milan-plugin-host.exe` (`src/bin/milan-plugin-host/`), add its requests to `engine/ofx/proto.rs`, and register what
+`milan-plugin-host.exe` (`crates/milan-plugin-host/src/`), add its requests to `crates/milan-engine/src/ofx/proto.rs`, and register what
 it describes in the same registry with its own id prefix. Plug-in code never runs in `milan-pro.exe`.
 
 ### The look
@@ -138,11 +147,11 @@ colour. Change the specification and the tokens together, and screenshot the win
 ## Conventions
 
 - **One batch, one commit:** work is planned as batches in [REMAINING.md](REMAINING.md); a commit's subject starts
-  with its batch (`R53: ...`). Each batch ends with `cargo build` and `cargo test` green, the feature wired into the
+  with its batch (`R53: ...`). Each batch ends with `cargo build` and `cargo test --workspace` green, the feature wired into the
   UI, and its status written in `REMAINING.md`.
 - **No warnings** in `cargo build --release`.
 - **Persistent fields** get `#[serde(default)]`; a change to the project format bumps `project::FORMAT_VERSION` and
-  adds a migration step with a test (`src/project/migrate.rs`).
+  adds a migration step with a test (`crates/milan-core/src/project/migrate.rs`).
 - **Child processes** go through `proc::spawn` / `proc::output`, never `Command::output` directly.
 - **Known limits** are marked in the code as `// shortcut: <limit>, <when to upgrade>`.
 - **No silent placeholders:** a control that does nothing yet is greyed and says why.
@@ -155,11 +164,12 @@ colour. Change the specification and the tokens together, and screenshot the win
 Versions follow semantic versioning while below 1.0: the minor number goes up with each feature release, the patch
 number for fixes. `Cargo.toml`'s `version` is the release version, and the updater compares releases against it.
 
-1. Bump `version` in `Cargo.toml` (and `Cargo.lock` through `cargo build`) and the version line in `README.md`; add the
+1. Bump `version` in `[workspace.package]` of the root `Cargo.toml`, which every crate shares (and `Cargo.lock` through
+   `cargo build`) and the version line in `README.md`; add the
    release to [CHANGELOG.md](../CHANGELOG.md). Commit as `Release X.Y.Z`.
 2. Tag `vX.Y.Z` and push the tag. A tag with a hyphen (`v0.9.0-beta.1`) becomes a pre-release, offered only on the
    Preview update channel.
-3. `.github/workflows/release.yml` checks that the tag matches `Cargo.toml`, builds, fetches FFmpeg, signs when the
+3. `.github/workflows/release.yml` checks that the tag matches the `milan-pro` package's version, builds, fetches FFmpeg, signs when the
    secrets exist ([SECURITY.md](../SECURITY.md)), builds the installer with Inno Setup, writes the `.sha256` (and its
    `.minisig`), and publishes the release only after every file is uploaded.
 

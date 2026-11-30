@@ -80,7 +80,7 @@ Milan Pro runs third-party OFX video effects, transitions and generators (Filter
 - **Plug-In Manager** (View > Window, Ctrl+Alt+1): every plug-in with its status (OK, Failed with the reason, Disabled), a check box to turn one off, and **Rescan** (reads every plug-in again and tries failed ones again). Results are cached in `%LOCALAPPDATA%\MilanPro\plugins.json`.
 - **Limits:** Milan Pro does not provide GPU render suites (CUDA, OpenCL, Metal, OpenGL), overlays/on-screen controls, custom parameter UIs, parametric (curve) parameters, OFX 1.5 colour management or other frames than the current one (temporal access). Plug-ins that need these, or that only run in a particular host (DaVinci Resolve-only plug-ins; the VEGAS Pro OFX bundles, which need VEGAS's private suites and DLLs: see `docs/compat/ofx-vegas15.md`), fail with the reason shown. See `docs/compat/ofx-spektrafilm.md` for Spektrafilm.
 
-The OFX C API bindings in `src/bin/milan-plugin-host/ofx.rs` were written from the OpenFX 1.4 headers, Copyright (c) 2003-2015 The Open Effects Association Ltd, used under the BSD 3-Clause licence.
+The OFX C API bindings in `crates/milan-plugin-host/src/ofx.rs` were written from the OpenFX 1.4 headers, Copyright (c) 2003-2015 The Open Effects Association Ltd, used under the BSD 3-Clause licence.
 
 ## VST3 and CLAP plug-ins
 
@@ -108,9 +108,10 @@ Adobe, After Effects and Premiere Pro are trademarks of Adobe Inc. Milan Pro is 
 
 ```bash
 cargo build --release
+cargo test --workspace --release
 ```
 
-Requires Rust 1.85+ (edition 2024) on Windows. The binaries are written to `target/release/milan-pro.exe` and `target/release/milan-plugin-host.exe` (the OFX / VST3 / CLAP plug-in host, which must sit beside it). FFmpeg comes from `installer/fetch-ffmpeg.ps1` or `PATH`. [docs/DEVELOPING.md](docs/DEVELOPING.md) covers tests, the screenshot harness, benchmarks and releases.
+Requires Rust 1.85+ (edition 2024) on Windows. The repository is a Cargo workspace: the app at the root and its crates in `crates/` (`milan-core`, the data model; `milan-engine`, the timeline engine, which builds without the UI; `milan-interchange`; `milan-updater`; `milan-plugin-host`). The binaries are written to `target/release/milan-pro.exe` and `target/release/milan-plugin-host.exe` (the OFX / VST3 / CLAP plug-in host, which must sit beside it). FFmpeg comes from `installer/fetch-ffmpeg.ps1` or `PATH`. [docs/DEVELOPING.md](docs/DEVELOPING.md) covers tests, the screenshot harness, benchmarks and releases.
 
 ## Documentation
 

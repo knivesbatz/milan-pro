@@ -1,6 +1,6 @@
 # Milan Pro architecture
 
-Status: R53 (2026-11-26), written against 0.8.0. This is what the code does today. The original engine design, with
+Status: R50 (2026-11-30), written against 0.12.0. This is what the code does today. The original engine design, with
 its reasoning, is [FEATURE_PLAN.md](FEATURE_PLAN.md) section 1; where the code went further than that plan (GPU
 compositing, cpal instead of rodio, plug-in hosting, reliability), this file says so. How VEGAS's concepts map onto
 these structures is [REFERENCE_ANALYSIS.md](REFERENCE_ANALYSIS.md) section 11. How to build, test and extend the code
@@ -8,7 +8,7 @@ is [DEVELOPING.md](DEVELOPING.md).
 
 Contents:
 1. Shape of the program
-2. Modules
+2. Crates and modules
 3. Threads and processes
 4. Data flow: project to picture and sound
 5. The plug-in host
@@ -22,39 +22,41 @@ Contents:
 
 ## 1. Shape of the program
 
-One Cargo package, `milan-pro` ([Cargo.toml](../Cargo.toml)), Rust edition 2024, builds two Windows executables:
+A Cargo workspace ([Cargo.toml](../Cargo.toml), R50), Rust edition 2024, of six crates. Its default members build the
+two Windows executables into `target/release` (`cargo build --release` at the root):
 
-| Binary | Source | Role |
+| Binary | Crate | Role |
 |---|---|---|
-| `milan-pro.exe` (installed as `MilanPro.exe`) | `src/main.rs` | The editor: an eframe/egui 0.31 application painted through wgpu (Vulkan; OpenGL with the `glow` feature). It never loads plug-in code. |
-| `milan-plugin-host.exe` | `src/bin/milan-plugin-host/` | Loads and runs OFX, VST3 and CLAP plug-ins in a process of its own, so a plug-in that crashes or hangs cannot take the editor down (section 5). |
+| `milan-pro.exe` (installed as `MilanPro.exe`) | `milan-pro`, the root package (`src/main.rs`) | The editor: an eframe/egui 0.31 application painted through wgpu (Vulkan; OpenGL with the `glow` feature). It never loads plug-in code. |
+| `milan-plugin-host.exe` | `milan-plugin-host` (`crates/milan-plugin-host/src/`) | Loads and runs OFX, AE-format, VST3 and CLAP plug-ins in a process of its own, so a plug-in that crashes or hangs cannot take the editor down (section 5). |
 
 Everything media-related that is not Milan's own maths goes through **FFmpeg as child processes** (`ffmpeg.exe`,
 `ffprobe.exe` beside the executable, or on `PATH`): probing, decoding, proxies, encoding. No FFmpeg library is linked
-(decision record 10.1). Every child is started through `src/proc.rs`, which hides its console and puts it in a Job
+(decision record 10.1). Every child is started through `crates/milan-engine/src/proc.rs`, which hides its console and puts it in a Job
 Object, so Windows kills it when Milan Pro exits, crashes or is killed.
 
-Three test plug-ins live in `tools/` (`ofx-test-plugin`, `vst3-test-plugin`, `clap-test-plugin`), each its own small
-crate built by the tests that use them. `tools/vegas/` holds the C# scripts that run inside VEGAS for the interchange.
+Four test plug-ins live in `tools/` (`ofx-test-plugin`, `aex-test-plugin`, `vst3-test-plugin`, `clap-test-plugin`),
+each a small workspace of its own built by the tests that use them. `tools/vegas/` holds the C# scripts that run inside
+VEGAS for the interchange.
 
-## 2. Modules
+## 2. Crates and modules
 
-| Module | What it owns |
-|---|---|
-| `src/main.rs` | Startup: the single-instance mutex the installer waits on, the logger and crash hooks, the window (off-screen and unfocused under the screenshot harness), then `app::MeridianApp`. |
-| `src/app.rs`, `src/app/` | `MeridianApp`, the application state: the open project and its undo history, preferences, the preview, player, recorder, updater, plug-in manager and every open dialog. `commands.rs` executes a `Command` (`exec`), `drop.rs` handles drags from Windows, `multicam.rs`, `nested.rs`, `sync.rs`, `audio_editor.rs`, `reliability.rs` the features of the same names. |
-| `src/project.rs`, `src/project/` | The data model, serialised as the `.mnle` JSON: `Project`, `ProjectSettings`, `Timeline`, `Track`, `Clip`, `MediaItem`, `Fx`, `Envelope`, `Keyframes<T>`, markers, regions, busses. `migrate.rs` upgrades older files by `format_version`; `validate.rs` checks a file after it is read. |
-| `src/edit.rs`, `src/history.rs` | Every timeline edit as a function on `&mut Project` (trim, split, ripple, paste, track operations, media drops), and undo/redo as whole-project snapshots (100 steps). |
-| `src/engine/` | The timeline engine, one plan for preview, playback and render (section 4): `plan.rs`, `worker.rs`, `vdecode.rs`, `composite.rs`, `gpu/`, `vfx.rs`, `transition.rs`, `generate.rs`, `raster.rs`, `mix.rs`, `afx.rs`, `resample.rs`, `render.rs`, the caches, the plug-in registry (`plugins.rs`), OFX (`ofx/`) and VST3/CLAP (`aplug/`) clients, and the measurement code (`scopes.rs`, `loudness.rs`, `sync.rs`, `hw.rs`). |
-| `src/audio.rs`, `src/wasapi.rs`, `src/record.rs` | The audio device layer (cpal in WASAPI shared mode, or Milan's own WASAPI exclusive output), the playback clock, waveform peaks, and recording into armed tracks. |
-| `src/decode.rs`, `src/media.rs`, `src/proxy.rs` | The preview's handle to the video engine and the Trimmer's single-source decoder; ffprobe import of media; video proxies. |
-| `src/render.rs` | Render templates (built-in and the user's), their encoder arguments, and the background `Job` the Render As dialog watches. |
-| `src/interchange/` | VEGAS (through the `.milan.json` scripts), OpenTimelineIO, CMX3600 EDL, FCP7 XML, FCPXML, the project archive. |
-| `src/settings.rs` | Project Properties and the preferences file. |
-| `src/autosave.rs`, `src/logger.rs`, `src/diagnostics.rs`, `src/updater.rs` | Reliability and updates (section 7). |
-| `src/overlays.rs` | The Overlays window's pack library. |
-| `src/demo.rs` | The screenshot harness and its demo project (section 8). |
-| `src/ui/` | Everything drawn: `theme.rs` (the look's tokens), `chrome.rs`, `menus.rs`, `keymap.rs`, `toolbar.rs`, `palette.rs`, `dock.rs` (docking areas, floating windows, layouts), `timeline/`, `preview.rs`, `fx_window.rs`, `mixer.rs`, the other dock windows, and `dialogs/`. |
+The crates depend on each other in one direction only: `milan-core` ← `milan-engine` ← `milan-interchange` ←
+`milan-pro`, with `milan-updater` on `milan-core` alone. The plug-in host links none of them: it compiles the engine's
+message definitions (`ofx/proto.rs`, `aex/pipl.rs`) in with `#[path]`.
+
+| Crate | Path | What it owns |
+|---|---|---|
+| `milan-core` | `crates/milan-core/src/` | The data model and everything that edits it, with no UI and no engine. `project.rs` (and `project/`): the `.mnle` JSON (`Project`, `ProjectSettings`, `Timeline`, `Track`, `Clip`, `MediaItem`, `Fx`, `Envelope`, `Keyframes<T>`, markers, regions, busses), `migrate.rs` upgrading older files by `format_version`, `validate.rs` checking a file after it is read. `edit.rs`: every timeline edit as a function on `&mut Project` (trim, split, ripple, paste, track operations, media drops). `history.rs`: undo/redo as whole-project snapshots (100 steps). `library.rs` (bins, fingerprints), `keyframes.rs`, `velocity.rs`, `autosave.rs`, and the plug-in registry `plugins/` (every built-in's parameters and presets, MVFX's rows in `plugins/mvfx.rs`, and the OFX, VST3 and CLAP plug-ins the engine's hosts publish with `set_hosted`). `Repaint` is how a background thread wakes the UI without naming egui. |
+| `milan-engine` | `crates/milan-engine/src/` | The timeline engine, one plan for preview, playback and render (section 4), built without eframe or egui: `plan.rs`, `worker.rs`, `vdecode.rs`, `composite.rs`, `gpu/`, `vfx.rs`, `transition.rs`, `generate.rs`, `raster.rs`, `mix.rs`, `afx.rs`, `resample.rs`, `render/` (with the render templates and the background `Job`, `render/templates.rs`), the caches, MVFX's kernels (`mvfx/`), the OFX and AE-format (`ofx/`, `aex/`) and VST3/CLAP (`aplug/`) clients, the measurement code (`scopes.rs`, `loudness.rs`, `sync.rs`, `hw.rs`, `caps.rs`), the audio device layer (`audio.rs`, `wasapi.rs`: cpal in WASAPI shared mode or Milan's own exclusive output, the playback clock, waveform peaks; `record.rs`), `media.rs` (ffprobe import), `proxy.rs`, `camera.rs`, `proc.rs`, `subtitles.rs` and `decode.rs` (the previews' frames and thumbnails, handed to the UI through its `Screen`). Pictures are `Rgba8Image`s of `Rgba8` pixels (`rgba.rs`), the layout of egui's `ColorImage`. |
+| `milan-interchange` | `crates/milan-interchange/src/` | VEGAS (through the `.milan.json` scripts), OpenTimelineIO, CMX3600 EDL, FCP7 XML, FCPXML, the project archive; SRT, WebVTT and ASS through the engine's `subtitles`. |
+| `milan-updater` | `crates/milan-updater/src/lib.rs` | The update check, download, signature and hash checks and the installer hand-off (section 7). |
+| `milan-plugin-host` | `crates/milan-plugin-host/src/` | `milan-plugin-host.exe` (section 5). |
+| `milan-pro` | `src/` | The application. `main.rs`: startup (the single-instance mutex the installer waits on, the logger and crash hooks, the window, off-screen and unfocused under the screenshot harness), then `app::MeridianApp`. `app.rs`, `app/`: the application state (the open project and its undo history, preferences, the preview, player, recorder, updater, plug-in manager and every open dialog); `commands.rs` executes a `Command` (`exec`), `drop.rs` handles drags from Windows, `multicam.rs`, `nested.rs`, `sync.rs`, `audio_editor.rs`, `reliability.rs` the features of the same names. `settings.rs`: Project Properties and the preferences file. `logger.rs`, `diagnostics.rs`: reliability (section 7). `overlays.rs`: the Overlays window's pack library. `demo.rs`: the screenshot harness and its demo project (section 8). `decode.rs`, `gpu.rs`, `pixels.rs`: where engine pictures become egui textures (uploaded, or a GPU frame registered with the painter as it is), eframe's wgpu setup, and the `Rgba8Image` to `ColorImage` conversion (no copy for an owned picture). `ui/`: everything drawn: `theme.rs` (the look's tokens), `chrome.rs`, `menus.rs`, `keymap.rs`, `toolbar.rs`, `palette.rs`, `dock.rs` (docking areas, floating windows, layouts), `timeline/`, `preview.rs`, `fx_window.rs`, `mixer.rs`, the other dock windows, and `dialogs/`. |
+
+The app's code names the other crates' modules as it always did (`crate::project`, `crate::engine::plan`,
+`crate::interchange`): `src/main.rs` imports them under those names. Feature flags live where they act: `wgpu` and
+`glow` (the UI's painter) are the app's; the engine always builds the wgpu compositor.
 
 ## 3. Threads and processes
 
@@ -85,7 +87,7 @@ callback hands anything it lets go of back to the UI thread (`Trash` in `audio.r
 ## 4. Data flow: project to picture and sound
 
 ```
-Project (src/project.rs)
+Project (crates/milan-core/src/project.rs)
    │  hash changed?
    ▼
 plan::compile ───────────────► Plan (pure numbers: tracks, layers, sources, FX evaluated per time)
@@ -132,7 +134,7 @@ the plug-in host), routes tracks into busses, sends and the master in dependency
 sample-exactly, and meters every node. A live edit swaps the plan in the running session and is heard within about
 150 ms.
 
-**Render** (`engine/render.rs`, `src/render.rs`). A render takes a snapshot of the project, mixes the audio first,
+**Render** (`crates/milan-engine/src/render/`, with the templates in `render/templates.rs`). A render takes a snapshot of the project, mixes the audio first,
 then composes every frame at the template's size and writes it to one `ffmpeg` encoder. Templates are FFmpeg argument
 sets; hardware encoders are offered only after they passed the startup test. The render queue (R12) runs jobs in the
 background while editing continues. Every render writes a log of its command and FFmpeg's output.
@@ -215,19 +217,21 @@ the built executable the same way (for example the crash-recovery test in `autos
 
 ## 9. Test strategy
 
-- **Unit tests beside the code** (`#[cfg(test)] mod tests` in each module, about 650): edit maths, plan compilation,
-  keyframe curves, the mixer, migrations, the interchange formats (round trips and the fixtures in `tests/fixtures/`),
-  the menu and key tables. They need no FFmpeg, GPU or network, and run with `cargo test`.
+- **Unit tests beside the code** (`#[cfg(test)] mod tests` in each module, about 740 over the crates): edit maths,
+  plan compilation, keyframe curves, the mixer, migrations, the interchange formats (round trips and the fixtures in
+  `tests/fixtures/`), the menu and key tables. They need no FFmpeg, GPU or network, and run with
+  `cargo test --workspace`. Each crate's tests are its own; the few tests of `milan-core`'s edits that need the
+  engine's plan are in `crates/milan-engine/src/core_tests.rs`.
 - **Rules as tests:** some tests guard project rules instead of behaviour: every greyed control has a reason
   (`menus::tests`), no command waits on a finished tier, the palette's chord collides with no VEGAS key, the CPU and
   GPU compositors agree, and every relative link in the documentation resolves (`tests/doc_links.rs`).
 - **Ignored tests** (`#[ignore]`, about 70): need FFmpeg, a GPU, the built plug-in host, the test plug-ins, or a
   long run. They decode and render real media, round-trip renders through ffprobe, crash and hang plug-in hosts on
-  purpose, and launch the harness. Run them with `cargo test --release -- --ignored`.
+  purpose, and launch the harness. Run them with `cargo test --workspace --release -- --ignored`.
 - **Benchmarks:** ignored tests that print `BENCH` lines, run by `tools/bench.ps1`, which writes
   [PERFORMANCE.md](PERFORMANCE.md).
 - **Screenshots:** each UI batch is reviewed from harness screenshots of the windows it changes.
-- **CI** (`.github/workflows/ci.yml`): `cargo build --release` and `cargo test` on `windows-latest` for every push
+- **CI** (`.github/workflows/ci.yml`): `cargo build --release` and `cargo test --workspace` on `windows-latest` for every push
   to `main` and every pull request.
 
 ## 10. Decision records
