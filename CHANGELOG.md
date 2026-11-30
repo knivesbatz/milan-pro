@@ -61,6 +61,8 @@ the minor number for feature releases, the patch number for fixes.
   Import Preferences, as the page says (they showed only after a restart).
 - The crashes folder keeps the newest 20 crash reports and minidumps (it grew by a report and a dump per crash for
   good), and a second crash in the same second is the one offered as newest.
+- "Crash reports leave out file names and paths" keeps its promise: paths are left out of a crash report's log lines
+  and of a diagnostic report's logs, crash reports and preferences (folders included), and its minidumps are left out.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

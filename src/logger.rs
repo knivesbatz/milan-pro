@@ -131,6 +131,33 @@ pub fn set_privacy(on: bool) {
     PRIVACY.store(usize::from(on), Ordering::Relaxed);
 }
 
+/// `text` with every Windows path in it (`C:\...`, `C:/...`, `\\server\...`) as `<path>`: from its start to the end
+/// of the line, a quote or `<>|`, or a ": " or "; " after it (a path may hold spaces, so the rest of a message about
+/// it may go too). What the privacy preference leaves out of crash and diagnostic reports.
+pub fn redact_paths(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < c.len() {
+        let boundary = i == 0 || !c[i - 1].is_alphanumeric();
+        let drive = c[i].is_ascii_alphabetic() && c.get(i + 1) == Some(&':') && matches!(c.get(i + 2), Some('\\' | '/'));
+        let unc = c[i] == '\\' && c.get(i + 1) == Some(&'\\') && c.get(i + 2).is_some_and(|x| x.is_alphanumeric());
+        if boundary && (drive || unc) {
+            while i < c.len()
+                && !matches!(c[i], '\n' | '\r' | '"' | '\'' | '<' | '>' | '|')
+                && !(matches!(c[i], ':' | ';') && c.get(i + 1) == Some(&' '))
+            {
+                i += 1;
+            }
+            out.push_str("<path>");
+            continue;
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
 fn project_summary() -> String {
     let p = PROJECT.lock().unwrap_or_else(|e| e.into_inner());
     match &*p {
@@ -304,8 +331,9 @@ pub fn write_crash_report(dir: &Path, what: &str, backtrace: &str) -> std::io::R
     writeln!(f, "{backtrace}")?;
     writeln!(f)?;
     writeln!(f, "Last log lines:")?;
+    let private = PRIVACY.load(Ordering::Relaxed) != 0;
     for l in recent_lines() {
-        writeln!(f, "{l}")?;
+        writeln!(f, "{}", if private { redact_paths(&l) } else { l })?;
     }
     f.flush()?;
     drop(f);
@@ -527,6 +555,7 @@ mod tests {
         assert!(log::logger().enabled(&Metadata::builder().level(Level::Error).target("wgpu_core::device").build()));
         // A crash report carries the version, the panic text, the project and the log tail.
         set_project("Show.mnle at C:/x (3 events)".into(), "3 events".into());
+        log::info!("rotation-test open C:/secret/a b.mnle");
         set_privacy(true);
         let p = write_crash_report(&dir, "Panic: boom", "bt").unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
@@ -535,6 +564,8 @@ mod tests {
                 && text.contains("Panic: boom")
                 && text.contains("Project: 3 events")
                 && !text.contains("C:/x")
+                && !text.contains("secret")
+                && text.contains("rotation-test open <path>")
                 && text.contains("rotation-test line 599"),
             "{text}"
         );
