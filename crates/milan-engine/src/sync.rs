@@ -26,6 +26,7 @@ pub enum By {
 
 /// Media timecode `tag` ("01:00:00:00", drop-frame "01:00:00;00" or "01:00:00.00") of a file at `fps`, as seconds of
 /// real time since 00:00:00:00. Drop-frame follows the tag's separator, at 29.97 and 59.94 only (SMPTE 12M).
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // the negation also refuses a NaN rate
 pub fn parse_timecode(tag: &str, fps: f64) -> Option<f64> {
     let tag = tag.trim();
     let nominal = fps.round() as u64;

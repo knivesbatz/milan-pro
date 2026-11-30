@@ -338,7 +338,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(d.join("Vendor")).unwrap();
         std::fs::write(d.join("Vendor").join("Effect.clap"), b"dll").unwrap();
         std::fs::write(d.join("readme.txt"), b"x").unwrap();
-        let found = find_binaries(&[d.clone()]);
+        let found = find_binaries(std::slice::from_ref(&d));
         assert_eq!(found, [d.join("Single.vst3"), bin.join("Thing.vst3"), d.join("Vendor").join("Effect.clap")]);
         assert_eq!(found.iter().map(|p| kind_of(p)).collect::<Vec<_>>(), ["vst3", "vst3", "clap"]);
         assert_eq!(moduleinfo(&bin.join("Thing.vst3")), Some(vec![("ABCDEF0123456789ABCDEF0123456789".to_string(), "Thing".to_string())]));

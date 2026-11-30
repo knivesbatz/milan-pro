@@ -770,7 +770,13 @@ impl FxWindow {
                 }
                 ChainOp::Move(from, to) => edit::move_fx(project, t, from, to),
                 ChainOp::Add(fx) => edit::add_fx(project, t, fx),
-                ChainOp::AddAll(fxs) => fxs.into_iter().fold(false, |ok, f| edit::add_fx(project, t, f) || ok),
+                ChainOp::AddAll(fxs) => {
+                    let mut ok = false;
+                    for f in fxs {
+                        ok |= edit::add_fx(project, t, f);
+                    }
+                    ok
+                }
             };
             if done {
                 history.push(before);

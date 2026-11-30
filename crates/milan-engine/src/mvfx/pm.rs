@@ -5,6 +5,7 @@
 //! seed's offsets) are worked out once on the CPU and handed to both.
 use crate::{Rgba8, Rgba8Image};
 
+#[allow(clippy::approx_constant)] // spelled as in mvfx_common.wgsl (the same f32 value as std's PI)
 pub const PI: f32 = 3.1415927;
 pub const TAU: f32 = 6.2831855;
 const HALF_PI: f32 = 1.5707964;

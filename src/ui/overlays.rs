@@ -780,9 +780,8 @@ fn text_dialog(ctx: &Context, v: &mut OverlaysView) -> bool {
         let ok = !rename || !text.trim().is_empty();
         dialogs::button_row(ui, &[("OK", ok), ("Cancel", true)]).or((enter && ok).then_some(0))
     });
-    match &mut v.dlg {
-        Some(Dlg::Rename { text: t, .. } | Dlg::Tags { text: t, .. }) => *t = text.clone(),
-        _ => {}
+    if let Some(Dlg::Rename { text: t, .. } | Dlg::Tags { text: t, .. }) = &mut v.dlg {
+        *t = text.clone()
     }
     if hit == Some(0) {
         let ix = &mut v.lib.index;

@@ -1315,6 +1315,12 @@ impl Normalizer {
     }
 }
 
+impl Default for Normalizer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // ---- Waveforms ----
 
 /// Audio channels of audio stream `stream`, if ffprobe can tell.
@@ -1532,7 +1538,8 @@ mod tests {
         r.master.set_gain([0.5, 0.5]);
         let (tx, ..) = session(&r, 1);
         tx.send((0, 1.0, [0.8, 0.2].repeat(8))).unwrap();
-        (r.master.dim.store(true, Relaxed), r.master.mono.store(true, Relaxed));
+        r.master.dim.store(true, Relaxed);
+        r.master.mono.store(true, Relaxed);
         pull(&mut r, 3);
         r.loud.take(&mut got);
         assert!(got[0].is_nan() && got[1].is_nan(), "{got:?}");
@@ -1599,7 +1606,8 @@ mod tests {
         let mut r = rig(RATE);
         let (tx, ..) = session(&r, 1);
         tx.send((0, 1.0, [0.8, 0.2].repeat(RATE as usize / 10))).unwrap();
-        (r.master.dim.store(true, Relaxed), r.master.mono.store(true, Relaxed));
+        r.master.dim.store(true, Relaxed);
+        r.master.mono.store(true, Relaxed);
         let out = pull(&mut r, RATE as usize / 10);
         assert!(out[0] > 0.5, "stepped: {}", out[0]);
         let end = &out[out.len() - 2..];

@@ -573,7 +573,7 @@ enum Feed {
 }
 
 impl Feed {
-    /// The feed of template 	 from a project with settings s and working space wk (None: 8-bit).
+    /// The feed of template `t` from a project with settings `s` and working space `wk` (None: 8-bit).
     fn of(t: &Template, s: &ProjectSettings, wk: Option<Arc<Working>>) -> Feed {
         let wk = wk.unwrap_or_else(|| Arc::new(Working::sdr(s.color_management)));
         match (pipe_of(t, s), t.video.as_ref().map_or(ColorOut::Sdr, |v| v.color)) {
@@ -798,7 +798,7 @@ mod tests {
         let ar = |k: usize, rate| {
             let s = ProjectSettings { sample_rate: rate, ..settings() };
             let a = args(&BUILTIN[k], &s, Path::new("o"));
-            a.windows(2).filter(|w| w[0] == "-ar").map(|w| w[1].clone()).last().unwrap()
+            a.windows(2).filter(|w| w[0] == "-ar").map(|w| w[1].clone()).next_back().unwrap()
         };
         assert_eq!(ar(4, 96_000), "48000");
         assert_eq!(ar(4, 44_100), "44100");

@@ -380,6 +380,7 @@ impl Frame {
     }
 }
 
+#[allow(clippy::vec_box)] // a plug-in holds a pointer to each clip: boxes keep them in place while the Vec grows
 pub struct Effect {
     pub props: Box<Props>,
     pub params: Box<ParamSet>,
@@ -417,6 +418,7 @@ pub struct Clip {
 }
 
 #[derive(Default)]
+#[allow(clippy::vec_box)] // a plug-in holds a pointer to each parameter: boxes keep them in place while the Vec grows
 pub struct ParamSet {
     pub props: Box<Props>,
     pub params: Mutex<Vec<Box<Param>>>,
@@ -804,6 +806,7 @@ unsafe extern "C" fn param_get_property_set(h: OfxParamHandle, out: *mut OfxProp
 }
 
 /// Write `h`'s value through the pointers in `out` (as many as its type has).
+#[allow(clippy::needless_range_loop)] // the index addresses several buffers in step
 unsafe fn get_value(h: OfxParamHandle, out: [usize; 4]) -> OfxStatus {
     let Some(p) = (unsafe { param(h) }) else { return kOfxStatErrBadHandle };
     let v = lock(&p.value);

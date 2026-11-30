@@ -319,7 +319,7 @@ mod tests {
         // As the app does: the blend goes in before the drop's undo step is pushed.
         let placed = fd.poll(&mut p, 5.0, false).expect("placed");
         let before = placed.before.expect("changed");
-        assert_eq!(blend_new_tracks(&mut p, &before, &placed.ids, &ix), [file.clone()]);
+        assert_eq!(blend_new_tracks(&mut p, &before, &placed.ids, &ix), std::slice::from_ref(&file));
         h.push(before);
         let r = p.find_clip(&placed.ids[0]).unwrap();
         assert!(r.is_video && p.timeline.video_tracks.len() == 2 && p.timeline.video_tracks[r.track_idx].id != v1);

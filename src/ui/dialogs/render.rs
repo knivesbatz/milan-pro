@@ -654,6 +654,33 @@ fn star(ui: &mut Ui, on: bool) -> bool {
     ui.add(Label::new(RichText::new(if on { "★" } else { "☆" }).color(color)).sense(Sense::click())).clicked()
 }
 
+/// Show `path` selected in Explorer.
+pub fn open_folder(path: &Path) {
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // explorer parses its own command line; /select needs the path quoted after the comma.
+        cmd.raw_arg(format!("/select,\"{}\"", path.display())).creation_flags(0x08000000);
+    }
+    #[cfg(not(windows))]
+    cmd.arg(path.parent().unwrap_or(path));
+    let _ = cmd.spawn();
+}
+
+/// Open `path` in its default app (a render log in the text editor).
+pub fn open_file(path: &Path) {
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("\"{}\"", path.display())).creation_flags(0x08000000);
+    }
+    #[cfg(not(windows))]
+    cmd.arg(path);
+    let _ = cmd.spawn();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -714,31 +741,4 @@ mod tests {
         (d.folder, d.name) = (r"C:\v".into(), "Shot".into());
         assert_eq!(d.out_path(), Path::new(r"C:\v\Shot_000000.png"));
     }
-}
-
-/// Show `path` selected in Explorer.
-pub fn open_folder(path: &Path) {
-    let mut cmd = std::process::Command::new("explorer");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // explorer parses its own command line; /select needs the path quoted after the comma.
-        cmd.raw_arg(format!("/select,\"{}\"", path.display())).creation_flags(0x08000000);
-    }
-    #[cfg(not(windows))]
-    cmd.arg(path.parent().unwrap_or(path));
-    let _ = cmd.spawn();
-}
-
-/// Open `path` in its default app (a render log in the text editor).
-pub fn open_file(path: &Path) {
-    let mut cmd = std::process::Command::new("explorer");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.raw_arg(format!("\"{}\"", path.display())).creation_flags(0x08000000);
-    }
-    #[cfg(not(windows))]
-    cmd.arg(path);
-    let _ = cmd.spawn();
 }

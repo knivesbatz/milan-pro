@@ -399,6 +399,7 @@ fn k_zoom_blur(m: &M, d: &[u32], x: i32, y: i32, a: Img, _: Img) -> Rgba8 {
     pack(acc)
 }
 
+#[allow(clippy::needless_range_loop)] // the index is also the segment number of the pattern
 fn k_whip(m: &M, d: &[u32], x: i32, y: i32, a: Img, b: Img) -> Rgba8 {
     let (axis, sign, shift, n) = (m.i[0], m.i[1], m.i[2], m.i[3]);
     let len = if axis == 0 { a.w } else { a.h };

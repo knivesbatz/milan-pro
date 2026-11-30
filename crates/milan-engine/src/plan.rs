@@ -187,6 +187,7 @@ pub struct TrackPlan {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // a frame plan's layers hold a few items; boxing every event would cost an allocation each
 pub enum Item {
     Event(EventPlan),
     /// A transition from `a` into `b` at progress `p` (None = transparent: a lone fade-in, or a fade-out to nothing);
@@ -1163,6 +1164,7 @@ pub struct AudioPlan {
 /// R8a: the busses and assignable FX chains in mixing order (each before the bus it goes to), each one's output as an
 /// index into that order, and the order index by id. A loop (only a hand-edited project has one: `edit::set_bus_out`
 /// refuses them) is cut by sending the bus where it closes to the master.
+#[allow(clippy::needless_range_loop)] // the index addresses several lists in step
 fn bus_order(a: &AudioSettings) -> (Vec<&Bus>, Vec<Option<usize>>, HashMap<&str, usize>) {
     let all: Vec<&Bus> = a.buses.iter().chain(&a.fx).collect();
     let at: HashMap<&str, usize> = all.iter().enumerate().map(|(i, b)| (b.id.as_str(), i)).collect();
@@ -1746,8 +1748,8 @@ mod tests {
         assert!((end - 59.0 / 60.0).abs() < 1e-4);
         assert!(matches!(&frame_plan(&vp, 450).layers[0].items[..], [Item::Event(_)])); // 15.0 s: a has ended
         // R4a: a Transition Progress envelope sets the progress: held at 25% here, whatever the time.
-        let q = |v: f32| Keyframes { keys: vec![Keyframe { t: 0.0, v, curve: Curve::Linear }] };
-        p.timeline.video_tracks[0].clips[1].transition.as_mut().unwrap().progress = q(0.25);
+        p.timeline.video_tracks[0].clips[1].transition.as_mut().unwrap().progress =
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.25, curve: Curve::Linear }] };
         let vq = compile(&p);
         assert!([390, 420, 449].iter().all(|&n| mix_p(&vq, n).0 == 0.25));
         // 0 -> 100% -> 0 over the overlap: back to the outgoing picture at the end.

@@ -821,7 +821,7 @@ pub fn create_nested(
     };
     let dests = [dest(false), dest(true)];
     let mut child = extract_to_project(p, &picked, dests.map(|d| d.and_then(Result::ok)));
-    child.save(&path.to_path_buf()).map_err(|e| format!("{}: {e}", path.display()))?;
+    child.save(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let item = probe(path).map_err(|e| format!("{}: {e}", path.display()))?;
     // Nothing above changed `p`.
     for t in tracks_mut(&mut p.timeline) {
@@ -4597,15 +4597,15 @@ mod tests {
         p.timeline.video_tracks[0].clips.push(dst);
         let board = vec![(true, 0, src.clone())];
         let fx_only = Attrs { fx: true, pan_crop: false, envelopes: false, gain: false, rate: false, fades: false };
-        assert!(paste_attrs(&mut p, &board, &[id.clone()], fx_only));
+        assert!(paste_attrs(&mut p, &board, std::slice::from_ref(&id), fx_only));
         let c = p.clip(&id).unwrap();
         assert_eq!((c.fx.len(), c.fx[0].plugin.as_str(), c.fade_in, c.fade_out, c.rate), (1, "milan.fx.invert", 0.5, 0.0, 1.0));
         assert_ne!(c.fx[0].id, "fx1", "a new FX instance");
         assert!(c.pan_crop.keys.is_empty());
-        assert!(paste_attrs(&mut p, &board, &[id.clone()], Attrs::ALL));
+        assert!(paste_attrs(&mut p, &board, std::slice::from_ref(&id), Attrs::ALL));
         let c = p.clip(&id).unwrap();
         assert_eq!((c.fade_in, c.fade_out, c.rate, c.gain_db, c.pan_crop.keys.len(), c.duration, c.position), (1.0, 1.0, 2.0, -6.0, 1, 4.0, 10.0));
-        assert!(!paste_attrs(&mut p, &board, &[id.clone()], Attrs::ALL), "nothing new the second time");
+        assert!(!paste_attrs(&mut p, &board, std::slice::from_ref(&id), Attrs::ALL), "nothing new the second time");
         // A copied video event pastes nothing onto audio events.
         let a = Clip::new("a", 0.0, 2.0);
         let aid = a.id.clone();
@@ -4730,9 +4730,9 @@ mod tests {
         p.timeline.video_tracks[0].clips.push(v);
         p.timeline.audio_tracks[0].clips.extend([a, other]);
         let vel = |p: &Project, id: &str| crate::velocity::of(p.clip(id).unwrap()).map(|e| e.points.keys.clone());
-        assert!(toggle_velocity(&mut p, &[vid.clone()]));
+        assert!(toggle_velocity(&mut p, std::slice::from_ref(&vid)));
         assert!(vel(&p, &aid).is_some() && vel(&p, &oid).is_none(), "the other length is not its pair");
-        assert!(freeze_frame(&mut p, &[vid.clone()], 12.0));
+        assert!(freeze_frame(&mut p, std::slice::from_ref(&vid), 12.0));
         assert!(edit_envelope(&mut p, &vid, EnvKind::Velocity, |e| {
             e.points.keys[0].v = 2.0;
             true
@@ -4741,11 +4741,11 @@ mod tests {
         assert_eq!(src_time(p.clip(&aid).unwrap(), 11.0), src_time(p.clip(&vid).unwrap(), 11.0));
         // Off: the copy goes, later edits leave the audio alone; back on, it copies again.
         assert!(set_audio_follows_velocity(&mut p, false) && vel(&p, &aid).is_none() && vel(&p, &vid).is_some());
-        assert!(freeze_frame(&mut p, &[vid.clone()], 14.0) && vel(&p, &aid).is_none());
+        assert!(freeze_frame(&mut p, std::slice::from_ref(&vid), 14.0) && vel(&p, &aid).is_none());
         assert!(set_audio_follows_velocity(&mut p, true) && vel(&p, &aid) == vel(&p, &vid));
-        assert!(toggle_velocity(&mut p, &[vid.clone()]) && vel(&p, &aid).is_none());
+        assert!(toggle_velocity(&mut p, std::slice::from_ref(&vid)) && vel(&p, &aid).is_none());
         p.timeline.audio_follows_velocity = false;
-        assert!(toggle_velocity(&mut p, &[vid.clone()]) && vel(&p, &vid).is_some() && vel(&p, &aid).is_none());
+        assert!(toggle_velocity(&mut p, std::slice::from_ref(&vid)) && vel(&p, &vid).is_some() && vel(&p, &aid).is_none());
     }
 
     /// R4b: Pitch Up / Down move the selected audio events' pitch by semitones, cents and octaves, within two octaves;
@@ -5184,21 +5184,21 @@ mod tests {
         let (mut p, v, a) = av_pair();
         assert!(group_of(&p, &v).is_some() && group_of(&p, &v) == group_of(&p, &a));
         // The mates come first, so the focus stays last.
-        assert_eq!(expand_groups(&p, &[a.clone()]), [v.clone(), a.clone()]);
+        assert_eq!(expand_groups(&p, std::slice::from_ref(&a)), [v.clone(), a.clone()]);
         // A split gives two groups: the left halves and the right halves.
         assert!(split_ids(&mut p, &[v.clone(), a.clone()], 4.0));
         let right: Vec<String> = [true, false].map(|vid| p.timeline.tracks(vid)[0].clips[1].id.clone()).to_vec();
         assert!(group_of(&p, &right[0]).is_some() && group_of(&p, &right[0]) == group_of(&p, &right[1]));
         assert_ne!(group_of(&p, &right[0]), group_of(&p, &v));
         // Splitting only one event of a pair leaves its right half in no group.
-        assert!(split_ids(&mut p, &[v.clone()], 2.0));
+        assert!(split_ids(&mut p, std::slice::from_ref(&v), 2.0));
         assert_eq!(group_of(&p, &p.timeline.video_tracks[0].clips[1].id), None);
         // Ungrouping one of a pair leaves no one-member group.
-        assert!(ungroup(&mut p, &[v.clone()]));
+        assert!(ungroup(&mut p, std::slice::from_ref(&v)));
         assert!(group_of(&p, &v).is_none() && group_of(&p, &a).is_none());
         assert!(group(&mut p, &[v.clone(), a.clone()]) && group_of(&p, &v).is_some());
-        assert!(!group(&mut p, &[v.clone()]), "one event is no group");
-        assert!(clear_groups(&mut p, &[a.clone()]) && group_of(&p, &v).is_none());
+        assert!(!group(&mut p, std::slice::from_ref(&v)), "one event is no group");
+        assert!(clear_groups(&mut p, std::slice::from_ref(&a)) && group_of(&p, &v).is_none());
         // Group › Delete All (R3a) deletes the expanded selection: the grouped audio goes with the video.
         let (mut p, v, _) = av_pair();
         let all = expand_groups(&p, &[v]);
@@ -5209,9 +5209,9 @@ mod tests {
     #[test]
     fn edge_mates_honour_the_tolerance() {
         let (mut p, v, a) = av_pair();
-        assert_eq!(edge_mates(&p, &v, false, F), [a.clone()]);
+        assert_eq!(edge_mates(&p, &v, false, F), std::slice::from_ref(&a));
         p.timeline.audio_tracks[0].clips[0].duration = 10.0 + F * 0.5;
-        assert_eq!(edge_mates(&p, &v, false, F), [a.clone()]);
+        assert_eq!(edge_mates(&p, &v, false, F), std::slice::from_ref(&a));
         p.timeline.audio_tracks[0].clips[0].duration = 10.0 + F * 2.0;
         assert!(edge_mates(&p, &v, false, F).is_empty());
         assert_eq!(edge_mates(&p, &v, true, F), [a]); // left edges still line up
@@ -6294,7 +6294,7 @@ mod tests {
         let (mut p, t) = cut(5.0, 5.0);
         assert!(set_transition(&mut p, &t, 9.5, dissolve(), 0.5, true));
         let id = p.timeline.video_tracks[0].clips[1].id.clone();
-        assert!(toggle_progress(&mut p, &[id.clone()]));
+        assert!(toggle_progress(&mut p, std::slice::from_ref(&id)));
         let target = FxTarget::Transition(format!("{id}{TRANSITION_OUT}"));
         let (mut list, _) = fx_list(&p, &target).unwrap();
         list[0].plugin = "milan.tr.linear_wipe".into();
@@ -6566,7 +6566,7 @@ mod tests {
         }));
         let f = |p: &Project| p.timeline.audio_tracks[0].fx.iter().find(|f| f.id == comp).unwrap().clone();
         assert!((f(&p).auto["threshold"].keys[1].v - -30.0).abs() < 1e-4, "stored in dB");
-        assert_eq!(fx_envelopes(&p, &tid, false), [owner.clone()]);
+        assert_eq!(fx_envelopes(&p, &tid, false), std::slice::from_ref(&owner));
         assert_eq!(fx_envelope_name(&p, &owner).as_deref(), Some("Track Compressor: Threshold (dB)"));
         assert_eq!(fx_value_text(&p, &owner, 0.5).as_deref(), Some("Threshold (dB) -30.00"));
         // A ripple moves the FX automation with the track's envelopes.
@@ -6583,7 +6583,7 @@ mod tests {
         let bid = p.timeline.audio.buses[0].id.clone();
         assert!(set_automation(&mut p, &[tid.clone(), bid.clone()], Some(AutoMode::Latch), Some(true)));
         assert_eq!((automation_of(&p, &tid), automation_of(&p, &bid)), (Some((AutoMode::Latch, true)), Some((AutoMode::Latch, true))));
-        assert!(!set_automation(&mut p, &[tid.clone()], Some(AutoMode::Latch), None), "no change");
+        assert!(!set_automation(&mut p, std::slice::from_ref(&tid), Some(AutoMode::Latch), None), "no change");
         assert!(automation_of(&p, &p.timeline.video_tracks[0].id.clone()).is_none());
         // A write adds the envelope it needs: the track's, the bus's.
         assert!(ensure_envelope(&mut p, &tid, EnvKind::Volume) && ensure_envelope(&mut p, &bid, EnvKind::Pan));
@@ -6856,8 +6856,8 @@ mod tests {
         let (id, next) = (c.id.clone(), d.id.clone());
         p.timeline.video_tracks[0].clips = vec![c, d];
         let o = 5.0 / 25.0;
-        assert!(smart_split(&mut p, &[id.clone()], (0.1, 5.0), o).is_none(), "the first part would be shorter than the overlap");
-        let op = smart_split(&mut p, &[id.clone()], (3.0, 5.0), o).unwrap();
+        assert!(smart_split(&mut p, std::slice::from_ref(&id), (0.1, 5.0), o).is_none(), "the first part would be shorter than the overlap");
+        let op = smart_split(&mut p, std::slice::from_ref(&id), (3.0, 5.0), o).unwrap();
         let cl = &p.timeline.video_tracks[0].clips;
         let (first, second) = (&cl[0], &cl[1]);
         assert_eq!((first.id.as_str(), first.duration, first.fade_out), (id.as_str(), 3.0, o));
@@ -6957,17 +6957,17 @@ mod tests {
         assert_eq!(got, [(false, 0.0, 3.0, 3.0), (true, 0.0, 1.0, 3.0), (true, 2.0, 1.0, 0.0)]);
         assert_eq!(p.timeline.video_tracks[0].clips.len(), 2, "copying changes nothing");
         // Only b selected: its 5..6, at 2 s from the selection's start.
-        let sel = copy_range(&p, &[idb.clone()], (3.0, 6.0));
+        let sel = copy_range(&p, std::slice::from_ref(&idb), (3.0, 6.0));
         assert_eq!(sel.iter().map(|(_, _, c)| (c.position, c.duration)).collect::<Vec<_>>(), [(2.0, 1.0)]);
-        assert!(copy_range(&p, &[ida.clone()], (5.0, 6.0)).is_empty());
+        assert!(copy_range(&p, std::slice::from_ref(&ida), (5.0, 6.0)).is_empty());
         // Cut's split: b's 5..6 is the piece inside (b keeps its id), the rest a new event from 6 s.
-        let inside = split_range(&mut p, &[idb.clone()], (3.0, 6.0));
-        assert_eq!(inside, [idb.clone()]);
+        let inside = split_range(&mut p, std::slice::from_ref(&idb), (3.0, 6.0));
+        assert_eq!(inside, std::slice::from_ref(&idb));
         assert_eq!(p.clip(&idb).map(|c| (c.position, c.duration)), Some((5.0, 1.0)));
         assert!(p.timeline.video_tracks[0].clips.iter().any(|c| c.position == 6.0 && c.in_point == 1.0 && c.duration == 3.0));
         // Paste Insert at 2 s splits a there (on its track only); with the ripple the second half follows.
         let v = p.timeline.video_tracks[0].id.clone();
-        assert!(split_for_insert(&mut p, 2.0, &[v.clone()], false));
+        assert!(split_for_insert(&mut p, 2.0, std::slice::from_ref(&v), false));
         assert!(ripple(&mut p, &RippleOp { from: 2.0, delta: 1.5, tracks: vec![v], ..Default::default() }, RippleMode::Affected));
         let starts: Vec<(f64, f64)> = p.timeline.video_tracks[0].clips.iter().map(|c| (c.position, c.duration)).collect();
         assert_eq!(starts[..2], [(0.0, 2.0), (3.5, 2.0)]);

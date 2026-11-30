@@ -392,7 +392,9 @@ impl Module {
                 steady: 0,
             };
             if !(*plugin).init.ok_or("no init")?(plugin) {
-                (*plugin).destroy.map(|d| d(plugin));
+                if let Some(d) = (*plugin).destroy {
+                    d(plugin)
+                }
                 return Err("the plug-in's init returned false".into());
             }
             me.ext_params = me.extension::<clap_plugin_params>(CLAP_EXT_PARAMS).map_or(std::ptr::null(), |p| p as *const _);
@@ -505,12 +507,12 @@ impl Instance {
         unsafe {
             let p = &*self.plugin;
             if on && !self.active {
-                if !p.activate.map_or(false, |a| a(self.plugin, self.rate, 1, self.block)) {
+                if !p.activate.is_some_and(|a| a(self.plugin, self.rate, 1, self.block)) {
                     return Err(format!("activate({} Hz, {} frames) failed", self.rate, self.block));
                 }
                 self.latency = self.ext_latency.as_ref().and_then(|l| l.get).map_or(0, |g| g(self.plugin));
                 self.tail = self.ext_tail.as_ref().and_then(|t| t.get).map_or(0, |g| g(self.plugin));
-                if !p.start_processing.map_or(true, |s| s(self.plugin)) {
+                if !p.start_processing.is_none_or(|s| s(self.plugin)) {
                     return Err("start_processing failed".into());
                 }
                 self.active = true;

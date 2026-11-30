@@ -136,6 +136,7 @@ const DIRECTIONS: &[&str] = &["Left", "Right", "Up", "Down", "Up Left", "Up Righ
 
 pub const GRADING: &str = "milan.color_grading";
 
+#[allow(clippy::approx_constant)] // 0.7071 is the EQ's Q as VEGAS shows it (Butterworth), not 1/sqrt(2) to the last digit
 pub static PLUGINS: &[PluginInfo] = &[
     // ---- Video FX ----
     PluginInfo {

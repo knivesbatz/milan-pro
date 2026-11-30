@@ -526,6 +526,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)] // the EQ's Butterworth Q as the user types it
     fn eq_is_bit_exact_at_0_db_and_its_bands_measure_right() {
         let x = sine(997.0, 0.5, 4096);
         let eq = fx("milan.afx.eq", &[]);

@@ -406,7 +406,7 @@ static DEFAULT_ONLY: &[Preset] = &[Preset { name: "Default", vals: &[], text: &[
 fn leak_info(d: &PluginDesc) -> &'static PluginInfo {
     static LEAKED: LazyLock<Mutex<HashMap<String, &'static PluginInfo>>> = LazyLock::new(Default::default);
     let key = serde_json::to_string(d).unwrap_or_default();
-    *lock(&LEAKED).entry(key).or_insert_with(|| {
+    lock(&LEAKED).entry(key).or_insert_with(|| {
         Box::leak(Box::new(PluginInfo {
             id: leak(&id_of(d)),
             gpu: None,
@@ -569,11 +569,9 @@ pub fn apply_edits(fx: &mut Fx, edits: &[(String, PVal)], initial: bool) -> bool
                     changed |= num(fx, format!("{name}.{k}"), *v);
                 }
             }
-            ("String" | "Custom", PVal::S(t)) => {
-                if !(initial && fx.text.contains_key(name)) && fx.text.get(name) != Some(t) {
-                    fx.text.insert(name.clone(), t.clone());
-                    changed = true;
-                }
+            ("String" | "Custom", PVal::S(t)) if !(initial && fx.text.contains_key(name)) && fx.text.get(name) != Some(t) => {
+                fx.text.insert(name.clone(), t.clone());
+                changed = true;
             }
             _ => {}
         }
@@ -907,7 +905,7 @@ fn f32_to_half(v: f32) -> u16 {
     }
     if e <= 0 {
         // Too small for a normal half: a subnormal, or zero.
-        return if e < -10 { s } else { s | (((m | 0x80_0000) >> (1 - e)) + 0x1000 >> 13) as u16 };
+        return if e < -10 { s } else { s | ((((m | 0x80_0000) >> (1 - e)) + 0x1000) >> 13) as u16 };
     }
     // Rounded to nearest; a carry out of the mantissa rightly bumps the exponent.
     s | ((((e as u32) << 10) | (m >> 13)) + ((m >> 12) & 1)) as u16

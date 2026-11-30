@@ -158,10 +158,10 @@ impl View {
     pub fn fit(rect: Rect, size: Vec2) -> Self {
         View { center: (size * 0.5).to_pos2(), zoom: (rect.width() / (size.x * 1.4)).min(rect.height() / (size.y * 1.4)).max(1e-3) }
     }
-    pub fn to_screen(&self, rect: Rect, p: Pos2) -> Pos2 {
+    pub fn to_screen(self, rect: Rect, p: Pos2) -> Pos2 {
         rect.center() + (p - self.center) * self.zoom
     }
-    pub fn to_px(&self, rect: Rect, s: Pos2) -> Pos2 {
+    pub fn to_px(self, rect: Rect, s: Pos2) -> Pos2 {
         self.center + (s - rect.center()) / self.zoom
     }
     /// Zoom by `f` keeping the workspace point under screen point `s` in place.

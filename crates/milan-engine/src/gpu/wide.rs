@@ -594,7 +594,7 @@ mod tests {
     fn wide_shader_validates() {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
         let src = include_str!("wide.wgsl");
-        let module = wgpu::naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        let module = wgpu::naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
         Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
         for entry in ["vs", "fs_draw", "fs_blend", "fs_fade", "fs_view"] {
             assert!(module.entry_points.iter().any(|e| e.name == entry), "{entry}");

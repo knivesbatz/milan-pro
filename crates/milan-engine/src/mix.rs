@@ -972,6 +972,7 @@ impl Mixer {
     }
 
     /// R8a: feed node `id`'s meter (if the plan has one) with a block of `frames` frames; R10a: `ch` channels of it.
+    #[allow(clippy::needless_range_loop)] // the channel index addresses several buffers in step
     fn meter(&mut self, plan: &AudioPlan, id: &str, frames: usize, lv: Level, ch: usize) {
         let Some(m) = plan.meters.as_ref().and_then(|m| m.get(id)) else { return };
         if !self.rms.contains_key(id) {

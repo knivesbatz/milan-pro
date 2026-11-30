@@ -12,6 +12,8 @@ version = "0.12.0"
 edition = "2024"
 license = "MIT"
 authors = ["MeridianNLE Contributors"]
+# R51: the oldest Rust Milan Pro builds with (CI's `msrv` job); clippy suggests nothing newer.
+rust-version = "1.85"
 
 [workspace.dependencies]
 milan-core = { path = "crates/milan-core" }
@@ -37,6 +39,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+rust-version.workspace = true
+# Not for crates.io: a part of Milan Pro (cargo-deny lets its path dependencies through).
+publish = false
 
 # R21a: the UI's painter. `wgpu` (default) paints through wgpu on Vulkan and shares its device with the GPU
 # compositor (`milan-engine`'s `gpu`, glued to the painter in `src/gpu.rs`), so a preview frame never leaves the GPU

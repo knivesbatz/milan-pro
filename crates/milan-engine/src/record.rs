@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -333,11 +333,8 @@ fn write_samples(file: File, ready: Receiver<Result<u32, String>>, rx: Receiver<
         }
     }
     // Whatever is still queued (the sender is gone, so this ends).
-    loop {
-        match rx.try_recv() {
-            Ok(b) => w.write(&b)?,
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-        }
+    while let Ok(b) = rx.try_recv() {
+        w.write(&b)?;
     }
     w.patch()?;
     Ok((w.frames(), rate))

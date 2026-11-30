@@ -17,6 +17,7 @@ pub struct Editor {
 }
 
 /// How the editor closed.
+#[allow(clippy::large_enum_variant)] // one per closed dialog
 pub enum Closed {
     /// OK: render with this.
     Ok(Template),

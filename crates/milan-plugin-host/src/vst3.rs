@@ -480,7 +480,7 @@ impl View for PlugView {
             self.view.setFrame(frame);
             let mut r = ViewRect { left: 0, top: 0, right: 400, bottom: 300 };
             self.view.getSize(&mut r);
-            if !ok(self.view.attached(hwnd as *mut c_void, kPlatformTypeHWND)) {
+            if !ok(self.view.attached(hwnd, kPlatformTypeHWND)) {
                 return Err("the plug-in's editor refused to attach to the window".into());
             }
             self.attached = true;
@@ -691,7 +691,7 @@ impl Module {
             if a_in.count_ones() != 2 || a_out.count_ones() != 2 {
                 return Err(format!("its main buses are {} in, {} out: Milan Pro runs stereo effects", a_in.count_ones(), a_out.count_ones()));
             }
-            if !ok(processor.canProcessSampleSize(SymbolicSampleSizes_::kSample32 as i32)) {
+            if !ok(processor.canProcessSampleSize(SymbolicSampleSizes_::kSample32)) {
                 return Err("it cannot process 32-bit float samples".into());
             }
             component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection, 0, 1);
@@ -703,8 +703,8 @@ impl Module {
                 component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kOutput as BusDirection, k, 0);
             }
             let mut setup = ProcessSetup {
-                processMode: ProcessModes_::kRealtime as i32,
-                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+                processMode: ProcessModes_::kRealtime,
+                symbolicSampleSize: SymbolicSampleSizes_::kSample32,
                 maxSamplesPerBlock: inst.block.max(1) as i32,
                 sampleRate: inst.rate,
             };
@@ -989,8 +989,8 @@ impl Instance {
         let out_changes = ComWrapper::new(Changes::default());
         let events = self.events.as_com_ref::<IEventList>().expect("events").as_ptr();
         let mut data = ProcessData {
-            processMode: ProcessModes_::kRealtime as i32,
-            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+            processMode: ProcessModes_::kRealtime,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32,
             numSamples: 0,
             numInputs: 0,
             numOutputs: 0,
@@ -1102,8 +1102,8 @@ impl Instance {
             AudioBusBuffers { numChannels: 2, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: out_ch.as_mut_ptr() } };
         let events = self.events.as_com_ref::<IEventList>().expect("events").as_ptr();
         let mut data = ProcessData {
-            processMode: ProcessModes_::kRealtime as i32,
-            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+            processMode: ProcessModes_::kRealtime,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32,
             numSamples: n as i32,
             numInputs: 1,
             numOutputs: 1,

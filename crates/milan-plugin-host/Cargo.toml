@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+rust-version.workspace = true
+# Not for crates.io: a part of Milan Pro (cargo-deny lets its path dependencies through).
+publish = false
 
 # R32: a second executable installed beside MilanPro.exe (installer/milan-pro.iss). Its messages are milan-engine's
 # `ofx/proto.rs`, compiled in here (`#[path]`), so the host links none of the editor.

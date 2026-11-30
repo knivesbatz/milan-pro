@@ -60,10 +60,10 @@ impl Geo {
     fn snaps(&self, points: Vec<f64>) -> edit::Snaps {
         edit::Snaps { points, grid: self.grid_snap.then_some(self.grid) }
     }
-    fn to_x(&self, t: f64) -> f32 {
+    fn to_x(self, t: f64) -> f32 {
         ((t - self.scroll_x) * self.pps) as f32 + self.lanes.min.x
     }
-    fn to_time(&self, x: f32) -> f64 {
+    fn to_time(self, x: f32) -> f64 {
         (x - self.lanes.min.x) as f64 / self.pps + self.scroll_x
     }
 }
@@ -531,7 +531,7 @@ pub fn draw_timeline(
                 };
                 // Dragging an unselected event selects it (and its group) alone; a selected one moves the whole selection.
                 if !sel.clips.contains(&clip.id) {
-                    sel.clips = if click_groups { edit::expand_groups(project, &[clip.id.clone()]) } else { vec![clip.id.clone()] };
+                    sel.clips = if click_groups { edit::expand_groups(project, std::slice::from_ref(&clip.id)) } else { vec![clip.id.clone()] };
                 }
                 sel.tracks = vec![project.timeline.tracks(cr.is_video)[cr.track_idx].id.clone()];
                 (sel.list_focus, sel.env) = (false, None);
@@ -787,7 +787,7 @@ pub fn draw_timeline(
             let (a, b) = (g.to_time(o.x.min(p.x)), g.to_time(o.x.max(p.x)));
             let tr = row_at(o.y).map(|r| &project.timeline.tracks(r.is_video)[r.idx]).filter(|t| !t.locked);
             let top = tr.and_then(|t| {
-                let s = envelopes::shown(t, opts.hidden_envs, (a, b)).into_iter().filter(|s| !s.locked && s.from <= b && s.to >= a).last()?;
+                let s = envelopes::shown(t, opts.hidden_envs, (a, b)).into_iter().rfind(|s| !s.locked && s.from <= b && s.to >= a)?;
                 Some(EnvSel { keys: edit::keys_in_span(&s.env, s.key_t(a), s.key_t(b)), track: s.owner, kind: s.env.kind })
             });
             sel.env = top.filter(|s| !s.keys.is_empty());

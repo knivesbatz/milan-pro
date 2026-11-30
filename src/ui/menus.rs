@@ -1552,7 +1552,7 @@ pub fn save_as(project: &mut Project) -> Result<bool, String> {
     picked.map_or(Ok(false), |path| save_to(project, &path))
 }
 
-fn save_to(project: &mut Project, path: &std::path::PathBuf) -> Result<bool, String> {
+fn save_to(project: &mut Project, path: &std::path::Path) -> Result<bool, String> {
     project.save(path).map(|_| true).map_err(|e| format!("{}: {e}", path.display()))
 }
 

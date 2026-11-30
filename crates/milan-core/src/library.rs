@@ -515,7 +515,7 @@ pub fn all_tags(pool: &[MediaItem]) -> Vec<(String, usize)> {
         count.entry(t.to_lowercase()).or_insert_with(|| (t.clone(), 0)).1 += 1;
     }
     let mut v: Vec<(String, usize)> = count.into_values().collect();
-    v.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    v.sort_by_key(|a| a.0.to_lowercase());
     v
 }
 

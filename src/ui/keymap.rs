@@ -10,6 +10,7 @@ use crate::decode::Quality;
 /// Everything a menu item, context menu or shortcut can ask the app to do. Commands Milan Pro cannot carry out
 /// yet still exist so their keys and menu slots are reserved; `CmdState::enabled` greys them out.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[allow(clippy::enum_variant_names)] // VEGAS's command names (Insert Command, Command Palette)
 pub enum Command {
     // File
     New,

@@ -448,6 +448,7 @@ pub fn groove_v_value(p: &Painter, cx: f32, y: Rangef, value_y: Option<f32>, m: 
 
 /// Slider knob centred in `r`: a lozenge of raised chrome at least 15 × 9 (pill-shaped, wider than tall) with a dark
 /// centre notch; `tint` (automation) colours the notch and the knob faintly.
+#[allow(clippy::manual_clamp)] // min/max keeps a NaN height out of the knob; clamp would pass it through
 pub fn thumb(p: &Painter, r: Rect, m: &Metal, tint: Option<Color32>) {
     let k = px(Rect::from_center_size(r.center(), vec2(r.width().max(17.0), r.height().min(11.0).max(9.0))));
     chrome(p, k, k.height() * 0.5, Chrome::Knob);

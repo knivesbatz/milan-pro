@@ -214,6 +214,7 @@ mod tests {
     /// a take changed at 2 s, expanded keeping the unused takes, show (unmuted, each on its own) the frames the original
     /// tracks did.
     #[test]
+    #[allow(clippy::needless_range_loop)] // the side index addresses several pairs in step
     fn expand_restores_the_original_tracks() {
         let mut p = Project::new("x");
         p.settings.frame_rate = 30.0;

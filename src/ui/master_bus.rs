@@ -49,6 +49,7 @@ pub fn master_bus_toolbar(ui: &mut Ui, master: &Master, console: bool) {
 /// `fx`: the Audio Master FX chain has plug-ins (its fx button is lit; a click opens it). R10c: `project` and `history`
 /// for the automation badge and an automation fader; True when the fader is an automation control (its moves are
 /// envelope writes, never the master gain).
+#[allow(clippy::needless_range_loop)] // the channel index addresses the wells and the meters in step
 pub fn master_bus(ui: &mut Ui, view: &mut MasterView, fx: bool, project: &mut Project, history: &mut History) -> bool {
     let t = theme::get();
     let lv = mixer::level(ui.ctx(), MASTER);

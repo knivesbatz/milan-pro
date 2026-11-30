@@ -488,6 +488,7 @@ const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
+#[allow(clippy::approx_constant)] // a 45-degree arrow direction to the precision the icon draws
 fn draw(p: &Pen, icon: Icon) {
     use Icon::*;
     let ink = p.ink();

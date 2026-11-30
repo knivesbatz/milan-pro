@@ -586,7 +586,7 @@ mod tests {
         assert_eq!(text(b"\x03abc"), "abc");
         assert_eq!(text(b"abc\0"), "abc");
         // A DLL whose every byte is cut short, or whose offsets point anywhere, never panics.
-        let dll = fake_dll(MACHINE_X64, &[good.clone()]);
+        let dll = fake_dll(MACHINE_X64, std::slice::from_ref(&good));
         for n in (0..dll.len()).step_by(7) {
             let _ = effects_of(&dll[..n]);
         }

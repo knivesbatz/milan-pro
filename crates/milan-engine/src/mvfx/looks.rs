@@ -367,7 +367,7 @@ fn vhs(e: &FxEval, wf: f32, hf: f32) -> Vec<Step> {
     let t = e.f(super::T);
     let seed = e.f("seed").round() as u32;
     let tr = e.f("tracking");
-    let yb = ((t * 0.13 + rnd(hash(seed ^ 0x7a)) as f32).fract()) * hf * 1.2 - 0.1 * hf;
+    let yb = ((t * 0.13 + rnd(hash(seed ^ 0x7a))).fract()) * hf * 1.2 - 0.1 * hf;
     m.f[0] = [((e.f("bleed") * 0.004 * wf).round()).max(1.0), (e.f("bleed") * 0.006 * wf).round(), e.f("scanlines"), e.f("color")];
     m.f[1] = [tr, yb, tr * 0.08 * hf, e.f("noise")];
     m.j[0] = base;

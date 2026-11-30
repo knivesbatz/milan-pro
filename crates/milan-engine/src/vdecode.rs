@@ -449,6 +449,7 @@ impl DecoderPool {
 
     /// R20: frame `sf` from chunk `i`, waiting for it until `deadline` (then the layer holds); None if the chunk ended
     /// before it (the video is shorter, or ffmpeg failed): it closes, and `sf` is read as a seek.
+    #[allow(clippy::wrong_self_convention)] // reads the frame from the chunk; not a constructor
     fn from_chunk(&mut self, i: usize, sf: i64, deadline: Option<Instant>) -> Option<Pull> {
         let c = &mut self.chunks[i];
         c.s.used = Instant::now();

@@ -319,6 +319,7 @@ impl Worker {
 
     /// R23: frame `n` of a prerendered section that is still valid: read from its file through the decoder pool at
     /// `w` x `h` (None: not prerendered, or the file could not give the frame, which composes it as usual).
+    #[allow(clippy::wrong_self_convention)] // reads the frame from the prerendered file; not a constructor
     fn from_prerender(&mut self, n: i64, w: u32, h: u32, q: Quality, deadline: Option<Instant>) -> Option<Arc<Picture>> {
         self.sync_prerender();
         let e = self.pre.iter().find(|(e, ok)| *ok && (e.a..e.b).contains(&n))?.0.clone();
@@ -628,8 +629,8 @@ impl Worker {
                 stats.live_decoders.store(self.pool.live() as u32, Relaxed);
                 let now = self.lookups();
                 let (hits, all) = (now.0 - looked.0, now.1 - looked.1);
-                if all > 0 {
-                    stats.cache_hit_pct.store((hits * 100 / all) as u32, Relaxed);
+                if let Some(pct) = (hits * 100).checked_div(all) {
+                    stats.cache_hit_pct.store(pct as u32, Relaxed);
                 }
                 (since, frames, looked) = (Instant::now(), 0, now);
             }
@@ -1622,7 +1623,7 @@ pub(crate) mod tests {
         std::fs::write(folder.join("other.txt"), "x").unwrap();
         drop(wk);
         drop(rw);
-        assert_eq!(prerender::remove(&[file.clone()]), 1);
+        assert_eq!(prerender::remove(std::slice::from_ref(&file)), 1);
         assert!(!file.exists() && folder.join("other.txt").exists() && prerender::entries().is_empty());
         prerender::sync_to(dir.join("none"));
         std::fs::rename(&gone, &src).unwrap();

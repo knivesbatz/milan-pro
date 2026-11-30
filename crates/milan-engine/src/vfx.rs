@@ -710,6 +710,7 @@ impl Grade {
 }
 
 /// One pass of a `Grade`.
+#[allow(clippy::large_enum_variant)] // a short list per grade, built once per evaluation
 pub enum GradeStep {
     Cube(Arc<Cube>),
     Op(ColorOp),
@@ -915,6 +916,7 @@ mod tests {
 
     /// R7: Cookie Cutter keeps the inside of its shape (Invert the outside); Bezier Masking masks by its points.
     #[test]
+    #[allow(clippy::identity_op)] // pixel indices written as row * width + column
     fn cookie_cutter_and_bezier_masking() {
         let img = Rgba8Image::new([40, 40], Rgba8::WHITE);
         let c = run("milan.fx.cookie_cutter", &[("size", 0.5)], &img); // a circle 20 px across in the middle

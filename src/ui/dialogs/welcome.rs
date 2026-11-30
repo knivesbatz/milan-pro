@@ -4,6 +4,7 @@ use eframe::egui::*;
 use crate::project::ProjectSettings;
 use super::super::theme;
 
+#[allow(clippy::large_enum_variant)] // one per closed dialog
 pub enum WelcomeResult {
     /// Create a project with these settings; `true` = open Project Properties for more.
     Create(ProjectSettings, bool),

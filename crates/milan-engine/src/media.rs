@@ -386,6 +386,12 @@ impl Importer {
     }
 }
 
+impl Default for Importer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// "Importing 3 of 40" for the status bar: the file being probed.
 pub fn progress_text((done, total): (usize, usize)) -> String {
     format!("Importing {} of {total}", (done + 1).min(total))

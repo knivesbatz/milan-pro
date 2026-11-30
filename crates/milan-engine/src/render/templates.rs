@@ -2090,7 +2090,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let snap = q.job(&a).unwrap().snapshot.clone();
-        assert_eq!(q.tick(&ctx), [a.clone()]);
+        assert_eq!(q.tick(&ctx), std::slice::from_ref(&a));
         assert!(q.job(&a).unwrap().state == JobState::Done && !snap.exists() && !q.busy());
         for keep in [false, true] {
             let mut q = RenderQueue::default();

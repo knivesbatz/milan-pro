@@ -530,6 +530,7 @@ mod tests {
 
     /// Run in a child process by `panic_hook_writes_a_crash_file`: installs the hooks into MILAN_PANIC_TEST_DIR and panics.
     #[test]
+    #[allow(clippy::unnecessary_literal_unwrap)] // the crash test panics on purpose
     fn panic_hook_child() {
         let Ok(dir) = std::env::var("MILAN_PANIC_TEST_DIR") else { return };
         let dir = PathBuf::from(dir);

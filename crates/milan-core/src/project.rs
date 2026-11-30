@@ -1816,7 +1816,7 @@ impl Project {
     /// Writes a temp file and renames it over `path`, so a failed save never damages the old file. R42: the file
     /// being written over is kept first as `<name>.mnle.bak` (as VEGAS keeps `.veg.bak`), and the file carries this
     /// build's `FORMAT_VERSION`. On error, name, path and modified are left unchanged.
-    pub fn save(&mut self, path: &PathBuf) -> anyhow::Result<()> {
+    pub fn save(&mut self, path: &Path) -> anyhow::Result<()> {
         // A4: AE-format effects running in a plug-in host flatten their sequence data into the project first.
         if let Some(flatten) = BEFORE_SAVE.get() {
             flatten(self);
@@ -1835,7 +1835,7 @@ impl Project {
             .and_then(|json| keep_backup(path).and_then(|_| write_atomic(path, &json)));
         match res {
             Ok(()) => {
-                self.path = Some(path.clone());
+                self.path = Some(path.to_path_buf());
                 self.modified = false;
                 self.read_only = false;
             }
@@ -2116,6 +2116,12 @@ impl Timeline {
 
     pub fn add_track(&mut self, video: bool) {
         if video { self.add_video_track() } else { self.add_audio_track() }
+    }
+}
+
+impl Default for Timeline {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -3055,6 +3061,7 @@ mod tests {
 
     /// R8a: the pan types at centre and hard right, as VEGAS describes them.
     #[test]
+    #[allow(clippy::approx_constant)] // the constant-power pan law at centre, to the precision `near` checks
     fn pan_type_laws() {
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         let m = |t: PanType, p| t.matrix(p);

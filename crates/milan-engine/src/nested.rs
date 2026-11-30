@@ -267,7 +267,7 @@ mod tests {
 
     /// Saved, and dated `later` seconds ahead, so the change is seen whatever the file system's time resolution.
     fn save(p: &mut Project, path: &Path, later: u64) {
-        p.save(&path.to_path_buf()).unwrap();
+        p.save(path).unwrap();
         std::fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() + std::time::Duration::from_secs(later)).unwrap();
     }
 

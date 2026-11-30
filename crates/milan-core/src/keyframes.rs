@@ -88,6 +88,7 @@ impl Lerp for Vec<[f32; 6]> {
 
 impl<T: Lerp + Default> Keyframes<T> {
     /// Value at `t`: the default with no keys, held before the first and after the last key.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)] // the negation also sends a NaN time to the first key
     pub fn at(&self, t: f64) -> T {
         let k = &self.keys;
         let (Some(first), Some(last)) = (k.first(), k.last()) else { return T::default() };

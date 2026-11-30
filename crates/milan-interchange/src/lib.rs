@@ -7,6 +7,7 @@
 //! - `edl`: CMX 3600 EDLs and VEGAS's EDL text table (R28), through the shared `cutlist`;
 //! - `xmeml`, `fcpxml`: FCP7 XML (Premiere, Resolve) and FCPXML 1.10 (R29), through `cutlist` and the `xml` tree.
 //! - `subtitles`: SRT, WebVTT and ASS as Titles & Text events, and back to SRT / WebVTT (R39).
+//!
 //! `Format` tells the files apart and `import` / `export` route them. `docs/INTERCHANGE.md` says what each route carries.
 //! R50: the `milan-interchange` crate; `subtitles` lives in `milan-engine` (a render burns subtitles in) and is
 //! re-exported here.
@@ -39,6 +40,7 @@ use milan_engine as engine;
 use milan_engine::{camera, decode, media, proc};
 
 /// What a finished import gives the app.
+#[allow(clippy::large_enum_variant)] // one per finished import
 pub enum Imported {
     /// From a script export: the project (replaces the open one through the save prompt) and its warnings.
     Project(Project, Vec<String>),

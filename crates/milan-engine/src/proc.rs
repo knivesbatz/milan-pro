@@ -175,6 +175,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore]
+    #[allow(clippy::zombie_processes)] // the job object test: the child dies with the job, nothing waits for it
     fn job_object_kills_children() {
         use std::io::{BufRead, BufReader, Write};
         use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};

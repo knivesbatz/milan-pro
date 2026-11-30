@@ -608,7 +608,7 @@ impl Rd {
             let Some(at) = m.attr("start").and_then(parse_time) else { continue };
             let dur = m.attr("duration").and_then(parse_time).unwrap_or(0.0);
             let name = m.attr("value").unwrap_or("").to_string();
-            self.markers.push(CutMarker { at: base + at, end: (dur > self.frame * 1.5).then(|| base + at + dur), name });
+            self.markers.push(CutMarker { at: base + at, end: (dur > self.frame * 1.5).then_some(base + at + dur), name });
         }
         if el.children.iter().any(|c| c.attr("lane").is_some() || c.name == "spine") {
             // Anchored items: each in its own lane (connected clips are not a storyline: no transitions).

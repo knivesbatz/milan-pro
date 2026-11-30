@@ -161,6 +161,7 @@ fn ff() -> String {
 /// A Track's or Stack's children.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "OTIO_SCHEMA")]
+#[allow(clippy::large_enum_variant)] // parsed once per import
 pub enum Child {
     #[serde(rename = "Clip.2", alias = "Clip.1")]
     Clip(ClipNode),

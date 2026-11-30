@@ -959,6 +959,7 @@ mod tests {
 
     /// A3 acceptance: iterate visits every pixel of the area once, with the input pixel at the same place.
     #[test]
+    #[allow(clippy::identity_op)] // the expected sum written out
     fn iterate8_visits_every_pixel_once() {
         let (_a, mut src) = test_world(7, 5, |x, y| Pixel { alpha: 255, red: (x * 10 + y) as u8, ..Default::default() });
         let (_b, mut dst) = test_world(7, 5, |_, _| Pixel::default());

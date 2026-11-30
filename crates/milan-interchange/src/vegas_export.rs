@@ -709,7 +709,7 @@ pub(crate) mod tests {
         let crop = c.fx.iter().find(|f| f.plugin == "milan.fx.crop").unwrap();
         let at0 = |k: &str| crop.params[k].keys[0].v;
         assert!((at0("left") - 0.5).abs() < 1e-6 && (at0("top") - 0.5).abs() < 1e-6 && at0("right").abs() < 1e-6 && at0("bottom").abs() < 1e-6);
-        assert_eq!(c.group.is_some(), true);
+        assert!(c.group.is_some());
         // The generated event.
         let g = q.media_pool.iter().find(|m| Some(&m.id) == v.clips[1].media_id.as_ref()).unwrap();
         assert_eq!(

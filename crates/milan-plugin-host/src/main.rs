@@ -40,8 +40,7 @@ fn main() {
     let mut aexm: Option<aex::Module> = None;
     // Audio blocks travel in shared memory Milan names with each request (mapped once per name).
     let mut shm: Option<(String, host::Shm)> = None;
-    loop {
-        let Ok(req) = proto::read_msg::<Req>(&mut pipe) else { break };
+    while let Ok(req) = proto::read_msg::<Req>(&mut pipe) {
         let reply = match req {
             // A VST3 or CLAP module by its extension; anything else is an OFX binary.
             Req::Load { binary } => match binary.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {

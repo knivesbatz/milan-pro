@@ -718,7 +718,7 @@ fn vegas15_compat_report() {
     client::DESCRIBE_TIMEOUT_MS.store(10_000, Ordering::Relaxed);
     client::RENDER_TIMEOUT_MS.store(20_000, Ordering::Relaxed);
     let started = std::time::Instant::now();
-    let cache = scan::scan(&[dir.clone()], &ScanCache::default(), true, &scan::describe_binary);
+    let cache = scan::scan(std::slice::from_ref(&dir), &ScanCache::default(), true, &scan::describe_binary);
     set_registry(&cache, &OfxPrefs::default());
     let describe_ms = started.elapsed().as_millis();
     let (w, h) = (96usize, 54usize);

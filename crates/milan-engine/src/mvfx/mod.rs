@@ -153,6 +153,7 @@ pub enum Src {
 
 /// One step of a plug-in's recipe. The last step's picture is the result; every picture is the inputs' size.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // a few steps per FX evaluation, never stored in bulk; boxing buys nothing
 pub enum Step {
     /// Kernel `entry` (`fs_<entry>` in the WGSL) over A, reading B too.
     K { entry: &'static str, m: pm::M, data: Vec<u32>, a: Src, b: Src },

@@ -47,8 +47,7 @@ pub fn recipe(e: &FxEval, w: usize, h: usize) -> Option<Vec<Step>> {
         "milan.fx.radial_blur" => {
             const N: usize = 24;
             let ty = e.i("type");
-            let mut m = M::default();
-            m.i = [ty as i32, N as i32, 0, 0];
+            let mut m = M { i: [ty as i32, N as i32, 0, 0], ..M::default() };
             let s = e.f("strength");
             m.f[0] = [e.f("x") * wf, e.f("y") * hf, if ty == 1 { s * 0.08 * hf } else { s * 0.5 }, 0.0];
             one("radial_blur", m, pm::fwords(&radial_data(ty, N)))

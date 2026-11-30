@@ -1205,7 +1205,7 @@ mod tests {
         assert_eq!(target(&g, &rows, &[], &p, &sel, pos2(500.0, 3.0), on), Some(Target::EnvLine(v1, EnvKind::CompositeLevel, 50.0, 0)));
         // R4a: an event's Velocity envelope (100% sits mid-lane, y 24) is hit on the event, by the event's id.
         p.timeline.video_tracks[0].envelopes.clear();
-        edit::toggle_velocity(&mut p, &[id.clone()]);
+        edit::toggle_velocity(&mut p, std::slice::from_ref(&id));
         assert_eq!(target(&g, &rows, &[], &p, &sel, pos2(40.0, 24.0), on), Some(Target::EnvLine(id.clone(), EnvKind::Velocity, 4.0, 0)));
         assert_eq!(target(&g, &rows, &[], &p, &sel, pos2(20.5, 24.0), on), Some(Target::EnvPoint(id, EnvKind::Velocity, 0)));
     }

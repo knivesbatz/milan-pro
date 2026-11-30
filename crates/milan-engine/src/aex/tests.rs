@@ -47,7 +47,7 @@ fn scan_is_off_by_default() {
     // A scan with the feature off lists no AE-format file even in a searched folder.
     let d = temp("off");
     std::fs::write(d.join("x.aex"), pipl::tests_support::fake_dll(&[effect("X", "VEND X", 0)])).unwrap();
-    let c = scan::scan_all(&[d.clone()], &folders(&off), &ScanCache::default(), false, &scan::describe_binary);
+    let c = scan::scan_all(std::slice::from_ref(&d), &folders(&off), &ScanCache::default(), false, &scan::describe_binary);
     assert!(c.binaries.is_empty());
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -95,7 +95,7 @@ fn adobe_match_names_are_blocked() {
     std::fs::write(d.join("x86.aex"), pipl::tests_support::fake_dll_for(0x14c, &[effect("Old", "VEND Old", 0)])).unwrap();
     std::fs::write(d.join("junk.aex"), b"MZ not really").unwrap();
     // Classification only: nothing is loaded (`read_static`).
-    let cache = scan::scan_all(&[], &[d.clone()], &ScanCache::default(), false, &|p| read_static(p));
+    let cache = scan::scan_all(&[], std::slice::from_ref(&d), &ScanCache::default(), false, &|p| read_static(p));
     let prefs = ofx::OfxPrefs { disabled: ["aex:ADBE Blur".to_string()].into(), ..Default::default() };
     ofx::set_registry(&cache, &prefs);
     let es: Vec<ofx::Entry> = ofx::entries().into_iter().filter(|e| e.kind == KIND && e.binary.starts_with(&d)).collect();

@@ -731,6 +731,6 @@ mod tests {
         let k = Show::Events.cols().iter().position(|c| *c == Col::Length).unwrap();
         r.sort_by(|x, y| x.cells[k].1.cmp(&y.cells[k].1));
         assert_eq!(r.iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [Item::Event(b.clone()), Item::Event(a.clone())]);
-        assert_eq!(rows(&p, &[a.clone()], Show::SelectedEvents).len(), 1);
+        assert_eq!(rows(&p, std::slice::from_ref(&a), Show::SelectedEvents).len(), 1);
     }
 }

@@ -425,7 +425,7 @@ impl GpuCompositor {
             } else {
                 let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                 for px in bytemuck::cast_slice::<u8, [u16; 4]>(&line[..w * 8]) {
-                    let [r, g, b, a] = px.map(|v| f32::from(half(v)));
+                    let [r, g, b, a] = px.map(half);
                     pixels.push(Rgba8::from_rgba_premultiplied(
                         to8(crate::vfx::to_srgb(r)),
                         to8(crate::vfx::to_srgb(g)),

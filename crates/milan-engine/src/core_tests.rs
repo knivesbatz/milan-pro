@@ -133,14 +133,14 @@ mod edit {
         let id = e.id.clone();
         e.envelopes.clear();
         p.timeline.video_tracks[0].clips.push(e);
-        assert!(freeze_frame(&mut p, &[id.clone()], 12.0));
+        assert!(freeze_frame(&mut p, std::slice::from_ref(&id), 12.0));
         let e = p.clip(&id).unwrap();
         assert_eq!([src_time(e, 11.0), src_time(e, 12.0), src_time(e, 13.0), src_time(e, 15.9)], [2.0, 3.0, 3.0, 3.0]);
         let fps = 30.0;
         let frame = |p: &Project, t: f64| crate::plan::frame_at(src_time(p.clip(&id).unwrap(), t), fps);
         assert!((360..480).all(|n| frame(&p, n as f64 / fps) == 90), "frame 90 (3 s) holds");
         // A second freeze earlier keeps the speed before it and holds from there on (the first freeze point stays).
-        assert!(freeze_frame(&mut p, &[id.clone()], 11.0) && src_time(p.clip(&id).unwrap(), 14.0) == 2.0);
+        assert!(freeze_frame(&mut p, std::slice::from_ref(&id), 11.0) && src_time(p.clip(&id).unwrap(), 14.0) == 2.0);
         // Trim the start 1 s later and split: the frames stay where they were on the timeline.
         let before = p.clip(&id).unwrap().clone();
         let mut t = before.clone();
@@ -152,8 +152,8 @@ mod edit {
         assert!([10.0, 10.25].iter().all(|&x| (src_time(&a, x) - src_time(&before, x)).abs() < 1e-9));
         assert!([10.5, 10.75, 11.0, 14.0].iter().all(|&x| (src_time(&b, x) - src_time(&before, x)).abs() < 1e-9));
         // Remove: Insert/Remove Envelope › Velocity toggles.
-        assert!(toggle_velocity(&mut p, &[id.clone()]) && crate::velocity::of(p.clip(&id).unwrap()).is_none());
-        assert!(toggle_velocity(&mut p, &[id.clone()]) && p.clip(&id).unwrap().envelopes[0].points.keys[0].v == 1.0);
+        assert!(toggle_velocity(&mut p, std::slice::from_ref(&id)) && crate::velocity::of(p.clip(&id).unwrap()).is_none());
+        assert!(toggle_velocity(&mut p, std::slice::from_ref(&id)) && p.clip(&id).unwrap().envelopes[0].points.keys[0].v == 1.0);
     }
 
     #[test]

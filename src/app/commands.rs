@@ -1259,7 +1259,13 @@ impl MeridianApp {
                         return None;
                     }
                     let ids = vec![o.id.clone()];
-                    let ops = edit::trim_ripple(&before, o, &p.timeline.tracks(cr.is_video)[cr.track_idx].clips[cr.clip_idx], &ids, &[tr.id.clone()]);
+                    let ops = edit::trim_ripple(
+                        &before,
+                        o,
+                        &p.timeline.tracks(cr.is_video)[cr.track_idx].clips[cr.clip_idx],
+                        &ids,
+                        std::slice::from_ref(&tr.id),
+                    );
                     if let Some(m) = mode {
                         edit::ripple_all(p, &ops, m);
                     }

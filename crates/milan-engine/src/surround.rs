@@ -116,6 +116,7 @@ fn one_d(pt: PanType, p: f32) -> (f32, f32) {
 /// law along y; the centre speaker takes the mono sum, fading out as the point leaves the middle. Speakers switched
 /// off take nothing; with `lfe` the whole track goes to the LFE channel alone (the mono sum at 0 dB). Smoothness pulls
 /// the point towards the middle of the room (at 1 nothing pans).
+#[allow(clippy::needless_range_loop)] // the channel index addresses several buffers in step
 pub fn pan_matrix(pt: PanType, sp: &SurroundPan, x_trim: f32, ch: usize) -> [[f32; MAX]; 2] {
     let mut g = [[0.0f32; MAX]; 2];
     let ch = ch.min(MAX);

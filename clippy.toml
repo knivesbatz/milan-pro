@@ -1,0 +1,10 @@
+# R51: `cargo clippy --workspace --all-targets -- -D warnings` (CI). The MSRV comes from `rust-version` in Cargo.toml
+# (1.85), so clippy suggests nothing newer (no let chains, no std APIs stabilised since).
+
+# The engine's entry points take the settings VEGAS has, one argument each (a render's range, size, quality,
+# template, ...), rather than option structs made for one caller; ten is the most any of them takes.
+too-many-arguments-threshold = 10
+
+# Channel payloads, caches and callbacks spell their types out where they are declared (a tuple of what a worker
+# thread sends, a map of decoded pictures); a type alias for each single use would only move the type away.
+type-complexity-threshold = 500
