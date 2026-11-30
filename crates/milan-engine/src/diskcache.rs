@@ -42,8 +42,10 @@ pub struct DiskCache {
 }
 
 /// FNV-1a of a frame's identity, stable across builds (`DefaultHasher` is not).
-pub fn key(media: &str, sf: i64, w: u32, h: u32, scaler: &str, proxy: bool, grid: u64) -> u64 {
-    let s = format!("{media}\n{sf}\n{w}x{h}\n{scaler}\n{proxy}\n{grid}");
+/// `look` is how the file is decoded (`MediaRef::look`): another deinterlace or view transform is another frame.
+#[allow(clippy::too_many_arguments)] // a frame's identity, one part each
+pub fn key(media: &str, sf: i64, w: u32, h: u32, scaler: &str, proxy: bool, grid: u64, look: u64) -> u64 {
+    let s = format!("{media}\n{sf}\n{w}x{h}\n{scaler}\n{proxy}\n{grid}\n{look:x}");
     s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
@@ -234,7 +236,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let frame = 8 + 16 * 16 * 4; // bytes of a 16x16 frame
         let mut c = DiskCache::open(dir.clone(), frame * 3);
-        let keys: Vec<u64> = (0..5).map(|i| key("m.mp4", i, 16, 16, "bilinear", false, 0)).collect();
+        let keys: Vec<u64> = (0..5).map(|i| key("m.mp4", i, 16, 16, "bilinear", false, 0, 0)).collect();
         assert!(keys.iter().all(|k| keys.iter().filter(|x| *x == k).count() == 1), "distinct keys");
         for (i, k) in keys.iter().enumerate().take(3) {
             c.put(*k, img(16, 16, i as u8 * 50));

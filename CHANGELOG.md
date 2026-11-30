@@ -40,6 +40,9 @@ the minor number for feature releases, the patch number for fixes.
   undone (Save became Save As again).
 - Recover Projects no longer offers an autosave left by an earlier session that was closed with Don't Save (edits the
   user threw away) when a later session of the same project crashes before its first autosave.
+- Video preview: changing Project Properties › Deinterlace method or Color management, or a file's colour matrix,
+  shows at once (the preview kept decoded frames, running decoders and disk-cached frames made the old way, unlike the
+  render).
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

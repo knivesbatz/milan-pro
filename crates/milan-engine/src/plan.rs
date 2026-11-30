@@ -61,6 +61,14 @@ impl MediaRef {
     pub fn proxy_for(&self, q: Quality) -> Option<&Path> {
         self.proxy.as_deref().filter(|_| matches!(q, Quality::Draft | Quality::Preview))
     }
+
+    /// How the file is decoded besides its id (the file, deinterlace filter, view transform, colour matrix and input
+    /// options), which change in an 8-bit project without the id: decoders and cached frames are told apart by it.
+    /// FNV-1a, stable across builds (the disk cache keeps it).
+    pub fn look(&self) -> u64 {
+        let s = format!("{}\n{}\n{}\n{:?}\n{}", self.path.display(), self.deint, self.pre, self.matrix, self.input.join(" "));
+        s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+    }
 }
 
 #[derive(Debug, Clone)]
