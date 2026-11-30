@@ -241,10 +241,11 @@ pub fn of_chain(chain: &[Fx], name: &str, t: f64) -> Package {
     Package { name: name.into(), desc: String::new(), fx, builtin: false }
 }
 
-/// A package's chooser tile: its chain on the sample picture.
+/// A package's chooser tile as the UI thread draws it: its chain on the sample picture, hosted FX (OFX) left out. The
+/// whole chain renders in the background (`thumbs::hosted`, with `instantiate`'s chain) and replaces it.
 pub fn thumb(p: &Package) -> crate::Rgba8Image {
     let mut img = crate::thumbs::sample();
-    for f in instantiate(p) {
+    for f in instantiate(p).into_iter().filter(|f| !crate::ofx::is_hosted(&f.plugin)) {
         if let Some(mut e) = plugins::eval(&f, 0.0) {
             super::frame_vals(&mut e, 0.0, 30.0);
             crate::vfx::apply(&mut img, &e, 1);

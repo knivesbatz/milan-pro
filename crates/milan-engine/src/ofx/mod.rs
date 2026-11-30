@@ -43,6 +43,8 @@ pub struct Plugin {
     pub depth: Depth,
     /// Where each OFX parameter's controls are in `info.params` (one; two or three for a 2D or 3D value).
     specs: HashMap<String, Vec<usize>>,
+    /// The binary's size and modification time as scanned: a rebuilt plug-in's chooser tiles render again.
+    stamp: (u64, u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -205,7 +207,8 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 for (i, s) in info.params.iter().enumerate() {
                     specs.entry(param_of(d, s.key).to_string()).or_default().push(i);
                 }
-                r.usable.insert(id.clone(), Arc::new(Plugin { info, binary: b.path.clone(), desc: d.clone(), depth, specs }));
+                r.usable
+                    .insert(id.clone(), Arc::new(Plugin { info, binary: b.path.clone(), desc: d.clone(), depth, specs, stamp: (b.size, b.mtime) }));
             }
             let name = if d.label.is_empty() { d.id.clone() } else { d.label.clone() };
             let kind = match kind_of(d) {
@@ -1190,20 +1193,74 @@ fn render<F: Frame>(p: &Plugin, r: Render, img: &mut F, second: Option<&F>, sour
 /// shared memory after the output (8-bit pictures, converted to the plug-in's depth as they are written).
 fn render_with<F: Frame>(
     p: &Plugin,
-    mut r: Render,
+    r: Render,
     img: &mut F,
     second: Option<&F>,
     source: bool,
     fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>,
 ) -> Result<(), String> {
+    let instance = r.instance.clone();
+    let o = exchange(p, r, img, second, source, fetch)?;
+    absorb(p, &instance, o, false);
+    Ok(())
+}
+
+/// What the identity of plug-in `id`'s chooser tiles depends on: its version and its binary as scanned (None when it
+/// does not run: not found, turned off, unsupported).
+pub fn thumb_identity(id: &str) -> Option<String> {
+    let p = find(id)?;
+    Some(format!("{}.{} {} {}", p.desc.major, p.desc.minor, p.stamp.0, p.stamp.1))
+}
+
+/// A chooser tile (`thumbs::hosted`, on its own thread): video FX `e` on `a`, transition `e` from `a` to `b` at `x`, or
+/// generator `e` at `a`'s size. A failure is returned and nothing else: a tile neither bypasses the plug-in nor puts
+/// a message in the status bar, and what the plug-in says or sets of itself is not taken in (the instance is the
+/// tiles' own). The host's render watchdog applies as for any frame.
+pub fn thumb(kind: PluginKind, e: &FxEval, a: &Rgba8Image, b: Option<&Rgba8Image>, x: f32) -> Result<Rgba8Image, String> {
+    let p = find(e.id).filter(|p| p.info.kind == kind).ok_or("the plug-in does not run")?;
+    if let Some(why) = failure(e.id) {
+        return Err(why);
+    }
+    let mut r = request(&p, e, a.size);
+    let none = &mut |_: i32, _: f64| -> Option<Arc<Rgba8Image>> { None };
+    match kind {
+        PluginKind::VideoFx => {
+            let mut out = a.clone();
+            exchange(&p, r, &mut out, None, true, none)?;
+            Ok(out)
+        }
+        PluginKind::Transition => {
+            let b = b.filter(|b| b.size == a.size).ok_or("no second picture")?;
+            r.params.push(("Transition".into(), PVal::N(vec![x.clamp(0.0, 1.0) as f64])));
+            let mut out = a.clone();
+            exchange(&p, r, &mut out, Some(b), true, none)?;
+            Ok(out)
+        }
+        PluginKind::Generator => {
+            let mut out = Rgba8Image::new(a.size, Rgba8::TRANSPARENT);
+            exchange(&p, r, &mut out, None, false, none)?;
+            Ok(out)
+        }
+        _ => Err("no tile for this kind".into()),
+    }
+}
+
+/// One frame through `p`'s host (`render_with`), and what the plug-in replied besides the picture.
+fn exchange<F: Frame>(
+    p: &Plugin,
+    mut r: Render,
+    img: &mut F,
+    second: Option<&F>,
+    source: bool,
+    fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>,
+) -> Result<Outcome, String> {
     let depth = r.depth;
     let n = img.dims()[0] * img.dims()[1] * bpp(depth);
     r.inputs = source as u32 + second.is_some() as u32;
     let out = r.inputs as usize * n;
-    let instance = r.instance.clone();
     let aex = p.desc.aex.is_some();
     let size = img.dims();
-    let o = with_host(&p.binary, |conn| {
+    with_host(&p.binary, |conn| {
         // A4: an AE-format instance this host has not run yet gets its saved sequence data.
         if aex && !conn.sent.contains(&r.instance) {
             r.blob = super::aex::blob_for(&r.instance);
@@ -1240,9 +1297,7 @@ fn render_with<F: Frame>(
             img.take_rows(&conn.shm.as_mut().expect("made").bytes()[out..out + n], depth);
         }
         Ok(reply)
-    })?;
-    absorb(p, &instance, o, false);
-    Ok(())
+    })
 }
 
 /// A button's action (or "" to make the instance) in `p`'s host, with no time limit: `busy` names it meanwhile.

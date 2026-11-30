@@ -390,7 +390,7 @@ fn layout_follows_pages_groups_and_state() {
     let mut d = desc();
     d.params[0].children = vec!["tint".into(), "grp".into(), "nope".into()];
     d.params.push(ParamDesc { children: vec!["flag".into()], ..param("page2", "Page", &[]) });
-    let mut p = Plugin { info: leak_info(&d), binary: PathBuf::new(), desc: d.clone(), depth: Depth::Float, specs: HashMap::new() };
+    let mut p = Plugin { info: leak_info(&d), binary: PathBuf::new(), desc: d.clone(), depth: Depth::Float, specs: HashMap::new(), stamp: (0, 0) };
     for (i, s) in p.info.params.iter().enumerate() {
         p.specs.entry(param_of(&d, s.key).to_string()).or_default().push(i);
     }
@@ -458,8 +458,10 @@ fn layout_follows_pages_groups_and_state() {
     let id = info.id;
     {
         let mut r = Registry::default();
-        r.usable
-            .insert(id.to_string(), Arc::new(Plugin { info, binary: PathBuf::new(), desc: c.clone(), depth: Depth::Float, specs: HashMap::new() }));
+        r.usable.insert(
+            id.to_string(),
+            Arc::new(Plugin { info, binary: PathBuf::new(), desc: c.clone(), depth: Depth::Float, specs: HashMap::new(), stamp: (0, 0) }),
+        );
         install(r);
     }
     let fx = plugins::new_fx(info, None);

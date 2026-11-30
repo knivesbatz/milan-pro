@@ -1,4 +1,7 @@
-//! Chooser thumbnails: a preset rendered on a procedural sample picture (100 x 60).
+//! Chooser thumbnails: a preset rendered on a procedural sample picture (100 x 60). Built-in plug-ins render here, on
+//! the caller's thread; hosted ones (OFX, AE-format) in the background through the plug-in host (`hosted`).
+pub mod hosted;
+
 use crate::{Rgba8, Rgba8Image};
 use crate::generate::{self, fill};
 use crate::plugins::{FxEval, PluginInfo, PluginKind, Preset, find, preset_eval};
@@ -8,7 +11,8 @@ pub const W: usize = 100;
 pub const H: usize = 60;
 
 /// Sky, sun, ground and a red box.
-/// The sample picture the tiles show (an OFX plug-in's tile shows it as it is: it is never imitated).
+/// The sample picture the tiles show (an OFX plug-in's tile shows it as it is until `hosted` has rendered it: it is
+/// never imitated).
 pub fn sample() -> Rgba8Image {
     fill(W, H, |x, y| {
         let (xf, yf) = (x as f32, y as f32);
@@ -39,9 +43,7 @@ pub fn eval_thumb(kind: PluginKind, e: &FxEval, p: f32) -> Rgba8Image {
         }
         PluginKind::Transition => {
             let a = sample();
-            let mut b = a.clone();
-            vfx::apply(&mut b, &preset_eval(find("milan.fx.invert").expect("built in"), None), 1);
-            transition::mix(e, &a, &b, p, 1)
+            transition::mix(e, &a, &negative(&a), p, 1)
         }
         PluginKind::Generator => generate::render(e, W as u32, H as u32, 0.0),
         // The sample through the compositor, with a radial gradient as its map.
@@ -54,6 +56,13 @@ pub fn eval_thumb(kind: PluginKind, e: &FxEval, p: f32) -> Rgba8Image {
         // Audio FX have no chooser.
         PluginKind::AudioFx => sample(),
     }
+}
+
+/// A transition tile goes from the sample to this, its negative.
+fn negative(a: &Rgba8Image) -> Rgba8Image {
+    let mut b = a.clone();
+    vfx::apply(&mut b, &preset_eval(find("milan.fx.invert").expect("built in"), None), 1);
+    b
 }
 
 #[cfg(test)]

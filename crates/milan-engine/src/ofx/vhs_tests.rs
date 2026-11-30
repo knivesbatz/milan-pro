@@ -339,6 +339,61 @@ fn vhs_plugin_camcorder_package() {
     close_hosts();
 }
 
+/// The choosers' tiles of the plug-in render in the background through the host (`thumbs::hosted`): each preset's
+/// tile differs from the plain sample and from every other, the Camcorder 2003 package's tile has VHS on top of what
+/// the UI thread draws, nothing is reported, and the next run (memory forgotten, as at the next start) reads every
+/// tile from disk without asking the host.
+#[test]
+#[ignore]
+fn vhs_plugin_thumbnails_render_in_the_background_and_cache() {
+    use crate::mvfx::packages;
+    use crate::thumbs::{self, hosted};
+    use std::time::Duration;
+    registered();
+    let _ = take_events();
+    let dir = std::env::temp_dir().join("milan-agent").join("thumbs").join(format!("vhs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    hosted::set_disk(Some(dir.clone()));
+    hosted::forget();
+    let info = plugins::find(VHS).unwrap();
+    let cam = packages::builtins().into_iter().find(|p| p.name == "Camcorder 2003").unwrap();
+    let mut jobs: Vec<hosted::Job> =
+        info.presets.iter().map(|pr| hosted::job(PluginKind::VideoFx, &[plugins::new_fx(info, Some(pr))], 0.35).expect("hosted")).collect();
+    jobs.push(hosted::job(PluginKind::VideoFx, &packages::instantiate(&cam), 0.35).expect("the package has VHS"));
+    let run = |jobs: &[hosted::Job]| -> Vec<Arc<Rgba8Image>> {
+        jobs.iter()
+            .map(|j| match hosted::wait(j, Duration::from_secs(120)) {
+                hosted::State::Ready(img) => img,
+                s => panic!("{s:?}: {:?}", failure(VHS)),
+            })
+            .collect()
+    };
+    let (r0, d0) = hosted::stats();
+    let first = run(&jobs);
+    let (r1, d1) = hosted::stats();
+    assert_eq!((r1 - r0, d1 - d0), (jobs.len() as u64, 0), "rendered through the host");
+    let plain = thumbs::sample();
+    for (i, a) in first.iter().enumerate() {
+        assert_eq!(a.size, [thumbs::W, thumbs::H]);
+        assert!(a.pixels != plain.pixels, "tile {i} is not the plain sample");
+        for (j, b) in first[..i].iter().enumerate() {
+            assert!(a.pixels != b.pixels, "tile {i} differs from tile {j}");
+        }
+    }
+    assert!(first.last().unwrap().pixels != packages::thumb(&cam).pixels, "VHS is on the package's tile");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), jobs.len(), "one file per tile");
+    assert!(failure(VHS).is_none() && take_events().is_empty(), "nothing reported");
+    // The next run: nothing in memory, every tile from disk, the host not asked.
+    close_hosts();
+    hosted::forget();
+    let second = run(&jobs);
+    let (r2, d2) = hosted::stats();
+    assert_eq!((r2 - r1, d2 - d1), (0, jobs.len() as u64), "read from disk");
+    assert!(first.iter().zip(&second).all(|(a, b)| a.pixels == b.pixels));
+    hosted::set_disk(None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Milliseconds per frame through the host at 1080p and at a quarter-size preview (960 x 540), per preset: the
 /// frame's trip through shared memory, the float conversions and the plug-in's own work.
 /// `cargo test --release -p milan-engine -- --ignored --nocapture --test-threads=1 bench_vhs_plugin`
