@@ -38,6 +38,8 @@ the minor number for feature releases, the patch number for fixes.
   relinked to the file under the folders of the same names, not all to the first match.
 - A project from a newer Milan Pro, once saved with Save As, no longer turns read-only again when an earlier edit is
   undone (Save became Save As again).
+- Recover Projects no longer offers an autosave left by an earlier session that was closed with Don't Save (edits the
+  user threw away) when a later session of the same project crashes before its first autosave.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
