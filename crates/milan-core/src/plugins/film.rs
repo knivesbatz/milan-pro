@@ -116,7 +116,7 @@ static PRESETS: [Preset; 48] = {
 
 pub static PLUGINS: &[PluginInfo] = &[PluginInfo {
     id: ID,
-    gpu: None::<GpuPort>,
+    gpu: Some(GpuPort::Film),
     name: "Film Emulation",
     kind: PluginKind::VideoFx,
     group: "Film",

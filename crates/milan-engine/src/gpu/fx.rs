@@ -293,6 +293,7 @@ impl Frame<'_> {
                 out
             }
             GpuPort::Mvfx => self.mvfx(t, e),
+            GpuPort::Film => self.film(t, e),
             port => unreachable!("{port:?} is not a video FX"),
         }
     }

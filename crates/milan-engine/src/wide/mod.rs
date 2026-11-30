@@ -603,7 +603,7 @@ pub fn via8_2(a: &WImage, b: &WImage, p: f32, f: impl FnOnce(&Rgba8Image, &Rgba8
 
 // ---- transfers ----
 
-const VIDEO_GAMMA: f32 = 2.222;
+pub(crate) const VIDEO_GAMMA: f32 = 2.222;
 
 pub fn video_to_lin(v: f32) -> f32 {
     if v >= 0.0 { v.powf(VIDEO_GAMMA) } else { -(-v).powf(VIDEO_GAMMA) }

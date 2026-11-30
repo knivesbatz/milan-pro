@@ -344,12 +344,13 @@ const PINNED: u64 = 0xb822_f2c3_0240_fea1;
 
 // ---- the effect in the engine ----
 
-/// The registry row: 48 presets (Default and one per profile, named as the profile), no GPU port, not named Fotufilm.
+/// The registry row: 48 presets (Default and one per profile, named as the profile), the GPU's own port, not named
+/// Fotufilm.
 #[test]
 fn registry_row() {
     let info = crate::plugins::find(ID).expect("registered");
     assert_eq!(info.name, "Film Emulation");
-    assert!(info.gpu.is_none());
+    assert_eq!(info.gpu, Some(crate::plugins::GpuPort::Film));
     assert_eq!(info.presets.len(), STOCKS.len() + 1);
     assert_eq!(info.presets[0].name, "Default");
     for (p, s) in info.presets[1..].iter().zip(STOCKS.iter()) {

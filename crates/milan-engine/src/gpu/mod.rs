@@ -30,6 +30,7 @@ use crate::plan::{EventPlan, FramePlan, Item, SrcAt, TrackPlan};
 use crate::plugins::FxEval;
 use crate::project::Composite;
 
+pub(crate) mod film;
 pub mod fx;
 pub mod mvfx;
 pub mod wide;
@@ -152,6 +153,11 @@ pub struct GpuCompositor {
     wide_ok: bool,
     wpool: Mutex<Vec<wide::WTex>>,
     wnone: wide::WTex,
+    /// Film Emulation's passes (None: they did not build, and the film runs on the CPU), its planes kept for reuse,
+    /// and the baked tables of the settings used lately.
+    film: Option<film::Pipes>,
+    fpool: Mutex<Vec<wgpu::Buffer>>,
+    ftables: Mutex<Vec<film::Tables>>,
     /// Bound where a pass reads no source / no rows.
     none: Tex,
     no_rows: wgpu::Buffer,
@@ -295,6 +301,16 @@ impl GpuCompositor {
         let wide = wide::Pipes::new(&device);
         let wide_ok = block_on(device.pop_error_scope()).inspect(|e| log::warn!("wgpu: the float compositor's passes did not build: {e}")).is_none();
         let wnone = wide::none(&device);
+        // Film Emulation's passes in a scope of their own too: without them the film runs on the CPU.
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let film_pipes = film::Pipes::new(&device);
+        let film_pipes = match block_on(device.pop_error_scope()) {
+            None => Some(film_pipes),
+            Some(e) => {
+                log::warn!("wgpu: Film Emulation's passes did not build: {e}");
+                None
+            }
+        };
         let none = new_tex(&device, 1, 1, false);
         // Cleared once, so no frame's submission has to zero it.
         {
@@ -329,6 +345,9 @@ impl GpuCompositor {
             wide_ok,
             wpool: Mutex::new(Vec::new()),
             wnone,
+            film: film_pipes,
+            fpool: Mutex::new(Vec::new()),
+            ftables: Mutex::new(Vec::new()),
             none,
             no_rows,
             max,
@@ -475,6 +494,8 @@ impl Compositor for GpuCompositor {
             return None;
         }
         let run = || {
+            // A film the CPU code makes inside this frame runs here too (`film::offload`).
+            let _film = film::scope(self.me.upgrade());
             let enc = self.device.create_command_encoder(&Default::default());
             let mut f = Frame { g: self, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), bilinear, k };
             let out = f.frame(fp, src);
