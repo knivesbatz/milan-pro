@@ -445,6 +445,19 @@ fn flatten(v: &VFx) -> (BTreeMap<String, Keyframes<f32>>, BTreeMap<String, Strin
     (params, text)
 }
 
+/// A Windows-1252 byte (VEGAS's titles' `\ansicpg1252`): Latin-1 but for 0x80..0x9F, where it has the curly quotes,
+/// dashes, the euro sign and the like (its five unassigned bytes stay as they are).
+fn cp1252(b: u8) -> char {
+    const HIGH: [u16; 32] = [
+        0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018,
+        0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
+    ];
+    match b {
+        0x80..=0x9F => char::from_u32(HIGH[(b - 0x80) as usize] as u32).unwrap_or(char::from(b)),
+        _ => char::from(b),
+    }
+}
+
 /// Plain text and the first font of an RTF document (VEGAS's Titles & Text keeps its text as RTF); None for plain
 /// text.
 pub fn rtf_plain(s: &str) -> Option<(String, Option<String>)> {
@@ -490,7 +503,7 @@ pub fn rtf_plain(s: &str) -> Option<(String, Option<String>)> {
                     let hex: String = chars[i + 1..].iter().take(2).collect();
                     if let Ok(b) = u8::from_str_radix(&hex, 16) {
                         if skip_depth.is_none() {
-                            out.push(char::from(b));
+                            out.push(cp1252(b));
                         }
                     }
                     i += 2;
@@ -1283,6 +1296,14 @@ mod tests {
         assert_eq!(rtf_plain(rtf), Some(("Drop Split\nSecond {line}".to_string(), Some("Arial".to_string()))));
         assert_eq!(rtf_plain("plain"), None);
         assert_eq!(rtf_plain("{\\rtf1 x}").unwrap().0, "x");
+    }
+
+    /// `\'xx` is a byte of the document's ANSI code page, Windows-1252 in VEGAS's titles: curly quotes, dashes and the
+    /// euro sign are 0x80..0x9F there, not the C1 control characters Latin-1 has.
+    #[test]
+    fn rtf_hex_escapes_are_windows_1252() {
+        let rtf = "{\\rtf1\\ansi\\ansicpg1252 \\'93Hi\\'94 \\'96 \\'80 \\'e9\\'85}";
+        assert_eq!(rtf_plain(rtf).unwrap().0, "\u{201c}Hi\u{201d} \u{2013} \u{20ac} \u{e9}\u{2026}");
     }
 
     #[test]

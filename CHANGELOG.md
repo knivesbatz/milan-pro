@@ -24,6 +24,8 @@ the minor number for feature releases, the patch number for fixes.
   Cut Pro no longer misplaces or offlines them and Milan Pro reads them back at the right offset.
 - Subtitle export (SRT, WebVTT): a title with an empty line no longer loses the text after it; empty lines are left
   out, since they end a cue in both formats.
+- VEGAS import: curly quotes, dashes, the euro sign and the like in Titles & Text no longer become invisible control
+  characters (their RTF escapes are read as Windows-1252).
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
