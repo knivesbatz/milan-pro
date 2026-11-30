@@ -28,6 +28,8 @@ the minor number for feature releases, the patch number for fixes.
   characters (their RTF escapes are read as Windows-1252).
 - VEGAS export and import: emoji and characters past U+7FFF in Titles & Text are written as RTF's signed UTF-16 units
   (surrogate pairs past U+FFFF) and read back whole, instead of turning into other characters.
+- Save and autosave no longer write a project that cannot be opened again when a time in it is NaN or infinite: the
+  value is repaired as Open would repair it (JSON has no such numbers; they were written as null).
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

@@ -283,7 +283,7 @@ impl Autosave {
         let wake = (interval > 0.0).then(|| Duration::from_secs_f64(interval));
         for project in projects.into_iter().filter(|p| p.modified || force) {
             let Some(path) = autosave_path(&backup_name(project)).filter(|p| Some(p) != project.path.as_ref()) else { continue };
-            let json = match serde_json::to_string_pretty(project) {
+            let json = match project.to_openable_json() {
                 Ok(j) => j,
                 Err(e) => {
                     *self.error.lock().unwrap() = Some(format!("Autosave failed: {e}"));
