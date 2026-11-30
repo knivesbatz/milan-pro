@@ -178,7 +178,7 @@ Every crate states a licence from the permissive list the script accepts (MIT, A
 | foreign-types | 0.5.0 | MIT/Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | foreign-types-macros | 0.2.4 | MIT/Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | foreign-types-shared | 0.3.1 | MIT/Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | futures-io | 0.3.34 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
@@ -420,7 +420,7 @@ Every crate states a licence from the permissive list the script accepts (MIT, A
 | untrusted | 0.9.0 | ISC | crates.io | LICENSE.txt |
 | ureq | 3.5.1 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | ureq-proto | 0.7.1 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE.txt, LICENSE-MIT.txt |
-| url | 2.5.8 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
+| url | 2.5.9 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | urlencoding | 2.1.3 | MIT | crates.io | LICENSE |
 | utf_types | 1.0.0 | Apache-2.0 OR MIT | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | utf8_iter | 1.1.0 | Apache-2.0 OR MIT | crates.io | LICENSE-APACHE, LICENSE-MIT |
