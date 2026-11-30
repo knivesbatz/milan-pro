@@ -34,6 +34,8 @@ the minor number for feature releases, the patch number for fixes.
 - Project Media tags ignore case beyond ASCII: `tag=ÉTÉ` finds "été", and "Été" and "été" typed together are one tag.
 - Project Media: a damaged project whose bins are inside each other in a loop no longer hangs Delete Bin or Move Bin
   until memory runs out.
+- Missing Media › Search Folder: offline files of the same name from different folders (C0001.MP4 from two cards) are
+  relinked to the file under the folders of the same names, not all to the first match.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

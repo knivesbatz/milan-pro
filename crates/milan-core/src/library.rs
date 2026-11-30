@@ -604,15 +604,25 @@ pub fn duplicates(new: &[PathBuf], known: &[Known]) -> Vec<(PathBuf, Known)> {
 }
 
 /// A missing file to look for: its file name and, when known, its size.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wanted {
     pub name: String,
     pub size: Option<u64>,
+    /// Where the file was: of several matches, the one under folders of the same names wins.
+    pub was: PathBuf,
 }
 
 impl Wanted {
     pub fn of(m: &MediaItem) -> Wanted {
-        Wanted { name: m.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: m.file_size }
+        Wanted { name: m.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: m.file_size, was: m.path.clone() }
+    }
+
+    /// How many of the folders `path` is in match those the file was in, from the innermost out (any case).
+    fn folders_in_common(&self, path: &Path) -> usize {
+        let names = |p: &Path| {
+            p.parent().into_iter().flat_map(Path::components).rev().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>()
+        };
+        names(&self.was).iter().zip(names(path)).take_while(|(a, b)| *a == b).count()
     }
 }
 
@@ -645,9 +655,17 @@ pub fn find_in_folder(dir: &Path, wanted: &[Wanted], cancel: &std::sync::atomic:
     for v in found.values_mut() {
         v.sort();
     }
+    // Of the files of the right name and size, the one under the most folders of the same names as before; a file
+    // another item already took only when there is no other.
+    let mut taken: HashSet<PathBuf> = HashSet::new();
     wanted
         .iter()
-        .map(|w| found.get(&w.name.to_lowercase())?.iter().find(|(_, len)| w.size.is_none_or(|s| s == *len)).map(|(p, _)| p.clone()))
+        .map(|w| {
+            let fits = found.get(&w.name.to_lowercase())?.iter().filter(|(_, len)| w.size.is_none_or(|s| s == *len));
+            let best = fits.enumerate().max_by_key(|(k, (p, _))| (!taken.contains(p), w.folders_in_common(p), std::cmp::Reverse(*k)))?.1.0.clone();
+            taken.insert(best.clone());
+            Some(best)
+        })
         .collect()
 }
 
@@ -1014,7 +1032,7 @@ mod tests {
         let mut pool = vec![m.clone()];
         assert!(refresh_missing(&mut pool) && pool[0].offline());
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let found = find_in_folder(&d.join("new"), &[Wanted::of(&m), Wanted { name: "none.wav".into(), size: None }], &stop);
+        let found = find_in_folder(&d.join("new"), &[Wanted::of(&m), Wanted { name: "none.wav".into(), ..Default::default() }], &stop);
         assert_eq!(found, [Some(d.join("new/deep/er/clip.mov")), None]);
         // Without a known size the name alone decides.
         m.file_size = None;
@@ -1024,5 +1042,23 @@ mod tests {
         assert!(relink(&mut p, "m", found[0].as_ref().unwrap()));
         assert!(!p.media_pool[0].offline() && p.media_pool[0].path == d.join("new/deep/er/clip.mov"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Two items of the same name from different card folders (sizes unknown, as for media imported before R45b, or
+    /// equal) relink to the file in the folder of their own name, not both to the first match.
+    #[test]
+    fn same_named_files_relink_by_their_folder() {
+        let d = temp("relink-cards");
+        let mut wanted = Vec::new();
+        for card in ["CardB", "CardA"] {
+            let to = d.join("new").join(card);
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::write(to.join("C0001.MP4"), vec![1u8; 100]).unwrap();
+            let m = MediaItem { id: card.into(), path: d.join("old").join(card).join("C0001.MP4"), ..Default::default() };
+            wanted.push(Wanted::of(&m));
+        }
+        let found = find_in_folder(&d.join("new"), &wanted, &std::sync::atomic::AtomicBool::new(false));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(found, [Some(d.join("new/CardB/C0001.MP4")), Some(d.join("new/CardA/C0001.MP4"))]);
     }
 }
