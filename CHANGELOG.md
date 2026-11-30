@@ -18,6 +18,7 @@ the minor number for feature releases, the patch number for fixes.
   the button is greyed with the reason.
 - Importing an OTIO, FCP7 XML or FCPXML file whose media URL has a `%` before a non-ASCII character no longer crashes
   the import (which then never finished).
+- An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
 
