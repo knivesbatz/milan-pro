@@ -1,0 +1,11 @@
+The three synthetic example stocks in this folder (example-negative-400.json,
+example-reversal-64.json, example-monochrome-100.json) are copied from
+fotufilm-engine (https://github.com/DhaliwalX/fotufilm-engine,
+Sources/FotufilmCore/Stocks/), Copyright 2026 MUAStudio Inc., where they are
+licensed under the Apache License, Version 2.0 as synthetic examples (not among
+the 47 CC BY-SA 4.0 film profiles). Changes: whitespace removed. They are
+worked examples of the profile format, not films anyone shot; Milan Pro's
+Film Emulation tests render with them and falls back to them by id.
+
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+Fotufilm NOTICE: "Fotufilm / https://fotufilm.com / Copyright 2026 MUAStudio Inc."
