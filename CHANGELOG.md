@@ -36,6 +36,8 @@ the minor number for feature releases, the patch number for fixes.
   until memory runs out.
 - Missing Media › Search Folder: offline files of the same name from different folders (C0001.MP4 from two cards) are
   relinked to the file under the folders of the same names, not all to the first match.
+- A project from a newer Milan Pro, once saved with Save As, no longer turns read-only again when an earlier edit is
+  undone (Save became Save As again).
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
