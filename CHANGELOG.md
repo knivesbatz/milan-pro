@@ -7,6 +7,8 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.13.0
+
 ### Added
 - **Drag plug-ins by name:** in the Video FX, Transitions and Media Generators windows, a plug-in's name in the list
   drags straight onto an event, a track header, the Video Preview (video output) or the FX window with its default
