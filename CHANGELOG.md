@@ -7,6 +7,8 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.14.0
+
 ### Added
 - **VHS** (bundled OFX plug-in): NTSC composite and VHS tape emulation, a Rust port of ntscqt (JargeZ/ntscqt, from
   zhuker/ntsc, a rewrite of joncampbell123/composite-video-simulator): every ntscqt parameter (composite preemphasis and
