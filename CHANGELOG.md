@@ -31,6 +31,7 @@ the minor number for feature releases, the patch number for fixes.
 - Save and autosave no longer write a project that cannot be opened again when a time in it is NaN or infinite: the
   value is repaired as Open would repair it (JSON has no such numbers; they were written as null).
 - Project Media: renaming a bin to the same name in another case ("Interviews" to "interviews") no longer adds " 2".
+- Project Media tags ignore case beyond ASCII: `tag=ÉTÉ` finds "été", and "Été" and "été" typed together are one tag.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

@@ -308,7 +308,9 @@ impl Term {
             Field::Name => text_match(&m.name, self),
             Field::Path => text_match(&m.path.to_string_lossy(), self),
             Field::Codec => m.codec.as_deref().is_some_and(|c| text_match(c, self)),
-            Field::Tag => m.tags.iter().any(|t| if self.op == Op::Has { contains_ci(t, &self.lower) } else { t.eq_ignore_ascii_case(&self.value) }),
+            Field::Tag => m.tags.iter().any(|t| {
+                if self.op == Op::Has { contains_ci(t, &self.lower) } else { t.eq_ignore_ascii_case(&self.value) || t.to_lowercase() == self.lower }
+            }),
             Field::Type => self.lower.split(',').map(str::trim).any(|v| {
                 let v = match v {
                     "image" | "images" | "stills" | "picture" => "still",
@@ -492,7 +494,7 @@ pub fn forget_media(project: &mut Project, ids: &HashSet<String>) {
 pub fn set_tags(project: &mut Project, ids: &[String], tags: &[String]) -> bool {
     let mut clean: Vec<String> = Vec::new();
     for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
-        if !clean.iter().any(|c| c.eq_ignore_ascii_case(t)) {
+        if !clean.iter().any(|c| c.eq_ignore_ascii_case(t) || c.to_lowercase() == t.to_lowercase()) {
             clean.push(t.to_string());
         }
     }
@@ -856,6 +858,17 @@ mod tests {
         let b = new_bin(&mut p, "B", None);
         assert!(rename_bin(&mut p, &b, "INTERVIEWS"));
         assert_eq!(bin(&p, &b).unwrap().name, "INTERVIEWS 2");
+    }
+
+    /// Tags ignore case beyond ASCII as the rest of the search does: `tag=ÉTÉ` finds "été", and "Été" and "été" are
+    /// one tag (all_tags already counted them as one).
+    #[test]
+    fn tags_ignore_case_beyond_ascii() {
+        let (mut p, cx) = library();
+        assert!(set_tags(&mut p, &["c".into()], &["Été".into(), "été".into()]));
+        assert_eq!(p.media_pool[2].tags, ["Été"]);
+        assert_eq!(hits(&p, &cx, "tag=ÉTÉ"), ["c"]);
+        assert_eq!(hits(&p, &cx, "tag=été"), ["c"]);
     }
 
     #[test]
