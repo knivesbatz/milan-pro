@@ -7,6 +7,7 @@
 //!
 //! R50: MVFX's rows are here too (`mvfx`), and the plug-ins found on disk are published here by the engine's hosts
 //! (`set_hosted`), so `find` and `catalog` answer for every plug-in in this crate as well.
+pub mod film;
 pub mod mvfx;
 
 use serde::{Deserialize, Serialize};
@@ -891,12 +892,18 @@ pub static PLUGINS: &[PluginInfo] = &[
 
 /// A built-in, (R33a) an enabled OFX plug-in or (R34a) an enabled VST3 or CLAP effect that Milan Pro can run.
 pub fn find(id: &str) -> Option<&'static PluginInfo> {
-    PLUGINS.iter().find(|p| p.id == id).or_else(|| mvfx::find(id)).or_else(|| hosted(Hosted::Ofx).find(id)).or_else(|| hosted(Hosted::Audio).find(id))
+    PLUGINS
+        .iter()
+        .find(|p| p.id == id)
+        .or_else(|| mvfx::find(id))
+        .or_else(|| film::find(id))
+        .or_else(|| hosted(Hosted::Ofx).find(id))
+        .or_else(|| hosted(Hosted::Audio).find(id))
 }
 
-/// Every built-in: the core set, then MVFX's music-video FX and transitions.
+/// Every built-in: the core set, then MVFX's music-video FX and transitions, then Film Emulation.
 pub fn builtins() -> impl Iterator<Item = &'static PluginInfo> {
-    PLUGINS.iter().chain(mvfx::all())
+    PLUGINS.iter().chain(mvfx::all()).chain(film::PLUGINS)
 }
 
 /// The built-ins of `kind`, then the OFX plug-ins found (video FX, transitions and generators) and the VST3 and CLAP

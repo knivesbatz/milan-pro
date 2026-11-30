@@ -7,6 +7,13 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+### Added
+- **Film Emulation:** a spectral film simulation in Video FX > Film, ported from the Fotufilm engine (fotufilm.com):
+  47 film stocks (one preset each) exposed through their spectral sensitivities, developed with their curves, DIR
+  couplers, grain and halation, and printed on Ektacolor Edge paper, Vision 2383 or ETERNA-CP print film, viewed
+  directly, shown as the negative or scanned to Cineon log. Works in 8-bit and float projects; the film profiles ship
+  in the install's `film-profiles` folder under CC BY-SA 4.0.
+
 ### Changed
 - Internal: the code is a Cargo workspace of six crates (core model, engine, interchange, updater, plug-in host, app); the engine builds without the UI (R50).
 - Internal: CI checks formatting (rustfmt), clippy, licences and advisories (cargo-deny), the FFmpeg end-to-end tests

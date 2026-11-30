@@ -67,7 +67,11 @@ pub const FPS: &str = "_fps";
 /// The plug-ins that change with time without a keyframe (grain, flicker, shake, strobe...): the plan gives them
 /// their time, so each frame is its own picture (and frames without them keep one key).
 pub fn temporal(id: &str) -> bool {
-    looks::TEMPORAL.contains(&id) || optics::TEMPORAL.contains(&id) || temporal::TEMPORAL.contains(&id) || trans::TEMPORAL.contains(&id)
+    looks::TEMPORAL.contains(&id)
+        || optics::TEMPORAL.contains(&id)
+        || temporal::TEMPORAL.contains(&id)
+        || trans::TEMPORAL.contains(&id)
+        || crate::film::temporal(id)
 }
 
 /// `plan::evals`: `e` at time `t` (its own time: event-relative for event FX) on an `fps` grid.

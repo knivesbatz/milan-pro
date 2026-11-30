@@ -123,8 +123,44 @@ copyright notices and web addresses in the installer itself stay in place. Milan
 them. Inno Setup is a build tool: none of its source is in this repository, and the generated `Setup.exe` is the only
 part users receive.
 
+### Film Emulation: Fotufilm engine (Apache-2.0), film profiles (CC BY-SA 4.0), xenon spectrum (BSD 3-Clause)
+
+The Film Emulation video FX (`crates/milan-engine/src/film/`) is ported from the Fotufilm engine,
+https://github.com/DhaliwalX/fotufilm-engine (Fotufilm, https://fotufilm.com), Copyright 2026 MUAStudio Inc., licensed
+under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Every ported file says so in its
+header together with what was changed. The engine's NOTICE file reads, in full: "Fotufilm / https://fotufilm.com /
+Copyright 2026 MUAStudio Inc. / Project-authored code is licensed under the Apache License, Version 2.0. The 47 film
+profiles have separate CC BY-SA 4.0 terms; see licenses/FILM-PROFILES.txt. The editor glyphs have separate CC BY-SA 4.0
+terms; see licenses/GLYPHS.txt. Third-party components retain their own licences; see THIRD_PARTY_NOTICES.md. No
+trademark rights are granted." Milan Pro uses none of the glyphs. The measured print-media tables it ports (Kodak
+Ektacolor Edge, Kodak Vision 2383 and Fujifilm ETERNA-CP 3513DI, digitised by that project from the manufacturers'
+datasheets) and its three synthetic example stocks (`crates/milan-engine/src/film/examples/`) are Apache-2.0 there too.
+The CIE colour-matching functions and illuminant D65 are the CIE's open data.
+
+The 47 film profiles are not code: they are data files under the Creative Commons Attribution-ShareAlike 4.0
+International licence (https://creativecommons.org/licenses/by-sa/4.0/), credited to Fotufilm (https://fotufilm.com),
+Copyright 2026 MUAStudio Inc. Milan Pro ships compact adaptations of them (only the fields it renders, numbers rounded
+to 6 significant digits, made by `tools/film-profiles.py`), which stay under CC BY-SA 4.0. They live in
+`crates/milan-engine/assets/film-profiles/` with the full licence (`LICENSE`) and a notice saying what changed
+(`NOTICE.txt`), and the installer puts all three in the `film-profiles` folder beside `MilanPro.exe`. Milan Pro's MIT
+licence does not cover them. Pictures rendered with a profile are not brought under its licence and need no
+attribution.
+
+One table is neither: the filtered xenon projector spectrum (`crates/milan-engine/src/film/xenon.rs`) is transcribed
+from `colour.SDS_LIGHT_SOURCES["Kinoton 75P"]` of the colour-science library, Copyright 2013 Colour Developers, under
+the BSD 3-Clause License, whose notice and disclaimer are reproduced in full in that file. Redistribution and use in
+source and binary forms, with or without modification, are permitted provided that the copyright notice, the three
+conditions and the disclaimer are retained, and the name of the copyright holder and its contributors are not used to
+endorse or promote derived products.
+
+"Fotufilm" and "MUA Studio" are their owners' names; no trademark rights are granted, and Milan Pro's effect is called
+Film Emulation. Film stock and manufacturer names (Kodak, Fujifilm, Ilford, Agfa, Harman, CineStill, Lomography and
+their product names) are the trademarks of their respective owners, used only to identify which profile is which;
+Milan Pro is not affiliated with or endorsed by them, by Fotufilm or by MUAStudio Inc.
+
 ### What the installer ships
 
 `MilanPro.exe` and `milan-plugin-host.exe` (MIT, built from this repository with the crates above), `LICENSE.txt`
 (this project's MIT licence), `THIRD-PARTY-NOTICES.txt` (this file's plain-text form with the licence texts), the FFmpeg programs, DLLs and
-their licence, readme and source files, and the VEGAS export scripts. Nothing else.
+their licence, readme and source files, the VEGAS export scripts, and the Film Emulation film profiles in
+`film-profiles` (CC BY-SA 4.0, with their `LICENSE` and `NOTICE.txt`). Nothing else.

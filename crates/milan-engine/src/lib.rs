@@ -21,6 +21,7 @@ pub mod composite;
 mod core_tests;
 pub mod decode;
 pub mod diskcache;
+pub mod film;
 pub mod fonts;
 #[cfg(test)]
 mod formats_e2e;

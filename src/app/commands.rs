@@ -3002,6 +3002,19 @@ impl MeridianApp {
                 self.dock.open(crate::ui::dock::Panel::VideoFx);
                 self.choosers[1].show_for_harness((what == "video-fx-mvfx").then_some("milan.fx.glow"));
             }
+            // Film Emulation review: the Video FX window on its stock presets, and the FX window with it on the focus event.
+            "video-fx-film" => {
+                self.dock.open(crate::ui::dock::Panel::VideoFx);
+                self.choosers[1].show_for_harness(Some("milan.fx.film"));
+            }
+            "fx-film" => {
+                if let (Some(id), Some(info)) = (self.focus_clip(true), crate::engine::plugins::find("milan.fx.film")) {
+                    let target = edit::FxTarget::Event(id);
+                    edit::add_fx(&mut self.project, &target, crate::engine::plugins::new_fx(info, None));
+                    self.project.modified = false;
+                    self.open_fx(target);
+                }
+            }
             // The chrome review: Media Generators on Titles & Text's presets.
             "generators-titles" => {
                 self.dock.open(crate::ui::dock::Panel::MediaGenerators);

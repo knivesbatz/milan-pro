@@ -1,0 +1,98 @@
+Film profiles of Milan Pro's Film Emulation effect
+==================================================
+
+The 47 film profiles in this folder (*.json) are adapted from the runtime film
+profiles of the Fotufilm engine.
+
+  Original work:   the 47 runtime film profiles in Sources/FotufilmCore/Stocks/
+                   of fotufilm-engine, https://github.com/DhaliwalX/fotufilm-engine
+                   (commit 87a3f46af093a9e6bf76acf21aca83d3b9e2c600; each source
+                   file's SHA-256 matched the project's licenses/FILM-PROFILES.json)
+  Credit:          Fotufilm, https://fotufilm.com
+  Copyright:       Copyright 2026 MUAStudio Inc.
+  Licence:         Creative Commons Attribution-ShareAlike 4.0 International
+                   (CC BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/
+                   The full licence is in LICENSE beside this file.
+
+Changes made for Milan Pro (by the Milan Pro contributors, 2026), with
+tools/film-profiles.py in the Milan Pro source:
+
+  - Only the fields Milan Pro renders from are kept: identification (id, name,
+    subtitle, native gauge and print medium, reference illuminant), the spectral
+    record (layer sensitivities, image-dye and minimum densities), the
+    characteristic curves and their published development (push/pull)
+    conditions, and the coupler, grain, halation and emulsion-diffusion fields.
+    Layered Transport, edge printing, crystal grain population, estimated
+    halation profiles, reciprocity tables and the legacy RGB sensitivity matrix
+    are removed.
+  - Every number is rounded to 6 significant digits.
+  - Nothing is added. Keys keep the original names.
+
+These adapted profiles are licensed under CC BY-SA 4.0, the same licence as the
+originals. They are data files distributed beside Milan Pro; Milan Pro's own
+code is MIT-licensed and is not covered by this licence. As the original notice
+states, using a profile to render a photograph or video does not bring the
+rendered work under the profile licence and needs no attribution on it.
+
+Film stock and manufacturer names (Kodak, Fujifilm, Ilford, Agfa, Harman,
+CineStill, Lomography and their product names) are the trademarks of their
+respective owners. They are used only to identify which simulated film each
+profile describes, as the Fotufilm project uses them. Milan Pro and its Film
+Emulation effect are not affiliated with or endorsed by those owners, by
+Fotufilm or by MUAStudio Inc. "Fotufilm" and "MUA Studio" are names of their
+owners; no trademark rights are granted or claimed.
+
+The profiles:
+
+  acros100.json                Acros 100 II (Fujifilm, B&W negative)
+  aerochrome1443.json          Kodak Aerochrome 1443 (AR-5, RGB infrared proxy)
+  aerocolor2460.json           Aerocolor IV 2460 (Kodak, color negative)
+  agfachrome100.json           Agfachrome RSX II 100 (Agfa, color transparency)
+  agfachrome200.json           Agfachrome RSX II 200 (Agfa, color transparency)
+  agfachrome50.json            Agfachrome RSX II 50 (Agfa, color transparency)
+  astia100f.json               Astia 100F (Fujifilm, color transparency)
+  c200.json                    C200 (Fujifilm, color negative)
+  cinestill400d.json           CineStill 400D (CineStill, daylight negative)
+  cinestill800t.json           CineStill 800T (CineStill, tungsten negative)
+  delta3200.json               Delta 3200 Professional (Ilford, B&W negative)
+  doublex5222.json             Double-X 5222 (Kodak, B&W motion picture)
+  ektachromee100.json          Ektachrome E100 (Kodak, color transparency)
+  ektar100.json                Ektar 100 (Kodak, color negative)
+  eterna500.json               Eterna 500 (Fujifilm, motion picture)
+  eternavivid500.json          Eterna Vivid 500 (Fujifilm, motion picture)
+  f64d.json                    F-64D (Fujifilm, motion picture)
+  fp4plus125.json              FP4 Plus (Ilford, B&W negative)
+  gold200.json                 Gold 200 (Kodak, color negative)
+  hp5plus400.json              HP5 Plus (Ilford, B&W negative)
+  infraredcolor.json           Infrared Color (creative spectral infrared)
+  instaxmini.json              instax mini (Fujifilm, instant color)
+  instaxwide.json              instax wide (Fujifilm, instant color)
+  kodachrome200.json           Kodachrome 200 (Kodak, color transparency)
+  kodachrome25.json            Kodachrome 25 (Kodak, color transparency)
+  kodachrome64.json            Kodachrome 64 (Kodak, color transparency)
+  kodacolor100.json            Kodacolor 100 (Kodak, color negative)
+  lomochromemetropolis.json    LomoChrome Metropolis (Lomography, creative C-41)
+  lomochromepurple.json        LomoChrome Purple (Lomography, creative C-41)
+  lomochrometurquoise.json     LomoChrome Turquoise (Lomography, creative C-41)
+  lomocolor100.json            Color Negative 100 (Lomography, color negative)
+  phoenix200.json              Harman Phoenix 200 (Harman, color negative)
+  portra400.json               Portra 400 (Kodak, color negative)
+  pro160ns.json                PRO 160NS (Fujifilm, color negative)
+  pro400h.json                 PRO 400H (Fujifilm, color negative)
+  provia100f.json              Provia 100F (Fujifilm, color transparency)
+  reala100.json                Reala 100 (Fujifilm, color negative)
+  reala500d.json               Reala 500D (Fujifilm, motion picture)
+  superia200.json              Superia 200 (Fujifilm, color negative)
+  superia400.json              Superia X-TRA 400 (Fujifilm, color negative)
+  tmax100.json                 T-MAX 100 (Kodak, B&W negative)
+  trix400.json                 Tri-X 400 (Kodak, B&W negative)
+  ultramax400.json             UltraMax 400 (Kodak, color negative)
+  velvia50.json                Velvia 50 (Fujifilm, color transparency)
+  verita200d.json              VERITA 200D (Kodak, motion picture)
+  vision250d.json              Vision3 250D (Kodak, motion picture)
+  vision500t.json              Vision3 500T (Kodak, motion picture)
+
+The original profile notice (licenses/FILM-PROFILES.txt in fotufilm-engine)
+also notes that the inferred Layered Transport fields of the originals are
+estimates and that Aerocolor's generic PET optical constants use the CC0
+RefractiveIndex.INFO Zhang dataset; those fields are not in these adapted files.
