@@ -539,7 +539,13 @@ impl FxWindow {
                 ui.horizontal(|ui| {
                     if let Some(p) = aplug::find(&fx.plugin) {
                         let open = aplug::editor_state(&fx.id).is_some();
-                        if p.desc.has_editor {
+                        if p.desc.has_editor && p.desc.format == "clap" {
+                            // A CLAP plug-in can have a GUI, but the plug-in host opens VST3 editors only: greyed, with
+                            // the reason, rather than a button that does nothing.
+                            ui.add_enabled_ui(false, |ui| widgets::push_button(ui, "Show plug-in UI"))
+                                .inner
+                                .on_disabled_hover_text("CLAP editor windows are not supported yet: use the parameters below");
+                        } else if p.desc.has_editor {
                             let label = if open { "Hide plug-in UI" } else { "Show plug-in UI" };
                             if widgets::push_button(ui, label)
                                 .on_hover_text("The plug-in's own window; its changes are written to the project (as automation while recording)")

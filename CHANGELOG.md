@@ -13,6 +13,10 @@ the minor number for feature releases, the patch number for fixes.
   `%LOCALAPPDATA%\MilanPro\thumbs` by plug-in, version, preset and sample; a tile shows the plain sample, with three
   small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
 
+### Fixed
+- The FX window no longer offers "Show plug-in UI" for CLAP plug-ins, whose editors the plug-in host cannot open yet:
+  the button is greyed with the reason.
+
 ## 0.14.0
 
 ### Added
