@@ -296,7 +296,7 @@ fn output(st: &Stock, medium: Medium, viewing: Option<f32>, lights: V3, direct_e
 }
 
 /// fotufilm's SDR highlight shoulder (`ColorScience.highlightShoulder` with a ceiling of 1).
-fn shoulder(x: f32, knee: f32) -> f32 {
+pub(crate) fn shoulder(x: f32, knee: f32) -> f32 {
     if x <= knee {
         return x;
     }
@@ -316,25 +316,11 @@ fn frame_seed(e: &FxEval, s: &Settings) -> u32 {
 pub fn render(input: &[V3], w: usize, h: usize, e: &FxEval, k: usize) -> Option<([Vec<f32>; 3], bool)> {
     let s = Settings::of(e);
     let p = prepare(&s)?;
-    let px_mm = w.min(h).max(1) as f32 / (p.frame_mm * s.coverage);
-    let fr = develop::Frame {
-        w,
-        h,
-        px_mm,
-        gain: s.exposure.clamp(-10.0, 10.0).exp2(),
-        highlights: s.highlights,
-        shadows: s.shadows,
-        saturation: s.saturation,
-        vibrance: s.vibrance,
-        grain: s.grain,
-        grain_size: s.grain_size,
-        seed: frame_seed(e, &s),
-        exposure: &p.exposure,
-        out: &p.out,
-        print_shift: p.print_shift,
-        enlarger_mm: p.enlarger_mm,
-        threads: k.max(1),
-    };
+    let fr = frame(&p, &s, e, w, h, k);
+    // Inside a frame the GPU compositor composes, a piece the CPU code makes runs its film there too (`gpu::film`).
+    if let Some(out) = crate::gpu::film::offload(&p, &fr, input) {
+        return Some((out, p.out.code_values));
+    }
     let mut out = develop::run(&p.dev, &fr, input);
     if p.out.code_values {
         return Some((out, true));
@@ -353,6 +339,29 @@ pub fn render(input: &[V3], w: usize, h: usize, e: &FxEval, k: usize) -> Option<
     Some((out, false))
 }
 
+/// The develop's per-frame settings for a `w` x `h` picture.
+pub(crate) fn frame<'a>(p: &'a Prepared, s: &Settings, e: &FxEval, w: usize, h: usize, k: usize) -> develop::Frame<'a> {
+    let px_mm = w.min(h).max(1) as f32 / (p.frame_mm * s.coverage);
+    develop::Frame {
+        w,
+        h,
+        px_mm,
+        gain: s.exposure.clamp(-10.0, 10.0).exp2(),
+        highlights: s.highlights,
+        shadows: s.shadows,
+        saturation: s.saturation,
+        vibrance: s.vibrance,
+        grain: s.grain,
+        grain_size: s.grain_size,
+        seed: frame_seed(e, s),
+        exposure: &p.exposure,
+        out: &p.out,
+        print_shift: p.print_shift,
+        enlarger_mm: p.enlarger_mm,
+        threads: k.max(1),
+    }
+}
+
 /// `f(y, row)` over the rows of `v` (`w` wide) on up to `k` threads.
 fn par_rows<T: Send>(v: &mut [T], w: usize, k: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     let rows = v.len() / w.max(1);
@@ -368,7 +377,7 @@ fn par_rows<T: Send>(v: &mut [T], w: usize, k: usize, f: impl Fn(usize, &mut [T]
     );
 }
 
-fn missing(id: &str) {
+pub(crate) fn missing(id: &str) {
     static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     if let Ok(mut w) = WARNED.lock() {
         if !w.iter().any(|x| x == id) {
@@ -385,19 +394,22 @@ pub fn apply(img: &mut Rgba8Image, e: &FxEval, k: usize) {
         return;
     }
     let decode: [f32; 256] = std::array::from_fn(|v| crate::wide::video_to_lin(v as f32 / 255.0));
-    let mut input = vec![[0.0f32; 3]; w * h];
+    let mut input = INPUTS.take(w * h);
     let px = &img.pixels;
     par_rows(&mut input, w, k, |y, row| {
         for (x, v) in row.iter_mut().enumerate() {
             let [r, g, b, a] = px[y * w + x].to_array();
             if a == 0 {
+                *v = [0.0; 3];
                 continue;
             }
             let un = |c: u8| if a == 255 { decode[c as usize] } else { crate::wide::video_to_lin((c as f32 / a as f32).min(1.0)) };
             *v = spectral::mul(&spectral::SRGB_TO_2020, [un(r), un(g), un(b)]);
         }
     });
-    let Some((out, code)) = render(&input, w, h, e, k) else {
+    let rendered = render(&input, w, h, e, k);
+    INPUTS.give([input]);
+    let Some((out, code)) = rendered else {
         missing(Settings::of(e).stock);
         return;
     };
@@ -415,6 +427,7 @@ pub fn apply(img: &mut Rgba8Image, e: &FxEval, k: usize) {
             *p = Rgba8::from_rgba_premultiplied(q(out[0][i]), q(out[1][i]), q(out[2][i]), a);
         }
     });
+    develop::PLANES.give(out);
 }
 
 /// The effect on a float picture in working space `wk` (premultiplied).
@@ -425,18 +438,22 @@ pub fn apply_wide(img: &mut crate::wide::WImage, e: &FxEval, wk: &crate::wide::W
         return;
     }
     let to2020 = conv(wk.prim, Prim::Rec2020);
-    let mut input = vec![[0.0f32; 3]; w * h];
+    let mut input = INPUTS.take(w * h);
     let px = &img.px;
     par_rows(&mut input, w, k, |y, row| {
         for (x, v) in row.iter_mut().enumerate() {
             let p = px[y * w + x];
-            if p[3] > 0.0 {
+            *v = if p[3] > 0.0 {
                 let lin = [p[0], p[1], p[2]].map(|c| wk.decode(c / p[3]));
-                *v = to2020.map_or(lin, |m| mul(m, lin));
-            }
+                to2020.map_or(lin, |m| mul(m, lin))
+            } else {
+                [0.0; 3]
+            };
         }
     });
-    let Some((out, code)) = render(&input, w, h, e, k) else {
+    let rendered = render(&input, w, h, e, k);
+    INPUTS.give([input]);
+    let Some((out, code)) = rendered else {
         missing(Settings::of(e).stock);
         return;
     };
@@ -453,4 +470,8 @@ pub fn apply_wide(img: &mut crate::wide::WImage, e: &FxEval, wk: &crate::wide::W
             *p = [c[0] * a, c[1] * a, c[2] * a, a];
         }
     });
+    develop::PLANES.give(out);
 }
+
+/// The effect's scene-light pictures, kept between frames as the develop's planes are (`develop::Kept`).
+static INPUTS: develop::Kept<V3> = develop::Kept::new();

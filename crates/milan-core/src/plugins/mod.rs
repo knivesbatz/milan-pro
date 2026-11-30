@@ -93,6 +93,8 @@ pub enum GpuPort {
     Noise,
     /// MVFX: a recipe of kernels (`engine/mvfx`, `engine/gpu/mvfx.rs`).
     Mvfx,
+    /// Film Emulation: its develop and print passes (`engine/gpu/film.rs`).
+    Film,
 }
 
 #[derive(Debug)]

@@ -28,6 +28,10 @@ const T_MAX: f32 = 8.0;
 const T_N: usize = 8192;
 
 impl Table {
+    /// The tabulated densities (`T_N` of them over log exposure -8..8), for the GPU's copy (`gpu::film`).
+    pub fn values(&self) -> &[f32] {
+        &self.v
+    }
     pub fn of(c: &Curve) -> Table {
         Table { v: (0..T_N).map(|i| c.density(T_MIN + (T_MAX - T_MIN) * i as f32 / (T_N - 1) as f32)).collect() }
     }
@@ -238,9 +242,59 @@ pub fn par_planes<const P: usize>(planes: &mut [Vec<f32>; P], w: usize, h: usize
     });
 }
 
+// ---- planes kept between frames ----
+
+/// Buffers a frame has finished with, kept for the next (`take`, `give`). A 1080p frame of the film works through some
+/// forty planes of 8 MB, and a fresh one costs its page faults, which Windows serves one at a time however many threads
+/// write: they were about half of a frame's time on 16 threads before the planes were kept.
+pub(crate) struct Kept<T>(std::sync::Mutex<Vec<Vec<T>>>);
+
+/// At most this many bytes kept in each.
+const KEPT_BYTES: usize = 256 << 20;
+
+impl<T: Clone + Default> Kept<T> {
+    pub(crate) const fn new() -> Self {
+        Kept(std::sync::Mutex::new(Vec::new()))
+    }
+
+    /// `n` values whose contents are unspecified (a kept buffer's): the caller writes every one.
+    pub(crate) fn take(&self, n: usize) -> Vec<T> {
+        let kept = self.0.lock().ok().and_then(|mut p| p.iter().position(|v| v.len() == n).map(|i| p.swap_remove(i)));
+        kept.unwrap_or_else(|| vec![T::default(); n])
+    }
+
+    /// Buffers back for later frames (the oldest dropped past `KEPT_BYTES`).
+    pub(crate) fn give(&self, bufs: impl IntoIterator<Item = Vec<T>>) {
+        let Ok(mut p) = self.0.lock() else { return };
+        p.extend(bufs.into_iter().filter(|v| !v.is_empty()));
+        let size = std::mem::size_of::<T>().max(1);
+        let mut total: usize = p.iter().map(|v| v.len() * size).sum();
+        while total > KEPT_BYTES && !p.is_empty() {
+            total -= p.remove(0).len() * size;
+        }
+    }
+}
+
+/// The develop's planes.
+pub(crate) static PLANES: Kept<f32> = Kept::new();
+
+fn plane(n: usize) -> Vec<f32> {
+    PLANES.take(n)
+}
+
+fn recycle(planes: impl IntoIterator<Item = Vec<f32>>) {
+    PLANES.give(planes)
+}
+
+/// The three planes of a blur's result.
+fn three(v: Vec<Vec<f32>>) -> [Vec<f32>; 3] {
+    let mut it = v.into_iter();
+    std::array::from_fn(|_| it.next().unwrap_or_default())
+}
+
 /// The Gaussian's taps for `sigma`, or None where it is the identity to float precision (no radius, or an outer tap
 /// under a millionth of the centre: fotufilm's floor sigma of 0.151 px lays such a kernel).
-fn taps(sigma: f32) -> Option<Vec<f32>> {
+pub(crate) fn taps(sigma: f32) -> Option<Vec<f32>> {
     let r = radius(sigma);
     let t: Vec<f32> = (0..=r).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
     (r > 0 && t[1] >= 1e-6).then_some(t)
@@ -276,7 +330,7 @@ fn gauss_planes(src: &[&[f32]], sigmas: &[f32], w: usize, h: usize, k: usize) ->
     let weight_at = |t: &[f32], x: usize, n: usize| -> f32 {
         t.iter().enumerate().map(|(i, v)| if i == 0 { *v } else { v * ((x + i < n) as u8 + (x >= i) as u8) as f32 }).sum()
     };
-    let mut tmp: Vec<Vec<f32>> = src.iter().map(|_| vec![0.0f32; w * h]).collect();
+    let mut tmp: Vec<Vec<f32>> = src.iter().map(|_| plane(w * h)).collect();
     par_rows_n(&mut tmp, w, h, k, |y, rows| {
         for ((row, s), t) in rows.iter_mut().zip(src).zip(&taps) {
             let s = &s[y * w..(y + 1) * w];
@@ -307,7 +361,7 @@ fn gauss_planes(src: &[&[f32]], sigmas: &[f32], w: usize, h: usize, k: usize) ->
             }
         }
     });
-    let mut out: Vec<Vec<f32>> = src.iter().map(|_| vec![0.0f32; w * h]).collect();
+    let mut out: Vec<Vec<f32>> = src.iter().map(|_| plane(w * h)).collect();
     par_rows_n(&mut out, w, h, k, |y, rows| {
         for ((row, s), t) in rows.iter_mut().zip(&tmp).zip(&taps) {
             let Some(t) = t else {
@@ -327,12 +381,13 @@ fn gauss_planes(src: &[&[f32]], sigmas: &[f32], w: usize, h: usize, k: usize) ->
             row.iter_mut().for_each(|v| *v *= inv);
         }
     });
+    recycle(tmp);
     out
 }
 
 /// The decimation fotufilm blurs a wide Gaussian on: the largest power of two keeping its sigma at a sample or more
 /// (`gaussian_grid_stride`).
-fn stride_for(sigma: f32, w: usize, h: usize) -> usize {
+pub(crate) fn stride_for(sigma: f32, w: usize, h: usize) -> usize {
     let mut s = 1usize;
     while sigma / (s * 2) as f32 >= 1.0 && s < 64 && (w / (s * 2)).min(h / (s * 2)) >= 4 {
         s *= 2;
@@ -343,6 +398,13 @@ fn stride_for(sigma: f32, w: usize, h: usize) -> usize {
 /// `accs[i] += weights[i] * blur(src[i], sigma)` for every plane: fotufilm's `gaussian` for a narrow kernel and its
 /// decimated grid for a wide one (box down by the stride, the Gaussian there, bilinear back up).
 pub fn blur_add_planes(src: &[&[f32]], sigma: f32, weights: &[f32], accs: &mut [Vec<f32>], w: usize, h: usize, k: usize) {
+    blur_into(src, sigma, weights, accs, w, h, k, false)
+}
+
+/// `blur_add_planes`, or with `set` the blur times the weight written over `accs` (as added to zeros: `accs` need not
+/// be cleared first).
+#[allow(clippy::too_many_arguments)]
+fn blur_into(src: &[&[f32]], sigma: f32, weights: &[f32], accs: &mut [Vec<f32>], w: usize, h: usize, k: usize, set: bool) {
     if w == 0 || h == 0 || src.is_empty() {
         return;
     }
@@ -352,13 +414,18 @@ pub fn blur_add_planes(src: &[&[f32]], sigma: f32, weights: &[f32], accs: &mut [
         par_rows_n(accs, w, h, k, |y, rows| {
             for (i, row) in rows.iter_mut().enumerate() {
                 let s = if blurred.is_empty() { &src[i][y * w..(y + 1) * w] } else { &blurred[i][y * w..(y + 1) * w] };
-                row.iter_mut().zip(s).for_each(|(a, v)| *a += weights[i] * v);
+                if set {
+                    row.iter_mut().zip(s).for_each(|(a, v)| *a = weights[i] * v);
+                } else {
+                    row.iter_mut().zip(s).for_each(|(a, v)| *a += weights[i] * v);
+                }
             }
         });
+        recycle(blurred);
         return;
     }
     let (dw, dh) = (w.div_ceil(stride), h.div_ceil(stride));
-    let mut down: Vec<Vec<f32>> = src.iter().map(|_| vec![0.0f32; dw * dh]).collect();
+    let mut down: Vec<Vec<f32>> = src.iter().map(|_| plane(dw * dh)).collect();
     par_rows_n(&mut down, dw, dh, k, |dy, rows| {
         let ys = dy * stride..((dy + 1) * stride).min(h);
         for (row, s) in rows.iter_mut().zip(src) {
@@ -375,6 +442,7 @@ pub fn blur_add_planes(src: &[&[f32]], sigma: f32, weights: &[f32], accs: &mut [
     let ds = (sigma * sigma / (stride * stride) as f32 - 0.25).max(0.0625).sqrt();
     let refs: Vec<&[f32]> = down.iter().map(|d| d.as_slice()).collect();
     let g = gauss_planes(&refs, &vec![ds; refs.len()], dw, dh, k);
+    recycle(down);
     let inv = 1.0 / stride as f32;
     let xs: Vec<(usize, usize, f32)> = (0..w)
         .map(|x| {
@@ -394,16 +462,21 @@ pub fn blur_add_planes(src: &[&[f32]], sigma: f32, weights: &[f32], accs: &mut [
             for (v, &(x0, x1, fx)) in row.iter_mut().zip(&xs) {
                 let a = r0[x0] + fx * (r0[x1] - r0[x0]);
                 let b = r1[x0] + fx * (r1[x1] - r1[x0]);
-                *v += wt * (a + fy * (b - a));
+                if set {
+                    *v = wt * (a + fy * (b - a));
+                } else {
+                    *v += wt * (a + fy * (b - a));
+                }
             }
         }
     });
+    recycle(g);
 }
 
 /// Each plane blurred by `sigma`.
 pub fn blur_planes(src: &[&[f32]], sigma: f32, w: usize, h: usize, k: usize) -> Vec<Vec<f32>> {
-    let mut out: Vec<Vec<f32>> = src.iter().map(|_| vec![0.0f32; w * h]).collect();
-    blur_add_planes(src, sigma, &vec![1.0; src.len()], &mut out, w, h, k);
+    let mut out: Vec<Vec<f32>> = src.iter().map(|_| plane(w * h)).collect();
+    blur_into(src, sigma, &vec![1.0; src.len()], &mut out, w, h, k, true);
     out
 }
 
@@ -496,7 +569,7 @@ fn sampled_corr(sigma: f32) -> f32 {
     if zero > 0.0 { (one / zero) as f32 } else { 0.0 }
 }
 
-const SIGMA_FLOOR: f32 = 0.151;
+pub(crate) const SIGMA_FLOOR: f32 = 0.151;
 
 fn solved_sigma(target: f32) -> f32 {
     if target <= 0.0 {
@@ -606,7 +679,7 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
     let st = &dev.stock;
     let mut m = Marks(std::time::Instant::now());
     // 1. Creative scene controls, then the spectral exposure table.
-    let mut e: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; n]);
+    let mut e: [Vec<f32>; 3] = std::array::from_fn(|_| plane(n));
     par_planes(&mut e, w, h, k, |y, [r, g, b]| {
         for x in 0..w {
             let s = creative(input[y * w + x], fr);
@@ -621,8 +694,8 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
     // 2. Emulsion MTF (the primary scale), then halation.
     let mtf: Vec<f32> = st.emulsion_diffusion_mm.iter().map(|s| s * fr.px_mm).collect();
     if mtf.iter().any(|&s| blurs(s)) {
-        let b = gauss_planes(&[&e[0], &e[1], &e[2]], &mtf, w, h, k);
-        e = b.try_into().unwrap_or(e);
+        let b = three(gauss_planes(&[&e[0], &e[1], &e[2]], &mtf, w, h, k));
+        recycle(std::mem::replace(&mut e, b));
     }
     m.mark("mtf");
     if dev.halation_on {
@@ -630,7 +703,8 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
         let mx = hk.matrix;
         // Each source record's scattered light, where some receiver takes it back.
         let needed: Vec<usize> = (0..3).filter(|&c| (0..3).any(|r| mx[r][c] != 0.0)).collect();
-        let mut acc: Vec<Vec<f32>> = needed.iter().map(|_| vec![0.0f32; n]).collect();
+        let mut acc: Vec<Vec<f32>> = needed.iter().map(|_| plane(n)).collect();
+        par_rows_n(&mut acc, w, h, k, |_, rows| rows.iter_mut().for_each(|r| r.fill(0.0)));
         for (s, sigma) in hk.sigma_mm.iter().enumerate() {
             let src: Vec<&[f32]> = needed.iter().map(|&c| e[c].as_slice()).collect();
             let wts: Vec<f32> = needed.iter().map(|&c| hk.weights[c][s]).collect();
@@ -658,6 +732,7 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
                 (r[x], g[x], b[x]) = (direct[0] + add[0], direct[1] + add[1], direct[2] + add[2]);
             }
         });
+        recycle(scattered.into_iter().flatten());
     }
     m.mark("halation");
     // 3. Log exposure; the couplers' release and the adjacency effect read the records' activation.
@@ -669,7 +744,7 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
     let mut resid: Option<[Vec<f32>; 3]> = None;
     if couplers || adjacency {
         let [e0, e1, e2] = std::mem::take(&mut e);
-        let z = || vec![0.0f32; n];
+        let z = || plane(n);
         let mut planes: [Vec<f32>; 9] = [e0, e1, e2, z(), z(), z(), z(), z(), z()];
         par_planes(&mut planes, w, h, k, |_, [l0, l1, l2, a0, a1, a2, r0, r1, r2]| {
             for (l, ((lg, a), r)) in [l0, l1, l2].into_iter().zip([a0, a1, a2]).zip([r0, r1, r2]).enumerate() {
@@ -685,16 +760,25 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
         e = [e0, e1, e2];
         logged = true;
         let cs = st.coupler_diffusion_mm * fr.px_mm;
-        if couplers {
-            rel = Some(if blurs(cs) { blur_planes(&[&r0, &r1, &r2], cs, w, h, k).try_into().unwrap_or([r0, r1, r2]) } else { [r0, r1, r2] });
+        if couplers && blurs(cs) {
+            let b = three(blur_planes(&[&r0, &r1, &r2], cs, w, h, k));
+            recycle([r0, r1, r2]);
+            rel = Some(b);
+        } else if couplers {
+            rel = Some([r0, r1, r2]);
+        } else {
+            recycle([r0, r1, r2]);
         }
         if adjacency {
             let b = blur_planes(&[&a0, &a1, &a2], adj_sigma, w, h, k);
             let mut act = [a0, a1, a2];
-            for (a, b) in act.iter_mut().zip(b) {
+            for (a, b) in act.iter_mut().zip(&b) {
                 a.iter_mut().zip(b).for_each(|(a, b)| *a -= b);
             }
+            recycle(b);
             resid = Some(act);
+        } else {
+            recycle([a0, a1, a2]);
         }
     }
     m.mark("couplers");
@@ -726,19 +810,20 @@ pub fn run(dev: &Develop, fr: &Frame, input: &[V3]) -> [Vec<f32>; 3] {
                 let mut d = if st.reversal { 2.0 * dev.d_min[c] + dev.range[c] - f } else { f };
                 if let (Some(g), Some(dr)) = (&grain, &draws) {
                     let net = (d - dev.d_min[c]).clamp(0.0, dev.range[c]);
-                    d += g.amp[c] * g.mods[c].at(net) * dr[c][x];
+                    d += g.plan.amp[c] * g.plan.mods[c].at(net) * dr[c][x];
                 }
                 row[x] = d;
             }
         }
     });
+    recycle(rel.into_iter().chain(resid).flatten().chain(grain.and_then(|g| g.fields).into_iter().flatten()));
     m.mark("curves");
     // 5. The enlarger's blur on the film's transmittance (a print only).
     let es = (fr.enlarger_mm * fr.px_mm).max(SIGMA_FLOOR);
     if fr.enlarger_mm > 0.0 && fr.out.paper.is_some() && !fr.out.code_values && blurs(es) {
         par_planes(&mut e, w, h, k, |_, rows| rows.into_iter().for_each(|r| r.iter_mut().for_each(|d| *d = 10f32.powf(-*d))));
-        let b = gauss_planes(&[&e[0], &e[1], &e[2]], &[es; 3], w, h, k);
-        e = b.try_into().unwrap_or(e);
+        let b = three(gauss_planes(&[&e[0], &e[1], &e[2]], &[es; 3], w, h, k));
+        recycle(std::mem::replace(&mut e, b));
         par_planes(&mut e, w, h, k, |_, rows| rows.into_iter().for_each(|r| r.iter_mut().for_each(|t| *t = -t.max(1e-6).log10())));
     }
     m.mark("enlarger");
@@ -792,22 +877,29 @@ fn creative(rgb: V3, fr: &Frame) -> V3 {
 }
 
 /// The clump grain of a frame (`Stages/Grain.h`, `FilmEngineInvocation`'s grain block): per-record amplitude, the
-/// density modulation, and either the blurred fields or the draws made per row where the field needs no blur.
+/// density modulation, the draws' quantile table and the lattice blur (`GrainPlan`, shared with the GPU's twin), and
+/// either the blurred fields or the draws made per row where the field needs no blur.
 struct Grain {
-    amp: V3,
-    mods: [Table1; 3],
-    table: Vec<f32>,
+    plan: GrainPlan,
     fields: Option<[Vec<f32>; 3]>,
-    seed: u32,
-    mono: bool,
-    own: f32,
-    shared: f32,
 }
 
-impl Grain {
-    fn new(dev: &Develop, fr: &Frame) -> Grain {
+/// Everything about a frame's grain but its fields.
+pub(crate) struct GrainPlan {
+    pub amp: V3,
+    pub mods: [Table1; 3],
+    pub table: Vec<f32>,
+    /// The lattice blur of each record's draws, px.
+    pub sigmas: V3,
+    pub seed: u32,
+    pub mono: bool,
+    pub own: f32,
+    pub shared: f32,
+}
+
+impl GrainPlan {
+    pub fn new(dev: &Develop, fr: &Frame) -> GrainPlan {
         let st = &dev.stock;
-        let (w, h, k) = (fr.w, fr.h, fr.threads.max(1));
         let px = fr.px_mm;
         let size = st.grain_size_mm * fr.grain_size;
         let clump_mm: V3 = st.grain_size_ratio.map(|r| size / 2.0 * r);
@@ -826,26 +918,39 @@ impl Grain {
         let lambda = -(1.0 - coverage).ln() / (std::f32::consts::PI * size * size) / (px * px);
         let mono = st.monochrome;
         let rho = st.grain_correlation.clamp(0.0, 1.0);
-        let mut g = Grain {
+        GrainPlan {
             amp,
             mods: std::array::from_fn(|l| Table1::modulation(st, l, dev.range[l])),
             table: quantiles(lambda, mono || st.grain_law == GrainLaw::Silver),
-            fields: None,
+            sigmas,
             seed: fr.seed,
             mono,
             own: (1.0 - rho).sqrt(),
             shared: rho.sqrt(),
-        };
-        if sigmas.iter().any(|&s| blurs(s)) {
-            let mut noise: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; w * h]);
+        }
+    }
+
+    /// The draws are blurred into fields (some record's lattice blur changes anything).
+    pub fn blurred(&self) -> bool {
+        self.sigmas.iter().any(|&s| blurs(s))
+    }
+}
+
+impl Grain {
+    fn new(dev: &Develop, fr: &Frame) -> Grain {
+        let (w, h, k) = (fr.w, fr.h, fr.threads.max(1));
+        let mut g = Grain { plan: GrainPlan::new(dev, fr), fields: None };
+        if g.plan.blurred() {
+            let mut noise: [Vec<f32>; 3] = std::array::from_fn(|_| plane(w * h));
             par_planes(&mut noise, w, h, k, |y, [r, gg, b]| {
                 let d = g.row(y, w);
                 r.copy_from_slice(&d[0]);
                 gg.copy_from_slice(&d[1]);
                 b.copy_from_slice(&d[2]);
             });
-            let b = gauss_planes(&[&noise[0], &noise[1], &noise[2]], &sigmas, w, h, k);
-            g.fields = Some(b.try_into().unwrap_or(noise));
+            let b = three(gauss_planes(&[&noise[0], &noise[1], &noise[2]], &g.plan.sigmas, w, h, k));
+            recycle(noise);
+            g.fields = Some(b);
         }
         g
     }
@@ -855,15 +960,16 @@ impl Grain {
         if let Some(f) = &self.fields {
             return std::array::from_fn(|c| f[c][y * w..(y + 1) * w].to_vec());
         }
-        let draw = |x: usize, layer: u32| self.table[(pixel_hash(x as u32, y as u32, self.seed, layer) >> 22) as usize];
+        let p = &self.plan;
+        let draw = |x: usize, layer: u32| p.table[(pixel_hash(x as u32, y as u32, p.seed, layer) >> 22) as usize];
         let mut out: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; w]);
         for x in 0..w {
             let shared = draw(x, 3);
-            if self.mono {
+            if p.mono {
                 (out[0][x], out[1][x], out[2][x]) = (shared, shared, shared);
             } else {
                 for (c, o) in out.iter_mut().enumerate() {
-                    o[x] = self.own * draw(x, c as u32) + self.shared * shared;
+                    o[x] = p.own * draw(x, c as u32) + p.shared * shared;
                 }
             }
         }
@@ -872,9 +978,9 @@ impl Grain {
 }
 
 /// The grain modulation of a record tabulated over its density range.
-struct Table1 {
-    v: Vec<f32>,
-    range: f32,
+pub(crate) struct Table1 {
+    pub v: Vec<f32>,
+    pub range: f32,
 }
 
 impl Table1 {

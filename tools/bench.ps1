@@ -40,6 +40,7 @@ $tests = @(
     'aplug::tests::bench_vst3_block_overhead',
     'gpu::tests::bench_compose',
     'mvfx::temporal_tests::bench_mvfx_1080p',
+    'gpu::film::tests::bench_film',
     'worker::tests::bench_ram_preview',
     'worker::tests::bench_disk_cache',
     'hw::tests::hw_capability_table'
@@ -117,6 +118,7 @@ L '- **Scrub drag** (`scrub_drag_follows_the_cursor`): the same clip, the cursor
 L '- **Reverse playback** (`reverse_playback_shows_every_frame`): the same clip as a reversed event, played at 1x for 10 s against a 30 fps clock as above; a frame counts when the one on screen is exactly the source frame due.'
 L '- **Adjust Size and Quality for Optimal Playback** (`bench_adaptive_quality` in `crates/milan-engine/src/lib.rs`): the four layers at Best (Full), 1920x1080, looped for 60 s through the Video Preview itself (`decode::Preview`, a 60 Hz UI loop against the wall clock), with the option off and then on.'
 L '- **GPU compositor** (`bench_compose` in `crates/milan-engine/src/gpu/mod.rs`, R21a-c): four decoded layers composed into one frame, on the CPU and on the GPU, median of 30 after a warm-up: four full 1920x1080 frames at Level 50 % (the project of the playback benches), four 1920x1080 picture-in-pictures at 45 % turned 15 degrees, and four full 3840x2160 frames (a 4K project at Best (Full)). *As the preview gets it*: the frame stays on the GPU (R21c); *read back*: its pixels copied to the CPU too, as a render needs them. The GPU times include uploading the decoded pictures (32 MB a frame at 1080p full, 133 MB at 4K).
+- **Film Emulation** (`bench_film` in `crates/milan-engine/src/gpu/film.rs`): the Film Emulation video FX at each stock''s defaults and own output medium on a 1920x1080 picture (Best) and a 960x540 one (Preview of a 1080p project), median of 15 after a warm-up: on the CPU (`film::apply`, all threads) and on the GPU, as the 8-bit compositor runs it (upload, the passes, waited for; *read back*: with the readback a render adds) and as a piece the CPU code makes hands it over (a float project''s event: the scene-light planes uploaded, the film, the display planes read back).
 - **OFX host round trip** (`bench_ofx_roundtrip_1080p` in `crates/milan-engine/src/ofx/tests.rs`, R33b): one 1920x1080 frame through the test bundle''s invert plug-in in `milan-plugin-host.exe` (the frame to shared memory as 32-bit float or 8-bit RGBA, the render action, the result back and converted), 20 frames after a warm-up, against the built-in invert on all cores. The overhead is the float round trip less the built-in time: what hosting costs on top of a plug-in''s own work.
 - **Dynamic RAM Preview** (`bench_ram_preview` in `crates/milan-engine/src/worker.rs`, R23): Build Dynamic RAM Preview over the first 8 s (240 frames) of the four-layer project at Preview (960x540), then that range played against the 29.97 fps clock as above with every decoder closed, so each frame comes from the RAM preview.
 - **Disk frame cache** (`bench_disk_cache`, R23): 30 paused seeks (as dragging the cursor makes them) into a 10 s 1920x1080 HEVC clip (libx265 `ultrafast`, GOP 250) at 960x540 Good, with the cache off, with it filling, and again with every frame cached; the cache holds raw RGBA frames under `%LOCALAPPDATA%\MilanPro\framecache` (off by default; Preferences > Video).
@@ -237,6 +239,18 @@ L '|---|---|---|'
 foreach ($r in Rows 'mvfx') {
     $gpu = if ($r.gpu_ms -eq 'n/a') { 'n/a (no Vulkan adapter)' } else { "$($r.gpu_ms) ms" }
     L "| $($r.fx -replace '_', ' ') | $($r.cpu_ms) ms | $gpu |"
+}
+L ''
+L '## Film Emulation (one picture, the FX alone)'
+L ''
+L '| Picture | Stock | CPU | GPU | GPU, read back | GPU, float piece (planes up and back) |'
+L '|---|---|---|---|---|---|'
+foreach ($size in @(@('1080p', '1920x1080 (Best)'), @('540p', '960x540 (Preview)'))) {
+    foreach ($c in Rows 'film' | Where-Object { $_.size -eq $size[0] -and $_.path -eq 'cpu' }) {
+        $g = Rows 'film' | Where-Object { $_.size -eq $size[0] -and $_.stock -eq $c.stock -and $_.path -eq 'gpu' } | Select-Object -First 1
+        $cells = if ($g) { "$($g.ms) ms | $($g.ms_readback) ms | $($g.ms_float_offload) ms" } else { 'no adapter | no adapter | no adapter' }
+        L "| $($size[1]) | $($c.stock) | $($c.ms) ms | $cells |"
+    }
 }
 L ''
 L '## Dynamic RAM Preview (4 layers, Preview 960x540, R23)'

@@ -163,6 +163,8 @@ impl GpuCompositor {
             return None;
         }
         let run = || {
+            // The events' FX are the CPU code's: their film runs here (`film::offload`).
+            let _film = super::film::scope(self.me.upgrade());
             let enc = self.device.create_command_encoder(&Default::default());
             let mut f = WFrame { g: self, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), bilinear, k, wk };
             let out = f.frame(fp, src);

@@ -1,7 +1,8 @@
 //! Review material: contact sheets of Film Emulation across stocks and output media, rendered through the real render
 //! path (a PNG sequence from `engine::render`, captions by Milan's own Titles & Text) on FFmpeg-generated demo footage
 //! and on a generated chart (a ColorChecker-like patch set, skin tones, grey and hue ramps, a bright light), into
-//! %TEMP%\milan-review\film\. Needs ffmpeg: `cargo test --release -p milan-engine -- --ignored film_contact_sheets`.
+//! %TEMP%\milan-review\film\ (with `MILAN_TEST_GPU=1`, composed on the GPU, into %TEMP%\milan-review\filmgpu\). Needs
+//! ffmpeg: `cargo test --release -p milan-engine -- --ignored film_contact_sheets`.
 use crate::{Rgba8, Rgba8Image};
 use std::path::{Path, PathBuf};
 use crate::plugins::{find, new_fx};
@@ -215,8 +216,10 @@ fn film_sheet(dir: &Path, stem: &str, src: &MediaItem) -> PathBuf {
 #[test]
 #[ignore]
 fn film_contact_sheets() {
-    let dir = std::env::temp_dir().join("milan-review").join("film");
-    let work = std::env::temp_dir().join("milan-agent").join("film").join("sheets");
+    // Composed on the GPU (`MILAN_TEST_GPU=1`), the sheets go beside the CPU's.
+    let name = if crate::gpu::current().is_some() { "filmgpu" } else { "film" };
+    let dir = std::env::temp_dir().join("milan-review").join(name);
+    let work = std::env::temp_dir().join("milan-agent").join(name).join("sheets");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).expect("work folder");
     std::fs::create_dir_all(&dir).expect("review folder");

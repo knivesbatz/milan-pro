@@ -13,6 +13,12 @@ the minor number for feature releases, the patch number for fixes.
   `%LOCALAPPDATA%\MilanPro\thumbs` by plug-in, version, preset and sample; a tile shows the plain sample, with three
   small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
 
+### Changed
+- **Film Emulation runs on the GPU:** its develop and print stages as Vulkan compute passes (event, track, adjustment
+  and output FX in 8-bit projects, and the events of float projects), within 1 in 255 of the CPU's picture with the
+  same grain. A 1080p frame takes about 14-17 ms instead of 70-100 ms, a Preview frame about 5 ms. Without a GPU the
+  CPU path is about a fifth faster (it keeps its working planes between frames).
+
 ### Fixed
 - The FX window no longer offers "Show plug-in UI" for CLAP plug-ins, whose editors the plug-in host cannot open yet:
   the button is greyed with the reason.
