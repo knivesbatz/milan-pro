@@ -49,6 +49,8 @@ the minor number for feature releases, the patch number for fixes.
   or showing an empty frame.
 - Draft and Preview quality no longer show a video proxy made before its source was rewritten on disk; they read the
   source until a new proxy is made.
+- Loudness log of a 5.1 / 7.1 project: "Maximum true peak" covers every channel, as the per-second rows do (it read
+  the front pair only, so a loud centre channel showed as -Inf. and was never "over the maximum").
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

@@ -477,7 +477,7 @@ impl Log {
             hms(a),
             hms(b),
         );
-        let tp = r.true_peak[0].max(r.true_peak[1]);
+        let tp = r.true_peak_all; // every channel of the layout, as the rows
         out += &format!("Integrated loudness:  {} LUFS\r\n", v(r.integrated));
         out += &format!("Loudness range:       {} LU\r\n", v(r.range));
         out += &format!("Maximum momentary:    {} LUFS\r\n", v(r.max_momentary));
@@ -623,5 +623,17 @@ mod tests {
         assert!(text.contains("Integrated loudness:  -23.0 LUFS") && text.contains("ATSC A/85 (target -24.0 LUFS"), "{text}");
         assert!(text.contains("0:00:11.000") && text.contains("0:00:14.500"), "{text}");
         assert_eq!(text.lines().filter(|l| l.starts_with("0:00:1")).count(), 5, "{text}");
+    }
+
+    /// R10a: a 5.1 log's summary takes the true peak over every channel (as its rows do), not the front pair's: a
+    /// loud centre channel is reported, and over the maximum.
+    #[test]
+    fn a_surround_log_reports_the_true_peak_of_every_channel() {
+        let mut log = Log::with_channels(R, 6);
+        let centre: Vec<f32> = sine(997.0, -0.1, 1.0, 0.3).chunks(2).flat_map(|f| [0.0, 0.0, f[0], 0.0, 0.0, 0.0]).collect();
+        log.feed(&centre);
+        let text = log.text("p.mnle", "48,000 Hz 5.1", Mode::Ebu, (0.0, 1.0));
+        let line = text.lines().find(|l| l.starts_with("Maximum true peak:")).unwrap();
+        assert!(!line.contains("-Inf.") && line.contains("(over the maximum)"), "{line}");
     }
 }
