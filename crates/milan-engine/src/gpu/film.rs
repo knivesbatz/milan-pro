@@ -1120,6 +1120,78 @@ mod tests {
         println!("gpu_film_matches_cpu on {}: 8-bit within {worst8}, float within {worst_f:.2e} ({far_all} of {n_all} channels over 2e-3)", g.name);
     }
 
+    /// The film inside frames the compositors make, within 2 in 255 of the CPU's frame: as an event FX on a
+    /// picture-in-picture with alpha, a track FX, an Adjustment FX and a Video Output FX (texture to texture), and on a
+    /// masked event (a piece the CPU code makes: its film handed to the GPU, one readback more); in a 32-bit float
+    /// project (its events made by the CPU's float code, their film on the GPU) within 2e-3 (relative above 1) on all
+    /// but 0.1 % of the channels.
+    #[test]
+    fn gpu_film_in_the_compositors() {
+        use super::super::tests::{Noise, Rng, check_within, ev};
+        use crate::composite::Compositor;
+        use crate::composite::tests::layer;
+        use crate::plan::{FramePlan, Item};
+        use crate::project::{Composite, Motion};
+        if gpu_or_skip("gpu_film_in_the_compositors").is_none() {
+            return;
+        }
+        // Its own device: its readback counter is this test's alone.
+        let Some(g) = super::super::detect("").1.ok() else { return };
+        let mut r = Rng(31);
+        let e = eval(&[("stock", stock("cinestill800t")), ("medium", 2.0), ("halation", 4.0)], 9.0);
+        let pip = Motion { w: 0.7, h: 0.7, x: 0.05, rot: 5.0, ..Default::default() };
+        let bg = |r: &mut Rng| layer(vec![Item::Event(ev(r, "m0".into()))], Composite::SourceAlpha, 1.0, Motion::default());
+        let frame = |layers| FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers };
+        let size = [320, 180];
+        let mut top = ev(&mut r, "a1".into());
+        top.fx = vec![e.clone()];
+        let fp = frame(vec![bg(&mut r), layer(vec![Item::Event(top.clone())], Composite::SourceAlpha, 0.9, pip)]);
+        let before = g.readbacks();
+        println!("event FX: {:?}", check_within(&g, &fp, size, true, 2, "film as an event FX"));
+        assert_eq!(g.readbacks() - before, 1, "the event's film stays on the GPU: only the frame is read back");
+        let mut l = layer(vec![Item::Event(ev(&mut r, "a1".into()))], Composite::Screen, 0.8, pip);
+        l.fx = vec![e.clone()];
+        println!("track FX: {:?}", check_within(&g, &frame(vec![bg(&mut r), l]), size, true, 2, "film as a track FX"));
+        let mut l = layer(vec![Item::Event(ev(&mut r, "a1".into()))], Composite::SourceAlpha, 1.0, pip);
+        l.adjust = vec![(vec![e.clone()], 0.6)];
+        println!("adjustment: {:?}", check_within(&g, &frame(vec![bg(&mut r), l]), size, true, 2, "film as an adjustment"));
+        let mut fp = frame(vec![bg(&mut r), layer(vec![Item::Event(ev(&mut r, "a1".into()))], Composite::SourceAlpha, 1.0, pip)]);
+        fp.out_fx = vec![e.clone()];
+        println!("output FX: {:?}", check_within(&g, &fp, size, true, 2, "film as an output FX"));
+        let mut masked = top.clone();
+        masked.masks = vec![crate::raster::MaskPlan {
+            path: [(0.1, 0.1), (0.8, 0.15), (0.7, 0.9), (0.2, 0.8)].iter().map(|&(x, y)| [x, y, 0.0, 0.0, 0.0, 0.0]).collect(),
+            negative: false,
+            opacity: 1.0,
+            feather: 0.05,
+        }];
+        let fp = frame(vec![bg(&mut r), layer(vec![Item::Event(masked)], Composite::SourceAlpha, 0.9, pip)]);
+        let before = g.readbacks();
+        println!("masked event: {:?}", check_within(&g, &fp, size, true, 2, "film on a masked event"));
+        assert_eq!(g.readbacks() - before, 2, "the masked event's film ran on the GPU (its planes and the frame read back)");
+        // A 32-bit floating point (full range, linear) project.
+        let mut ps = crate::project::ProjectSettings::default();
+        ps.pixel.set_format(crate::project::pixel::PixelFormat::FloatFull);
+        let wk = Arc::new(crate::wide::Working::of(&ps).expect("float"));
+        let fp = frame(vec![bg(&mut r), layer(vec![Item::Event(top)], Composite::SourceAlpha, 0.9, pip)]);
+        let cpu = crate::wide::compose::compose(&fp, &mut Noise::default(), size[0], size[1], true, 2, &wk);
+        let before = g.readbacks();
+        let pic = g.compose_wide(&fp, &mut Noise::default(), size[0], size[1], true, 2, &wk).expect("composed on the GPU");
+        let gpu = pic.wide_image().expect("a float frame").0;
+        assert!(g.readbacks() - before >= 2, "the float event's film ran on the GPU");
+        let (mut worst, mut far, mut n) = (0.0f32, 0usize, 0usize);
+        for (a, b) in cpu.px.iter().zip(&gpu.px) {
+            for (x, y) in a.iter().zip(b) {
+                let d = (x - y).abs() / x.abs().max(1.0);
+                worst = worst.max(d);
+                far += (d > 2e-3) as usize;
+                n += 1;
+            }
+        }
+        println!("float project: largest difference {worst:.2e}, {far} of {n} channels over 2e-3");
+        assert!(far * 1000 <= n, "{far} of {n} channels over 2e-3 (largest {worst})");
+    }
+
     /// The grain is the CPU's: the same draws (seed, frame, pixel), so its pattern on the GPU (the grained picture less
     /// the clean one) follows the CPU's to float rounding, and moves with the frame.
     #[test]
