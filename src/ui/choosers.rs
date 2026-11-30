@@ -203,8 +203,15 @@ pub fn draw_chooser(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorite
                 let p = ui.painter();
                 paint_icon(p, Rect::from_min_size(pos2(r.rect.min.x + 8.0, r.rect.center().y - 8.0), vec2(16.0, 16.0)), Icon::FxBadge, None);
                 p.text(pos2(r.rect.min.x + 32.0, r.rect.center().y), Align2::LEFT_CENTER, &pk.name, t.font(t.font.ui), widgets::list_ink(ui, sel));
-                if r.clicked() {
+                if r.clicked() || r.double_clicked() {
                     c.pkg_sel = Some(pk.name.clone());
+                }
+                // A package's name drags (and double-clicks) like its tile.
+                if r.drag_started() && !pk.fx.is_empty() {
+                    DragAndDrop::set_payload(ui.ctx(), package_drag(pk));
+                }
+                if r.double_clicked() && !pk.fx.is_empty() {
+                    out.apply = Some(package_drag(pk));
                 }
             }
             return;
@@ -233,9 +240,18 @@ pub fn draw_chooser(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorite
                 }
                 r
             };
-            if r.clicked() {
+            if r.clicked() || r.double_clicked() {
                 (c.plugin, c.preset) = (Some(i), None);
             }
+            // The plug-in's name drags onto an event, a track header, the Video Preview (video output) or the FX
+            // window, and a double-click applies it to the current target, without picking a preset tile first.
+            if r.drag_started() {
+                DragAndDrop::set_payload(ui.ctx(), plugin_drag(c.plugins[i]));
+            }
+            if r.double_clicked() {
+                out.apply = Some(plugin_drag(c.plugins[i]));
+            }
+            r.on_hover_text(format!("{name}: drag onto an event, a track or the Video Preview, or double-click to apply"));
         }
     });
 
@@ -281,6 +297,19 @@ pub fn draw_chooser(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorite
         );
     }
     out
+}
+
+/// What dragging (or double-clicking) an FX Package applies: its first FX and the rest of its chain.
+fn package_drag(pk: &packages::Package) -> PluginDrag {
+    let mut chain = packages::instantiate(pk);
+    let first = chain.remove(0);
+    PluginDrag { kind: PluginKind::VideoFx, name: pk.name.clone(), fx: first, package: chain }
+}
+
+/// What dragging a plug-in's name from the list (or double-clicking it) applies: the plug-in at its default settings,
+/// as VEGAS applies a plug-in dragged by name. Its preset tiles apply a chosen preset instead.
+fn plugin_drag(info: &PluginInfo) -> PluginDrag {
+    PluginDrag { kind: info.kind, name: info.name.to_string(), fx: plugins::new_fx(info, None), package: Vec::new() }
 }
 
 /// Preset tiles: ≈120×75 thumbnails with 12 px gaps.
@@ -402,11 +431,7 @@ fn package_grid(ui: &mut Ui, c: &mut Chooser, out: &mut ChooserOut) {
                 );
             }
         }
-        let drag = || {
-            let mut chain = packages::instantiate(pk);
-            let first = chain.remove(0);
-            PluginDrag { kind: PluginKind::VideoFx, name: pk.name.clone(), fx: first, package: chain }
-        };
+        let drag = || package_drag(pk);
         if resp.drag_started() && !pk.fx.is_empty() {
             DragAndDrop::set_payload(ui.ctx(), drag());
         }
@@ -468,5 +493,33 @@ fn hover_frame(ui: &Ui, c: &mut Chooser, key: ThumbKey, info: &'static PluginInf
             *slot = Some((key, h, n));
             id
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plug-in dragged by name from the list carries the plug-in at its default settings, alone.
+    #[test]
+    fn a_plugin_name_drags_with_its_defaults() {
+        for id in ["milan.fx.gaussian_blur", "milan.tr.dissolve", "milan.gen.solid"] {
+            let info = plugins::find(id).expect("built in");
+            let d = plugin_drag(info);
+            assert_eq!(d.fx.plugin, id);
+            assert_eq!(d.kind, info.kind);
+            assert!(d.package.is_empty());
+            assert_eq!(d.fx.params, plugins::new_fx(info, None).params, "{id}: the plug-in's defaults");
+        }
+    }
+
+    /// An FX Package dragged by name carries its whole chain, in order, as its tile does.
+    #[test]
+    fn a_package_name_drags_its_whole_chain() {
+        let pk = packages::all().into_iter().find(|p| p.fx.len() > 1).expect("a built-in package with several FX");
+        let d = package_drag(&pk);
+        let ids: Vec<String> = d.chain().iter().map(|f| f.plugin.clone()).collect();
+        let want: Vec<String> = pk.fx.iter().map(|f| f.plugin.clone()).collect();
+        assert_eq!(ids, want);
     }
 }
