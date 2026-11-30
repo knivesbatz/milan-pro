@@ -45,6 +45,8 @@ the minor number for feature releases, the patch number for fixes.
   render).
 - A media file rewritten on disk (a re-exported graphic or clip) no longer plays its old picture from the Dynamic RAM
   Preview or, in a later session too, from the disk frame cache.
+- A damaged file in the disk frame cache is dropped as a miss instead of stopping the video preview (a size overflow)
+  or showing an empty frame.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
