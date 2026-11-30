@@ -1,0 +1,10 @@
+# R51: the code's own style, measured before the first `cargo fmt` (2026-11-30): code lines run to about 150 columns
+# (1.5 % of them longer, mostly strings and tables rustfmt leaves alone), short calls, chains, struct literals and
+# if/else expressions stay on one line while they fit, and imports keep the order they are written in (std and
+# external crates, then this crate, then `super`). Doc comments wrap at about 120 columns by hand; rustfmt does not
+# rewrap comments.
+edition = "2024"
+style_edition = "2024"
+max_width = 150
+use_small_heuristics = "Max"
+reorder_imports = false
