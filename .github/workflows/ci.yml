@@ -95,6 +95,13 @@ jobs:
       # The executables the tests start (the plug-in host, the app), and the test plug-ins' dependencies: the tests
       # build tools/*-test-plugin with --offline.
       - run: cargo build --release
+      - name: Keep the plug-in host for the tests
+        shell: pwsh
+        # The test step rebuilds the workspace's crates for testing; the tests start this copy (MILAN_PLUGIN_HOST).
+        run: |
+          New-Item -ItemType Directory -Force target\ci-host | Out-Null
+          Copy-Item target\release\milan-plugin-host.exe target\ci-host\
+          "MILAN_PLUGIN_HOST=$((Resolve-Path target\ci-host\milan-plugin-host.exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Fetch the test plug-ins' dependencies
         shell: pwsh
         run: |
@@ -121,10 +128,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # A pinned cargo-deny (prebuilt, checksum-verified by the action).
+      # A pinned cargo-deny (prebuilt, checksum-verified by the action); 0.18 cannot read the advisory database any more.
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.18.3
+          tool: cargo-deny@0.22.2
       - run: cargo deny check licenses advisories bans
 
   # The oldest Rust Milan Pro supports (`rust-version` in Cargo.toml, README, DEVELOPING.md). Cargo.lock follows the
@@ -152,6 +159,13 @@ jobs:
         shell: pwsh
         run: (Resolve-Path installer\ffmpeg).Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: cargo build --release
+      - name: Keep the plug-in host for the tests
+        shell: pwsh
+        # The test step rebuilds the workspace's crates for testing; the tests start this copy (MILAN_PLUGIN_HOST).
+        run: |
+          New-Item -ItemType Directory -Force target\ci-host | Out-Null
+          Copy-Item target\release\milan-plugin-host.exe target\ci-host\
+          "MILAN_PLUGIN_HOST=$((Resolve-Path target\ci-host\milan-plugin-host.exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Fetch the test plug-ins' dependencies
         shell: pwsh
         run: |

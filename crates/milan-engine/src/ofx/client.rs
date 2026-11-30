@@ -60,6 +60,10 @@ impl std::fmt::Display for Fail {
 
 /// `milan-plugin-host.exe` beside Milan (in a test run, whose binary is in `target\release\deps`: in `target\release`).
 pub fn host_exe() -> Option<PathBuf> {
+    // `MILAN_PLUGIN_HOST=<path>`: the host to start instead (CI points the tests at the one its build step made).
+    if let Some(p) = std::env::var_os("MILAN_PLUGIN_HOST").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
     let exe = std::env::current_exe().ok()?;
     let mut dir = exe.parent()?;
     if dir.file_name().is_some_and(|n| n == "deps") {

@@ -149,9 +149,9 @@ pub fn master_bus(ui: &mut Ui, view: &mut MasterView, fx: bool, project: &mut Pr
         view.gain = [g, g];
     }
     faders(ui, view, r, top, bottom, wells, auto, project, history);
-    for c in 0..2 {
-        let g = 20.0 * view.gain[c].max(1e-6).log10() + 0.0;
-        let text = if view.gain[c] <= 1e-5 { "-Inf.".to_owned() } else { format!("{g:.1}") };
+    for (c, &gain) in view.gain.iter().enumerate() {
+        let g = 20.0 * gain.max(1e-6).log10() + 0.0;
+        let text = if gain <= 1e-5 { "-Inf.".to_owned() } else { format!("{g:.1}") };
         p.text(pos2(wells[c] + 5.0, bottom + 6.0), Align2::CENTER_TOP, text, font.clone(), t.text);
     }
     if auto.is_some() {

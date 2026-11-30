@@ -35,6 +35,8 @@ compositor then opens its own device and reads frames back. Keep both building.
 
 ## Tests
 
+`MILAN_PLUGIN_HOST=<path>` makes the tests (and the app) start that `milan-plugin-host.exe` instead of the one beside the running executable; CI uses it so the ignored tests run the host its build step made.
+
 ```
 cargo test --workspace --release                    # the unit tests of every crate: no FFmpeg, GPU or network needed
 cargo test --workspace --release -- --ignored       # the heavy ones: need FFmpeg on PATH, a GPU, the built host

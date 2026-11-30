@@ -2064,7 +2064,6 @@ dependencies = [
  "serde",
  "serde_json",
  "vst3",
- "windows 0.54.0",
  "windows-sys 0.59.0",
 ]
 
@@ -2100,7 +2099,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "ureq",
- "windows 0.54.0",
  "windows-sys 0.59.0",
 ]
 

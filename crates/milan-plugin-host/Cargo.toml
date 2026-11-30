@@ -30,4 +30,3 @@ clap-sys = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
-windows.workspace = true
