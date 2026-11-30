@@ -245,8 +245,8 @@ fn faders(
         let set = |g: f32, view: &mut MasterView| {
             if view.linked {
                 let d = g - view.gain[ch];
-                for c in 0..2 {
-                    view.gain[c] = (view.gain[c] + d).clamp(0.0, fader_gain(1.0));
+                for gain in &mut view.gain {
+                    *gain = (*gain + d).clamp(0.0, fader_gain(1.0));
                 }
             } else {
                 view.gain[ch] = g;
