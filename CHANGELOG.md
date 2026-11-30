@@ -20,6 +20,8 @@ the minor number for feature releases, the patch number for fixes.
   the import (which then never finished).
 - EDL import: record timecodes starting at an hour put the first event at the timeline's start at 29.97 drop-frame
   (it landed an hour in) and at 23.976 (it landed 3.6 s in).
+- FCPXML export: clips of camera files with a start timecode start inside their asset (the timecode is added), so Final
+  Cut Pro no longer misplaces or offlines them and Milan Pro reads them back at the right offset.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

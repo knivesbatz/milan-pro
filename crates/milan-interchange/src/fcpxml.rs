@@ -127,7 +127,12 @@ fn items<'a>(t: Option<&'a CutTrack>, from: f64, to: f64, fps: f64, notes: &mut 
         if let Some((o, d)) = trans[i] {
             out.push(Item::Transition { offset: o, duration: d });
         }
-        out.push(Item::Clip { c, offset: starts[i], duration: ends[i] - starts[i], src: c.src_in + (starts[i] - c.start) * c.rate });
+        out.push(Item::Clip {
+            c,
+            offset: starts[i],
+            duration: ends[i] - starts[i],
+            src: c.media.timecode + c.src_in + (starts[i] - c.start) * c.rate,
+        });
         at = ends[i];
     }
     if to > at + 1e-9 || out.is_empty() {
@@ -322,7 +327,7 @@ fn write_item(
             }
             x.open("asset-clip", &attrs);
             if (c.rate - 1.0).abs() > 1e-6 || c.reverse {
-                let (v0, v1) = if c.reverse { (c.src_out(), *src) } else { (*src, src + duration * c.rate) };
+                let (v0, v1) = if c.reverse { (c.media.timecode + c.src_out(), *src) } else { (*src, src + duration * c.rate) };
                 x.open("timeMap", &[]);
                 x.empty("timept", &[("time", &t(*src)), ("value", &t(v0)), ("interp", "linear")]);
                 x.empty("timept", &[("time", &t(src + duration)), ("value", &t(v1)), ("interp", "linear")]);
@@ -745,6 +750,28 @@ mod tests {
         assert_eq!(back.markers, cut.markers);
         let (q, _) = to_project(&back, &cutlist::tests::probed(&p));
         assert_eq!(q.timeline.video_tracks.len(), 2);
+    }
+
+    /// A clip's `start` is in its asset's time, which begins at the file's start timecode: a camera file starting at
+    /// 01:00:00:00 trimmed by 1 s starts at 3601s (FCP offlines a clip that starts before its asset), and reads back
+    /// with the same offset.
+    #[test]
+    fn clip_start_includes_the_file_start_timecode() {
+        let mut p = cutlist::tests::sample();
+        for m in &mut p.media_pool {
+            m.timecode = Some(3600.0);
+        }
+        let (cut, _) = from_project(&p, "FCPXML");
+        let (text, _) = write(&cut);
+        let c0 = &cut.tracks[0].clips[0];
+        assert!(text.contains(&format!("start=\"{}\"", ts(3600.0 + c0.src_in, cut.fps))), "{text}");
+        let (back, w) = read(&text, None).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        for (t, t0) in back.tracks.iter().zip(&cut.tracks) {
+            for (c, c0) in t.clips.iter().zip(&t0.clips) {
+                assert!((c.src_in - c0.src_in).abs() < 1e-6 && (c.fade_in - c0.fade_in).abs() < 1e-6, "{c:?}\nvs {c0:?}\n{text}");
+            }
+        }
     }
 
     #[test]
