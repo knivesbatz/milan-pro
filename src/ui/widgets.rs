@@ -125,7 +125,12 @@ fn streak_tex(ctx: &Context) -> TextureId {
         }
     }
     let image = ColorImage { size: [STREAK, STREAK], pixels };
-    let opts = TextureOptions { magnification: TextureFilter::Nearest, minification: TextureFilter::Nearest, wrap_mode: TextureWrapMode::Repeat, mipmap_mode: None };
+    let opts = TextureOptions {
+        magnification: TextureFilter::Nearest,
+        minification: TextureFilter::Nearest,
+        wrap_mode: TextureWrapMode::Repeat,
+        mipmap_mode: None,
+    };
     let handle = ctx.load_texture("milan_metal_streaks", image, opts);
     let tid = handle.id();
     ctx.data_mut(|d| d.insert_temp(id, handle));
@@ -140,7 +145,12 @@ fn dots_tex(ctx: &Context) -> TextureId {
     }
     let c = theme::get().lcd.rule;
     let pixels = vec![c, Color32::TRANSPARENT, Color32::TRANSPARENT, Color32::TRANSPARENT];
-    let opts = TextureOptions { magnification: TextureFilter::Nearest, minification: TextureFilter::Nearest, wrap_mode: TextureWrapMode::Repeat, mipmap_mode: None };
+    let opts = TextureOptions {
+        magnification: TextureFilter::Nearest,
+        minification: TextureFilter::Nearest,
+        wrap_mode: TextureWrapMode::Repeat,
+        mipmap_mode: None,
+    };
     let handle = ctx.load_texture("milan_lcd_dots", ColorImage { size: [2, 2], pixels }, opts);
     let tid = handle.id();
     ctx.data_mut(|d| d.insert_temp(id, handle));
@@ -284,7 +294,9 @@ pub fn chrome(p: &Painter, r: Rect, radius: f32, state: Chrome) {
     let thin = r.height().min(r.width()) < 12.0;
     let white = t.bevel.lip;
     let (light, dark) = match state {
-        Chrome::Active => ([white.gamma_multiply(0.9), white.gamma_multiply(0.4)], [sel.lit_outline.gamma_multiply(0.55), sel.lit_outline.gamma_multiply(0.2)]),
+        Chrome::Active => {
+            ([white.gamma_multiply(0.9), white.gamma_multiply(0.4)], [sel.lit_outline.gamma_multiply(0.55), sel.lit_outline.gamma_multiply(0.2)])
+        }
         _ => ([white, white.gamma_multiply(0.45)], [s.s5, s.s5.gamma_multiply(0.35)]),
     };
     if thin {
@@ -488,7 +500,13 @@ pub fn led_bar(p: &Painter, well: Rect, y: f32, to_y: &dyn Fn(f32) -> f32, t: &T
     let mut mesh = Mesh::default();
     let mut top = well.max.y.floor() - 3.0;
     while top + 1.0 >= y.max(well.min.y) && top >= well.min.y - 1.0 {
-        let c = if top < y3 { t.meter_red } else if top < y12 { t.meter_yellow } else { t.meter_green };
+        let c = if top < y3 {
+            t.meter_red
+        } else if top < y12 {
+            t.meter_yellow
+        } else {
+            t.meter_green
+        };
         mesh.add_colored_rect(Rect::from_x_y_ranges(well.x_range(), Rangef::new(top.max(well.min.y), top + 2.0)), c);
         top -= 3.0;
     }
@@ -587,7 +605,13 @@ pub fn tab_face(p: &Painter, r: Rect, active: bool, hovered: bool, on_content: b
     // its edge at the content.
     let grow = rad + 2.0;
     let full = if on_content { r.with_max_y(r.max.y + grow) } else { r.with_min_y(r.min.y - grow) };
-    let clip = if active { r } else if on_content { r.with_max_y(r.max.y - 1.0) } else { r.with_min_y(r.min.y + 1.0) };
+    let clip = if active {
+        r
+    } else if on_content {
+        r.with_max_y(r.max.y - 1.0)
+    } else {
+        r.with_min_y(r.min.y + 1.0)
+    };
     let pc = p.with_clip_rect(clip.intersect(p.clip_rect()));
     if active {
         chrome(&pc, full, rad, Chrome::Raised);
@@ -975,7 +999,18 @@ pub fn classic_push(ui: &mut Ui, label: &str, size: Vec2, enabled: bool, default
     let rad = t.m.r_ctl as f32;
     let pressed = enabled && resp.is_pointer_button_down_on();
     if enabled {
-        chrome(p, r, rad, if pressed { Chrome::Pressed } else if resp.hovered() { Chrome::Hover } else { Chrome::Raised });
+        chrome(
+            p,
+            r,
+            rad,
+            if pressed {
+                Chrome::Pressed
+            } else if resp.hovered() {
+                Chrome::Hover
+            } else {
+                Chrome::Raised
+            },
+        );
         if default {
             p.rect_stroke(r.shrink(hair()), rad - 1.0, Stroke::new(2.0_f32, t.sel.lit_outline), StrokeKind::Inside);
         }
@@ -984,7 +1019,13 @@ pub fn classic_push(ui: &mut Ui, label: &str, size: Vec2, enabled: bool, default
         p.rect_stroke(r, rad, Stroke::new(hair(), t.silver.s4), StrokeKind::Inside);
     }
     let c = r.center() + if pressed { vec2(1.0, 1.0) } else { Vec2::ZERO };
-    let ink = if !enabled { disabled_ink } else if ink == t.text || ink == t.dialog().text { t.ink.button } else { ink };
+    let ink = if !enabled {
+        disabled_ink
+    } else if ink == t.text || ink == t.dialog().text {
+        t.ink.button
+    } else {
+        ink
+    };
     p.text(c, Align2::CENTER_CENTER, label, font, ink);
     resp
 }
@@ -1027,7 +1068,13 @@ pub fn radio_value<T: PartialEq>(ui: &mut Ui, current: &mut T, value: T, text: i
 
 /// egui's combo box (`ComboBox::from_id_salt(id).width(width).selected_text(text).show_ui(ui, add)`) with
 /// `combo_frame` painted over its button (the field paper, `paper.disabled` when disabled).
-pub fn combo<R>(ui: &mut Ui, id: impl std::hash::Hash, width: f32, text: impl Into<WidgetText>, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<Option<R>> {
+pub fn combo<R>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    width: f32,
+    text: impl Into<WidgetText>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<Option<R>> {
     let t = theme::get();
     let m = skin(ui, &t);
     let fill = if ui.is_enabled() { t.input_bg } else { t.ink.paper_disabled };
@@ -1076,9 +1123,21 @@ pub fn spin<N: emath::Numeric>(ui: &mut Ui, v: &mut N, step: f64, build: impl fo
     let mid = (br.min.y + br.height() * 0.5).floor();
     let up = ui.interact(Rect::from_min_max(br.min, pos2(br.max.x, mid)), resp.id.with("spin_up"), Sense::click());
     let down = ui.interact(Rect::from_min_max(pos2(br.min.x, mid), br.max), resp.id.with("spin_down"), Sense::click());
-    let pressed = if up.is_pointer_button_down_on() { Some(0) } else if down.is_pointer_button_down_on() { Some(1) } else { None };
+    let pressed = if up.is_pointer_button_down_on() {
+        Some(0)
+    } else if down.is_pointer_button_down_on() {
+        Some(1)
+    } else {
+        None
+    };
     spin_buttons(&p, br, pressed, t.text, &m);
-    let delta = if up.clicked() { step } else if down.clicked() { -step } else { 0.0 };
+    let delta = if up.clicked() {
+        step
+    } else if down.clicked() {
+        -step
+    } else {
+        0.0
+    };
     if delta != 0.0 && enabled {
         *v = N::from_f64(v.to_f64() + delta);
         resp.mark_changed();
@@ -1087,7 +1146,13 @@ pub fn spin<N: emath::Numeric>(ui: &mut Ui, v: &mut N, step: f64, build: impl fo
 }
 
 /// `spin` through `Ui::add_enabled`.
-pub fn spin_enabled<N: emath::Numeric>(ui: &mut Ui, enabled: bool, v: &mut N, step: f64, build: impl for<'a> FnOnce(DragValue<'a>) -> DragValue<'a>) -> Response {
+pub fn spin_enabled<N: emath::Numeric>(
+    ui: &mut Ui,
+    enabled: bool,
+    v: &mut N,
+    step: f64,
+    build: impl for<'a> FnOnce(DragValue<'a>) -> DragValue<'a>,
+) -> Response {
     ui.add_enabled_ui(enabled, |ui| spin(ui, v, step, build)).inner
 }
 
@@ -1346,7 +1411,13 @@ pub fn header_row_sorted(ui: &mut Ui, cols: &[(&str, f32)], sort: Option<(usize,
             etched_v(p, r.max.x - 2.0, Rangef::new(r.min.y + 3.0, r.max.y - 3.0), m);
         }
         if let Some((title, _)) = cols.get(k) {
-            p.with_clip_rect(r.shrink(2.0).intersect(ui.clip_rect())).text(pos2(x + 6.0, rect.center().y), Align2::LEFT_CENTER, *title, t.font(t.font.ui), t.text);
+            p.with_clip_rect(r.shrink(2.0).intersect(ui.clip_rect())).text(
+                pos2(x + 6.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                *title,
+                t.font(t.font.ui),
+                t.text,
+            );
             if let Some((_, asc)) = sort.filter(|s| s.0 == k) {
                 let ar = Rect::from_center_size(pos2(x1 - 10.0, rect.center().y), vec2(8.0, 8.0));
                 arrow(p, ar, (0.0, if asc { -1.0 } else { 1.0 }), t.ink.glyph);
@@ -1355,10 +1426,12 @@ pub fn header_row_sorted(ui: &mut Ui, cols: &[(&str, f32)], sort: Option<(usize,
         x = x1;
     }
     let px = resp.clicked().then(|| resp.interact_pointer_pos()).flatten()?.x - rect.min.x;
-    cols.iter().scan(0.0, |end, c| {
-        *end += c.1;
-        Some(*end)
-    }).position(|end| px < end)
+    cols.iter()
+        .scan(0.0, |end, c| {
+            *end += c.1;
+            Some(*end)
+        })
+        .position(|end| px < end)
 }
 
 /// Text cells of one row laid over `rect`, clipped per column.
@@ -1477,7 +1550,13 @@ pub fn tile(ui: &Ui, rect: Rect, thumb: Rect, label: &str, selected: bool, hover
     let t = theme::get();
     let p = ui.painter();
     let rad = t.m.r_frame as f32;
-    let state = if selected { Chrome::Active } else if hovered { Chrome::Hover } else { Chrome::Raised };
+    let state = if selected {
+        Chrome::Active
+    } else if hovered {
+        Chrome::Hover
+    } else {
+        Chrome::Raised
+    };
     chrome(p, rect, rad, state);
     if selected {
         p.rect_stroke(px(rect), rad, Stroke::new(2.0_f32, t.sel.lit_outline), StrokeKind::Inside);

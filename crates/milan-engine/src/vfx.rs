@@ -297,7 +297,12 @@ fn cookie_cutter(img: &mut Rgba8Image, e: &FxEval, k: usize) {
 fn bezier_mask(img: &mut Rgba8Image, e: &FxEval, k: usize) {
     let n = e.i("points").clamp(3, 8);
     let pts: Vec<(f32, f32)> = (1..=n).map(|i| (e.f(&format!("x{i}")), e.f(&format!("y{i}")))).collect();
-    let m = raster::MaskPlan { path: raster::smooth_path(&pts, e.on("smooth")), negative: e.i("mode") == 1, opacity: e.f("opacity"), feather: e.f("feather") };
+    let m = raster::MaskPlan {
+        path: raster::smooth_path(&pts, e.on("smooth")),
+        negative: e.i("mode") == 1,
+        opacity: e.f("opacity"),
+        feather: e.f("feather"),
+    };
     raster::apply(img, &[m], k);
 }
 
@@ -417,7 +422,11 @@ fn soft_blur(img: &mut Rgba8Image, fx: f32, fy: f32, k: usize) {
         }
         let r = (f.round() as usize).max(1);
         let before = (f < 1.0).then(|| img.clone());
-        if along_x { blur(img, r, 0, k) } else { blur(img, 0, r, k) }
+        if along_x {
+            blur(img, r, 0, k)
+        } else {
+            blur(img, 0, r, k)
+        }
         if let Some(b) = before {
             img.pixels.iter_mut().zip(&b.pixels).for_each(|(p, q)| *p = lerp_px(*q, *p, f));
         }
@@ -570,7 +579,19 @@ pub fn monotone(pts: &[(f32, f32)], x: f32) -> f32 {
         return pts[n - 1].1;
     }
     let d: Vec<f32> = pts.windows(2).map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0)).collect();
-    let mut m: Vec<f32> = (0..n).map(|i| if i == 0 { d[0] } else if i == n - 1 { d[n - 2] } else if d[i - 1] * d[i] <= 0.0 { 0.0 } else { (d[i - 1] + d[i]) / 2.0 }).collect();
+    let mut m: Vec<f32> = (0..n)
+        .map(|i| {
+            if i == 0 {
+                d[0]
+            } else if i == n - 1 {
+                d[n - 2]
+            } else if d[i - 1] * d[i] <= 0.0 {
+                0.0
+            } else {
+                (d[i - 1] + d[i]) / 2.0
+            }
+        })
+        .collect();
     for i in 0..n - 1 {
         if d[i] == 0.0 {
             (m[i], m[i + 1]) = (0.0, 0.0);
@@ -743,7 +764,13 @@ mod tests {
     #[test]
     fn small_radii_still_act_at_preview_sizes() {
         let img = picture(64, 135);
-        let diff = |a: &Rgba8Image| a.pixels.iter().zip(&img.pixels).map(|(p, q)| p.to_array().iter().zip(q.to_array()).map(|(x, y)| x.abs_diff(y) as u32).sum::<u32>()).sum::<u32>();
+        let diff = |a: &Rgba8Image| {
+            a.pixels
+                .iter()
+                .zip(&img.pixels)
+                .map(|(p, q)| p.to_array().iter().zip(q.to_array()).map(|(x, y)| x.abs_diff(y) as u32).sum::<u32>())
+                .sum::<u32>()
+        };
         for (id, vals) in [("milan.fx.sharpen", &[("radius", 0.002)][..]), ("milan.fx.gaussian_blur", &[("h_range", 0.002), ("v_range", 0.002)])] {
             let small = diff(&run(id, vals, &img));
             let one_px: Vec<(&str, f32)> = vals.iter().map(|&(k, _)| (k, 1.0 / 135.0)).collect();
@@ -863,7 +890,13 @@ mod tests {
             let down = lin(run("milan.fx.exposure", &[("exposure", -1.0)], &img).pixels[0]);
             assert!((down / lin(img.pixels[0]) - 0.5).abs() < 0.03, "{v}: {down}");
         }
-        assert!(run("milan.fx.exposure", &[], &picture(32, 20)).pixels.iter().zip(&picture(32, 20).pixels).all(|(a, b)| a.to_array().iter().zip(b.to_array()).all(|(x, y)| x.abs_diff(y) <= 1)));
+        assert!(
+            run("milan.fx.exposure", &[], &picture(32, 20)).pixels.iter().zip(&picture(32, 20).pixels).all(|(a, b)| a
+                .to_array()
+                .iter()
+                .zip(b.to_array())
+                .all(|(x, y)| x.abs_diff(y) <= 1))
+        );
     }
 
     /// R7: spill suppression pulls a green cast down to the other channels (off by default); neutral colours stay.
@@ -910,10 +943,22 @@ mod tests {
             eval(&f, 0.0).unwrap()
         };
         let mut a = ramp.clone();
-        compositor(&mut a, &Rgba8Image::new([20, 4], Rgba8::from_gray(128)), &e("milan.comp.displacement", &[("horizontal", 0.5), ("vertical", 0.0)]), 1.0, 1);
+        compositor(
+            &mut a,
+            &Rgba8Image::new([20, 4], Rgba8::from_gray(128)),
+            &e("milan.comp.displacement", &[("horizontal", 0.5), ("vertical", 0.0)]),
+            1.0,
+            1,
+        );
         assert!(a.pixels.iter().zip(&ramp.pixels).all(|(x, y)| x.r().abs_diff(y.r()) <= 10));
         let mut b = ramp.clone();
-        compositor(&mut b, &Rgba8Image::new([20, 4], Rgba8::from_rgb(255, 128, 0)), &e("milan.comp.displacement", &[("horizontal", 0.25), ("vertical", 0.0)]), 1.0, 1);
+        compositor(
+            &mut b,
+            &Rgba8Image::new([20, 4], Rgba8::from_rgb(255, 128, 0)),
+            &e("milan.comp.displacement", &[("horizontal", 0.25), ("vertical", 0.0)]),
+            1.0,
+            1,
+        );
         assert_eq!(b.pixels[2].r(), ramp.pixels[7].r(), "5 px across (a quarter of 20, full red)");
         let mut c = ramp.clone();
         compositor(&mut c, &Rgba8Image::new([20, 4], Rgba8::from_gray(90)), &e("milan.comp.bump_map", &[]), 1.0, 1);

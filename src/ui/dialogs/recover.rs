@@ -74,7 +74,9 @@ impl Recover {
         self.sel = self.sel.min(self.items.len() - 1);
         let (items, sel) = (&self.items, &mut self.sel);
         let (hit, close) = super::modal(ctx, "recover_projects", "Recover Projects", vec2(560.0, 300.0), |ui| {
-            ui.label(RichText::new("Milan Pro did not close properly last time. These projects have autosaved changes that were never saved:").strong());
+            ui.label(
+                RichText::new("Milan Pro did not close properly last time. These projects have autosaved changes that were never saved:").strong(),
+            );
             ui.add_space(4.0);
             super::field_box(ui, 4, |ui| {
                 ui.set_width(ui.available_width());

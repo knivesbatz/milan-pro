@@ -56,7 +56,8 @@ pub struct OfxHost {
     pub fetchSuite: FetchSuite,
 }
 
-pub type OfxPluginEntryPoint = unsafe extern "C" fn(action: *const c_char, handle: *const c_void, inArgs: OfxPropertySetHandle, outArgs: OfxPropertySetHandle) -> OfxStatus;
+pub type OfxPluginEntryPoint =
+    unsafe extern "C" fn(action: *const c_char, handle: *const c_void, inArgs: OfxPropertySetHandle, outArgs: OfxPropertySetHandle) -> OfxStatus;
 
 #[repr(C)]
 pub struct OfxPlugin {

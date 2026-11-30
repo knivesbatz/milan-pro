@@ -34,7 +34,10 @@ impl MediaFromProject {
                 return super::button_row(ui, &[("Close", true)]);
             }
             let (new, already) = self.items.iter().fold((0, 0), |(n, a), m| if in_pool(m) { (n, a + 1) } else { (n + 1, a) });
-            ui.label(format!("{new} media item(s) to add{}.", if already > 0 { format!("; {already} already in this project") } else { String::new() }));
+            ui.label(format!(
+                "{new} media item(s) to add{}.",
+                if already > 0 { format!("; {already} already in this project") } else { String::new() }
+            ));
             ui.horizontal(|ui| {
                 if widgets::push_button(ui, "Check All").clicked() {
                     self.checked.iter_mut().for_each(|c| *c = true);
@@ -48,8 +51,21 @@ impl MediaFromProject {
                 ScrollArea::vertical().max_height(220.0).auto_shrink([false, false]).show(ui, |ui| {
                     for (m, checked) in self.items.iter().zip(&mut self.checked) {
                         let here = in_pool(m);
-                        let kind = if m.generator.is_some() { "generated" } else if m.nested { "nested project" } else if m.is_offline() || !m.path.exists() { "offline" } else { "" };
-                        let label = format!("{}{}{}", m.name, if kind.is_empty() { String::new() } else { format!("  ({kind})") }, if here { "  - already in this project" } else { "" });
+                        let kind = if m.generator.is_some() {
+                            "generated"
+                        } else if m.nested {
+                            "nested project"
+                        } else if m.is_offline() || !m.path.exists() {
+                            "offline"
+                        } else {
+                            ""
+                        };
+                        let label = format!(
+                            "{}{}{}",
+                            m.name,
+                            if kind.is_empty() { String::new() } else { format!("  ({kind})") },
+                            if here { "  - already in this project" } else { "" }
+                        );
                         widgets::checkbox_enabled(ui, !here, checked, label).on_hover_text(m.path.display().to_string());
                     }
                     if self.items.is_empty() {
@@ -62,7 +78,9 @@ impl MediaFromProject {
             super::button_row(ui, &[("Add", any), ("Cancel", true)])
         });
         match hit {
-            Some(0) if self.error.is_none() => Some(self.items.iter().zip(&self.checked).filter(|(m, c)| **c && !in_pool(m)).map(|(m, _)| m.clone()).collect()),
+            Some(0) if self.error.is_none() => {
+                Some(self.items.iter().zip(&self.checked).filter(|(m, c)| **c && !in_pool(m)).map(|(m, _)| m.clone()).collect())
+            }
             Some(_) => Some(Vec::new()),
             None => close.then(Vec::new),
         }

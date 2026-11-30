@@ -56,7 +56,15 @@ fn px(img: &Rgba8Image, x: usize, y: usize) -> [u8; 3] {
 /// One frame of `path` as ffmpeg decodes it through `vf` (ending in an RGB format) at `w` x `h`: the reference.
 fn ffmpeg_frame(path: &Path, vf: &str, w: u32, h: u32) -> Vec<u8> {
     let mut cmd = crate::proc::ffmpeg();
-    cmd.args(["-v", "error", "-i"]).arg(path).args(["-frames:v", "1", "-vf", &format!("{vf},scale={w}:{h}:flags=bicubic,format=rgb24"), "-f", "rawvideo", "-"]);
+    cmd.args(["-v", "error", "-i"]).arg(path).args([
+        "-frames:v",
+        "1",
+        "-vf",
+        &format!("{vf},scale={w}:{h}:flags=bicubic,format=rgb24"),
+        "-f",
+        "rawvideo",
+        "-",
+    ]);
     let out = crate::proc::output(&mut cmd).unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     out.stdout
@@ -206,7 +214,13 @@ fn format_corpus_e2e() {
 /// The encode column of a corpus row: the render templates that write its codec, or why none does.
 fn encode_of(r: &Row, caps: &caps::Caps) -> String {
     let codec = r.video.or(r.audio).unwrap_or("");
-    let m = MediaItem { media_type: if r.video.is_some() { MediaType::Video } else { MediaType::Audio }, codec: Some(codec.into()), sample_rate: Some(48000), width: r.video.map(|_| 640), ..Default::default() };
+    let m = MediaItem {
+        media_type: if r.video.is_some() { MediaType::Video } else { MediaType::Audio },
+        codec: Some(codec.into()),
+        sample_rate: Some(48000),
+        width: r.video.map(|_| 640),
+        ..Default::default()
+    };
     caps::verdict(&m, Some(caps)).into_iter().find(|(k, _)| k == "Render as same").map_or("-".into(), |(_, v)| v)
 }
 
@@ -243,14 +257,30 @@ fn image_sequence_e2e() {
     // Files 0001..0048, then a gap, then 0050..0052.
     for n in (1..=48).chain(50..=52) {
         let l = level(n);
-        ff(&s(&["-v", "error", "-y", "-f", "lavfi", "-i", &format!("color=c=0x{l:02x}{l:02x}{l:02x}:s=64x64:d=1"), "-frames:v", "1", "-pix_fmt", "rgb24", &dir.join(format!("shot_{n:04}.png")).to_string_lossy()]));
+        ff(&s(&[
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c=0x{l:02x}{l:02x}{l:02x}:s=64x64:d=1"),
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "rgb24",
+            &dir.join(format!("shot_{n:04}.png")).to_string_lossy(),
+        ]));
     }
     let picked = dir.join("shot_0007.png");
     let seqs = crate::media::sequences_in(std::slice::from_ref(&picked));
     assert_eq!(seqs.len(), 1);
     assert_eq!((seqs[0].1.1, seqs[0].1.2), (1, 48), "the run from 0001 to the gap");
     let m = crate::media::probe_media_with(&picked, crate::media::ImportOpts { sequence: Some(24.0) }).unwrap();
-    assert_eq!((m.media_type, m.path.clone(), m.duration, m.frame_rate, m.width), (MediaType::Video, dir.join("shot_0001.png"), 2.0, Some(24.0), Some(64)));
+    assert_eq!(
+        (m.media_type, m.path.clone(), m.duration, m.frame_rate, m.width),
+        (MediaType::Video, dir.join("shot_0001.png"), 2.0, Some(24.0), Some(64))
+    );
     let seq = m.sequence.clone().unwrap();
     assert_eq!((seq.start, seq.count), (1, 48));
     // After the gap: a run of its own.
@@ -330,7 +360,8 @@ fn image_sequence_e2e() {
     }
     // SVG: offline with the reason when the build has no librsvg decoder.
     let svg = stills.join("a.svg");
-    std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#).unwrap();
+    std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#)
+        .unwrap();
     let m = crate::media::probe_media(&svg).unwrap();
     if caps::get().can_decode("svg") {
         assert!(!m.is_offline());
@@ -348,7 +379,24 @@ fn animated_gif_e2e() {
     // testsrc draws a frame counter and moves its gradient, so every frame differs (also after GIF's 256 colours).
     ff(&s(&["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-frames:v", "10", &gif.to_string_lossy()]));
     let webp = dir.join("ten.webp");
-    ff(&s(&["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-frames:v", "10", "-c:v", "libwebp_anim", "-lossless", "1", "-loop", "0", &webp.to_string_lossy()]));
+    ff(&s(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=s=64x64:r=10:d=1",
+        "-frames:v",
+        "10",
+        "-c:v",
+        "libwebp_anim",
+        "-lossless",
+        "1",
+        "-loop",
+        "0",
+        &webp.to_string_lossy(),
+    ]));
     for f in [&gif, &webp] {
         let m = crate::media::probe_media(f).unwrap();
         assert_eq!(m.media_type, MediaType::Video, "{}", f.display());
@@ -380,8 +428,30 @@ fn hdr_clip(dir: &Path, name: &str, hdr: Option<Hdr>) -> PathBuf {
         _ => ("format=yuv420p10le", ["bt709", "bt709", "bt709"], "log-level=error"),
     };
     ff(&s(&[
-        "-v", "error", "-y", "-f", "lavfi", "-i", src, "-vf", vf, "-c:v", "libx265", "-preset", "ultrafast", "-crf", "4", "-x265-params", x265,
-        "-color_primaries", tags[0], "-color_trc", tags[1], "-colorspace", tags[2], &path.to_string_lossy(),
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        src,
+        "-vf",
+        vf,
+        "-c:v",
+        "libx265",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "4",
+        "-x265-params",
+        x265,
+        "-color_primaries",
+        tags[0],
+        "-color_trc",
+        tags[1],
+        "-colorspace",
+        tags[2],
+        &path.to_string_lossy(),
     ]));
     path
 }
@@ -405,7 +475,11 @@ fn hdr_view_transform_e2e() {
     let (g40, g75) = ((320.0 / 16.0) as usize, (320.0 / 8.0 + 0.5 * 320.0 * 3.0 / 28.0) as usize);
     for (name, kind, transfer) in [("pq.mp4", Hdr::Pq, "smpte2084"), ("hlg.mp4", Hdr::Hlg, "arib-std-b67")] {
         let m = crate::media::probe_media(&hdr_clip(&dir, name, Some(kind))).unwrap();
-        assert_eq!((m.hdr(), m.transfer.as_deref(), m.primaries.as_deref(), m.bit_depth), (Some(kind), Some(transfer), Some("bt2020"), Some(10)), "{name}");
+        assert_eq!(
+            (m.hdr(), m.transfer.as_deref(), m.primaries.as_deref(), m.bit_depth),
+            (Some(kind), Some(transfer), Some("bt2020"), Some(10)),
+            "{name}"
+        );
         if kind == Hdr::Pq {
             let md = m.mastering.expect("HDR10 metadata");
             assert_eq!((md.max_luminance, md.max_cll, md.max_fall), (1000.0, 1000, 400), "{md:?}");
@@ -415,7 +489,13 @@ fn hdr_view_transform_e2e() {
         // FFmpeg's own tone map of the file, through the same filters in one command.
         let pre = crate::color::view_transform(&m, ColorManagement::Sdr);
         let reference = ffmpeg_frame(&dir.join(name), pre.trim_end_matches(','), 320, 180);
-        let diff = img.pixels.iter().zip(reference.chunks(3)).map(|(c, r)| (c.r() as i32 - r[0] as i32).abs() + (c.g() as i32 - r[1] as i32).abs() + (c.b() as i32 - r[2] as i32).abs()).sum::<i32>() as f64 / (3.0 * img.pixels.len() as f64);
+        let diff = img
+            .pixels
+            .iter()
+            .zip(reference.chunks(3))
+            .map(|(c, r)| (c.r() as i32 - r[0] as i32).abs() + (c.g() as i32 - r[1] as i32).abs() + (c.b() as i32 - r[2] as i32).abs())
+            .sum::<i32>() as f64
+            / (3.0 * img.pixels.len() as f64);
         assert!(diff < 2.0, "{name}: mean difference {diff:.2} from FFmpeg's tone map");
         for x in [g40, g75] {
             let (got, want) = (grey(&img, x), grey(&on, x));
@@ -441,8 +521,50 @@ fn camera_formats_e2e() {
     std::fs::create_dir_all(&stream).unwrap();
     // 4 s at 25 fps whose frame n has luma 16 + 2n, cut into two parts at 2 s without resetting the clock.
     let whole = root.join("whole.m2ts");
-    ff(&s(&["-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=320x180:r=25:d=4,geq=lum='16+2*N':cb=128:cr=128,format=yuv420p", "-f", "lavfi", "-i", "sine=f=1000:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", "25", "-c:a", "ac3", "-f", "mpegts", &whole.to_string_lossy()]));
-    ff(&s(&["-v", "error", "-y", "-i", &whole.to_string_lossy(), "-c", "copy", "-f", "segment", "-segment_time", "2", "-segment_format", "mpegts", "-segment_start_number", "0", &stream.join("%05d.MTS").to_string_lossy()]));
+    ff(&s(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "nullsrc=s=320x180:r=25:d=4,geq=lum='16+2*N':cb=128:cr=128,format=yuv420p",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=1000:d=4",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-qp",
+        "0",
+        "-g",
+        "25",
+        "-c:a",
+        "ac3",
+        "-f",
+        "mpegts",
+        &whole.to_string_lossy(),
+    ]));
+    ff(&s(&[
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        &whole.to_string_lossy(),
+        "-c",
+        "copy",
+        "-f",
+        "segment",
+        "-segment_time",
+        "2",
+        "-segment_format",
+        "mpegts",
+        "-segment_start_number",
+        "0",
+        &stream.join("%05d.MTS").to_string_lossy(),
+    ]));
     std::fs::remove_file(&whole).unwrap();
     let mut notes = Vec::new();
     let paths = crate::camera::import_paths(&root, &mut notes);
@@ -454,7 +576,17 @@ fn camera_formats_e2e() {
     // Every frame through the engine (each one a fresh seek) equals FFmpeg reading the joined list straight through on
     // the same grid, across the join; the second part's frames (luma 16 + 2n, n from 50) are there.
     let mut cmd = crate::proc::ffmpeg();
-    cmd.args(["-v", "error", "-i"]).arg(&paths[0]).args(["-map", "0:v:0", "-vf", "fps=25:round=up:start_time=0,scale=320:180,format=rgba", "-frames:v", "100", "-f", "rawvideo", "-"]);
+    cmd.args(["-v", "error", "-i"]).arg(&paths[0]).args([
+        "-map",
+        "0:v:0",
+        "-vf",
+        "fps=25:round=up:start_time=0,scale=320:180,format=rgba",
+        "-frames:v",
+        "100",
+        "-f",
+        "rawvideo",
+        "-",
+    ]);
     let all = crate::proc::output(&mut cmd).unwrap().stdout;
     let want: Vec<u8> = all.chunks(320 * 180 * 4).map(|f| f[(90 * 320 + 160) * 4]).collect();
     assert_eq!(want.len(), 100);
@@ -468,19 +600,69 @@ fn camera_formats_e2e() {
     // XAVC-style MP4 (H.264 4:2:2 10-bit, Sony tags, a timecode track).
     let cam = fresh("cam");
     let xavc = cam.join("C0001.MP4");
-    ff(&s(&["-v", "error", "-y", "-f", "lavfi", "-i", "smptehdbars=s=1920x1080:r=25:d=1", "-f", "lavfi", "-i", "sine=f=1000:d=1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s24be", "-metadata", "make=Sony", "-metadata", "model=ILME-FX6", "-timecode", "01:02:03:04", "-f", "mov", &xavc.to_string_lossy()]));
+    ff(&s(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "smptehdbars=s=1920x1080:r=25:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=1000:d=1",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv422p10le",
+        "-c:a",
+        "pcm_s24be",
+        "-metadata",
+        "make=Sony",
+        "-metadata",
+        "model=ILME-FX6",
+        "-timecode",
+        "01:02:03:04",
+        "-f",
+        "mov",
+        &xavc.to_string_lossy(),
+    ]));
     let m = crate::media::probe_media(&xavc).unwrap();
     assert_eq!(m.camera.as_deref(), Some("Sony ILME-FX6"));
     assert!(m.timecode.is_some_and(|t| (t - (3723.0 + 4.0 / 25.0)).abs() < 1e-6), "{:?}", m.timecode);
     bars_ok(&decode(&m, &project_for(&m).settings, 0, 320, 180).unwrap()).unwrap();
     // XDCAM HD422 and DNxHD in MXF OP1a; FFmpeg's own MXF identification is not a camera.
     for (name, args) in [
-        ("XDCAM.MXF", &["-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-b:v", "50M", "-minrate", "50M", "-maxrate", "50M", "-bufsize", "17825792", "-g", "12", "-c:a", "pcm_s16le"][..]),
+        (
+            "XDCAM.MXF",
+            &[
+                "-c:v",
+                "mpeg2video",
+                "-pix_fmt",
+                "yuv422p",
+                "-b:v",
+                "50M",
+                "-minrate",
+                "50M",
+                "-maxrate",
+                "50M",
+                "-bufsize",
+                "17825792",
+                "-g",
+                "12",
+                "-c:a",
+                "pcm_s16le",
+            ][..],
+        ),
         ("DNXHD.MXF", &["-c:v", "dnxhd", "-pix_fmt", "yuv422p", "-b:v", "120M", "-c:a", "pcm_s16le"][..]),
         ("AVCI.MXF", &["-c:v", "libx264", "-avcintra-class", "100", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s24le"][..]),
     ] {
         let f = cam.join(name);
-        let mut a = s(&["-v", "error", "-y", "-f", "lavfi", "-i", "smptehdbars=s=1920x1080:r=25:d=1", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=1"]);
+        let mut a =
+            s(&["-v", "error", "-y", "-f", "lavfi", "-i", "smptehdbars=s=1920x1080:r=25:d=1", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=1"]);
         a.extend(s(args));
         a.extend(s(&["-timecode", "10:00:00:00", "-f", "mxf", &f.to_string_lossy()]));
         ff(&a);
@@ -493,8 +675,42 @@ fn camera_formats_e2e() {
     let (video, audio) = (p2.join("CONTENTS").join("VIDEO"), p2.join("CONTENTS").join("AUDIO"));
     std::fs::create_dir_all(&video).unwrap();
     std::fs::create_dir_all(&audio).unwrap();
-    ff(&s(&["-v", "error", "-y", "-f", "lavfi", "-i", "smptehdbars=s=1920x1080:r=25:d=1", "-c:v", "dnxhd", "-pix_fmt", "yuv422p", "-b:v", "120M", "-timecode", "10:00:00:00", "-f", "mxf_opatom", &video.join("0001AB.MXF").to_string_lossy()]));
-    ff(&s(&["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=1", "-c:a", "pcm_s24le", "-f", "mxf_opatom", "-mxf_audio_edit_rate", "25", &audio.join("0001AB00.MXF").to_string_lossy()]));
+    ff(&s(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "smptehdbars=s=1920x1080:r=25:d=1",
+        "-c:v",
+        "dnxhd",
+        "-pix_fmt",
+        "yuv422p",
+        "-b:v",
+        "120M",
+        "-timecode",
+        "10:00:00:00",
+        "-f",
+        "mxf_opatom",
+        &video.join("0001AB.MXF").to_string_lossy(),
+    ]));
+    ff(&s(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=1000:r=48000:d=1",
+        "-c:a",
+        "pcm_s24le",
+        "-f",
+        "mxf_opatom",
+        "-mxf_audio_edit_rate",
+        "25",
+        &audio.join("0001AB00.MXF").to_string_lossy(),
+    ]));
     let found = crate::camera::import_paths(&p2, &mut notes);
     assert_eq!(found.len(), 2, "{found:?}");
     let items: Vec<MediaItem> = found.iter().map(|f| crate::media::probe_media(f).unwrap()).collect();

@@ -111,7 +111,8 @@ pub enum ViewTransform {
 }
 
 impl ViewTransform {
-    pub const ALL: [ViewTransform; 6] = [ViewTransform::Off, ViewTransform::Srgb, ViewTransform::Rec709, ViewTransform::Pq1000, ViewTransform::Hlg1000, ViewTransform::Lut];
+    pub const ALL: [ViewTransform; 6] =
+        [ViewTransform::Off, ViewTransform::Srgb, ViewTransform::Rec709, ViewTransform::Pq1000, ViewTransform::Hlg1000, ViewTransform::Lut];
 
     pub fn name(self) -> &'static str {
         match self {

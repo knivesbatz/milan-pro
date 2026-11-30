@@ -57,7 +57,12 @@ pub(super) fn shown(tr: &Track, hidden: u16, range: (f64, f64)) -> Vec<Shown<'_>
     let video = tr.kind == TrackKind::Video;
     let visible = |kind| EnvView::of(kind, video).is_none_or(|v| hidden & v.bit() == 0);
     let whole = |owner: String, env| Shown { owner, env, start: 0.0, scale: 1.0, from: f64::NEG_INFINITY, to: f64::INFINITY, locked: false };
-    let mut out: Vec<Shown> = tr.envelopes.iter().filter(|e| !e.points.keys.is_empty() && env_fits(e.kind, video) && visible(e.kind)).map(|e| whole(tr.id.clone(), Cow::Borrowed(e))).collect();
+    let mut out: Vec<Shown> = tr
+        .envelopes
+        .iter()
+        .filter(|e| !e.points.keys.is_empty() && env_fits(e.kind, video) && visible(e.kind))
+        .map(|e| whole(tr.id.clone(), Cow::Borrowed(e)))
+        .collect();
     // R8c: FX envelopes; a video track's keyed FX parameters with View › Show OFX Effect Envelopes.
     if !video || hidden & crate::settings::OFX_SHOWN != 0 {
         out.extend(crate::edit::chain_envelopes(&tr.id, &tr.fx, video).into_iter().map(|(o, e)| whole(o, Cow::Owned(e))));
@@ -65,8 +70,20 @@ pub(super) fn shown(tr: &Track, hidden: u16, range: (f64, f64)) -> Vec<Shown<'_>
     let reach = |c: &&Clip| c.position <= range.1 && c.position + c.duration >= range.0;
     if !video {
         for c in tr.clips.iter().filter(reach) {
-            for e in c.envelopes.iter().filter(|e| matches!(e.kind, EnvKind::Volume | EnvKind::Pan | EnvKind::Mute) && !e.points.keys.is_empty() && visible(e.kind)) {
-                out.push(Shown { owner: c.id.clone(), env: Cow::Borrowed(e), start: c.position, scale: 1.0, from: c.position, to: c.position + c.duration, locked: c.locked });
+            for e in c
+                .envelopes
+                .iter()
+                .filter(|e| matches!(e.kind, EnvKind::Volume | EnvKind::Pan | EnvKind::Mute) && !e.points.keys.is_empty() && visible(e.kind))
+            {
+                out.push(Shown {
+                    owner: c.id.clone(),
+                    env: Cow::Borrowed(e),
+                    start: c.position,
+                    scale: 1.0,
+                    from: c.position,
+                    to: c.position + c.duration,
+                    locked: c.locked,
+                });
             }
         }
         return out;
@@ -74,7 +91,15 @@ pub(super) fn shown(tr: &Track, hidden: u16, range: (f64, f64)) -> Vec<Shown<'_>
     for c in tr.clips.iter().filter(reach) {
         let end = c.position + c.duration;
         if let Some(e) = crate::engine::velocity::of(c).filter(|_| visible(EnvKind::Velocity)) {
-            out.push(Shown { owner: c.id.clone(), env: Cow::Borrowed(e), start: c.position, scale: 1.0, from: c.position, to: end, locked: c.locked });
+            out.push(Shown {
+                owner: c.id.clone(),
+                env: Cow::Borrowed(e),
+                start: c.position,
+                scale: 1.0,
+                from: c.position,
+                to: end,
+                locked: c.locked,
+            });
         }
         if !visible(EnvKind::TransitionProgress) {
             continue;
@@ -119,9 +144,17 @@ pub(super) fn hit(g: &Geo, rows: &[Row], project: &Project, p: Pos2, hidden: u16
     let row = rows.iter().find(|r| p.y >= r.top && p.y < r.top + r.h)?;
     let tr = &project.timeline.tracks(row.is_video)[row.idx];
     let envs: Vec<Shown> = shown(tr, hidden, view(g)).into_iter().filter(|s| !s.locked).collect();
-    let at = |s: &Shown, point: Option<usize>, seg: usize| EnvHit { is_video: row.is_video, track: row.idx, owner: s.owner.clone(), kind: s.env.kind, point, seg };
+    let at = |s: &Shown, point: Option<usize>, seg: usize| EnvHit {
+        is_video: row.is_video,
+        track: row.idx,
+        owner: s.owner.clone(),
+        kind: s.env.kind,
+        point,
+        seg,
+    };
     for s in envs.iter().rev() {
-        if let Some(k) = s.env.points.keys.iter().position(|k| (p.x - s.x_of(g, k.t)).abs() <= 4.0 && (p.y - y_of(row, s.env.kind, k.v)).abs() <= 4.0) {
+        if let Some(k) = s.env.points.keys.iter().position(|k| (p.x - s.x_of(g, k.t)).abs() <= 4.0 && (p.y - y_of(row, s.env.kind, k.v)).abs() <= 4.0)
+        {
             return Some(at(s, Some(k), k));
         }
     }
@@ -163,7 +196,14 @@ pub(super) fn paint(p: &Painter, t: &Theme, g: &Geo, rows: &[Row], project: &Pro
         let p = p.with_clip_rect(lane);
         if row.is_video && hidden & EnvView::TrackKeyframes.bit() == 0 {
             let halos = [&tr.shadow, &tr.glow].into_iter().filter(|h| h.on).flat_map(|h| h.keys.times());
-            let keys = tr.motion.keys.iter().chain(&tr.parent_motion.keys).map(|k| k.t).chain(halos).chain(tr.fx.iter().flat_map(|f| f.params.values()).flat_map(|k| k.keys.iter().map(|k| k.t)));
+            let keys = tr
+                .motion
+                .keys
+                .iter()
+                .chain(&tr.parent_motion.keys)
+                .map(|k| k.t)
+                .chain(halos)
+                .chain(tr.fx.iter().flat_map(|f| f.params.values()).flat_map(|k| k.keys.iter().map(|k| k.t)));
             let y = row.top + row.h - 7.0;
             for x in keys.map(|k| g.to_x(k).round()).filter(|x| *x >= lane.min.x - 4.0 && *x <= lane.max.x + 4.0) {
                 let d = [pos2(x, y - 3.0), pos2(x + 3.0, y), pos2(x, y + 3.0), pos2(x - 3.0, y)];
@@ -174,7 +214,8 @@ pub(super) fn paint(p: &Painter, t: &Theme, g: &Geo, rows: &[Row], project: &Pro
             let kind = s.env.kind;
             let c = color(t, kind);
             // The selected envelope (E / Shift+E pick an FX envelope) is drawn as a hovered one.
-            let hovered = hover.is_some_and(|h| (h.is_video, h.track, &h.owner, h.kind) == (row.is_video, row.idx, &s.owner, kind)) || sel.is_some_and(|e| e.track == s.owner && e.kind == kind);
+            let hovered = hover.is_some_and(|h| (h.is_video, h.track, &h.owner, h.kind) == (row.is_video, row.idx, &s.owner, kind))
+                || sel.is_some_and(|e| e.track == s.owner && e.kind == kind);
             let (x0, x1) = (lane.min.x.max(g.to_x(s.from.max(-1e12))), lane.max.x.min(g.to_x(s.to.min(1e12))));
             if x1 < x0 {
                 continue;
@@ -269,7 +310,15 @@ mod tests {
 
     #[test]
     fn lane_mapping_round_trips() {
-        for kind in [EnvKind::Volume, EnvKind::Pan, EnvKind::Mute, EnvKind::CompositeLevel, EnvKind::Velocity, EnvKind::FadeToColor, EnvKind::TransitionProgress] {
+        for kind in [
+            EnvKind::Volume,
+            EnvKind::Pan,
+            EnvKind::Mute,
+            EnvKind::CompositeLevel,
+            EnvKind::Velocity,
+            EnvKind::FadeToColor,
+            EnvKind::TransitionProgress,
+        ] {
             let (lo, hi) = env_range(kind);
             for k in 0..=20 {
                 let v = lo + (hi - lo) * k as f32 / 20.0;
@@ -298,7 +347,13 @@ mod tests {
         assert_eq!(parse_value(EnvKind::CompositeLevel, &value_text(EnvKind::CompositeLevel, 0.5)), Some(0.5));
         assert_eq!(parse_value(EnvKind::Volume, "-Inf dB"), Some(-120.0));
         assert_eq!(parse_value(EnvKind::Volume, "loud"), None);
-        for (kind, v) in [(EnvKind::Velocity, 2.5), (EnvKind::Velocity, -0.5), (EnvKind::FadeToColor, -0.25), (EnvKind::FadeToColor, 0.75), (EnvKind::TransitionProgress, 0.25)] {
+        for (kind, v) in [
+            (EnvKind::Velocity, 2.5),
+            (EnvKind::Velocity, -0.5),
+            (EnvKind::FadeToColor, -0.25),
+            (EnvKind::FadeToColor, 0.75),
+            (EnvKind::TransitionProgress, 0.25),
+        ] {
             assert_eq!(parse_value(kind, &value_text(kind, v)), Some(v), "{kind:?} {}", value_text(kind, v));
         }
         assert_eq!(value_text(EnvKind::FadeToColor, -0.25), "25.0% Bottom");

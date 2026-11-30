@@ -151,7 +151,8 @@ impl PluginManager {
             caps: String::new(),
         });
         let entries: Vec<ofx::Entry> = ofx::entries().into_iter().chain(aplug::entries()).collect();
-        let ofx_names: std::collections::HashSet<String> = entries.iter().filter(|e| e.kind.starts_with("OFX")).map(|e| e.name.to_lowercase()).collect();
+        let ofx_names: std::collections::HashSet<String> =
+            entries.iter().filter(|e| e.kind.starts_with("OFX")).map(|e| e.name.to_lowercase()).collect();
         let found = entries.into_iter().map(|e| {
             let caps = if e.kind == aex::KIND { self.aex_caps(&e, &ofx_names) } else { String::new() };
             Row {
@@ -167,8 +168,23 @@ impl PluginManager {
             }
         });
         let q = self.query.trim().to_lowercase();
-        let mut v: Vec<Row> = found.chain(builtins).filter(|r| q.is_empty() || [&r.name, &r.group, &r.id, &r.file, &r.kind.to_string(), &status_name(r).to_string()].iter().any(|s| s.to_lowercase().contains(&q))).collect();
-        v.sort_by(|a, b| (!external(a.kind), a.kind, a.group.to_lowercase(), a.name.to_lowercase()).cmp(&(!external(b.kind), b.kind, b.group.to_lowercase(), b.name.to_lowercase())));
+        let mut v: Vec<Row> = found
+            .chain(builtins)
+            .filter(|r| {
+                q.is_empty()
+                    || [&r.name, &r.group, &r.id, &r.file, &r.kind.to_string(), &status_name(r).to_string()]
+                        .iter()
+                        .any(|s| s.to_lowercase().contains(&q))
+            })
+            .collect();
+        v.sort_by(|a, b| {
+            (!external(a.kind), a.kind, a.group.to_lowercase(), a.name.to_lowercase()).cmp(&(
+                !external(b.kind),
+                b.kind,
+                b.group.to_lowercase(),
+                b.name.to_lowercase(),
+            ))
+        });
         v
     }
 }
@@ -191,7 +207,14 @@ impl PluginManager {
     /// An AE-format effect's details: its capability line, what it asked for that Milan does not serve, and a pointer
     /// to the OpenFX version when one of the same name is installed (plan §2.6 (9)).
     fn aex_caps(&self, e: &ofx::Entry, ofx_names: &std::collections::HashSet<String>) -> String {
-        let info = self.cache.binaries.iter().filter(|b| b.path == e.binary).flat_map(|b| &b.plugins).find(|d| ofx::id_of(d) == e.id).and_then(|d| d.aex.as_ref());
+        let info = self
+            .cache
+            .binaries
+            .iter()
+            .filter(|b| b.path == e.binary)
+            .flat_map(|b| &b.plugins)
+            .find(|d| ofx::id_of(d) == e.id)
+            .and_then(|d| d.aex.as_ref());
         let mut parts: Vec<String> = info.map(|a| a.caps.clone()).unwrap_or_default();
         if let Some(a) = info.filter(|a| !a.refused.is_empty()) {
             parts.push(format!("asked for what Milan Pro does not provide: {}", a.refused.join(", ")));
@@ -227,7 +250,9 @@ pub fn plugin_manager_toolbar(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut O
     paint_icon(ui.painter(), Rect::from_center_size(icon.center(), vec2(16.0, 16.0)), Icon::Search, None);
     widgets::search_field(ui, &mut pm.query, "Search plug-ins", 160.0);
     ui.add_space(6.0);
-    out.rescan = tool_button(ui, Icon::Refresh, "Rescan: read every OFX, VST3 and CLAP plug-in again and try failed ones again", !pm.scanning(), false).clicked();
+    out.rescan =
+        tool_button(ui, Icon::Refresh, "Rescan: read every OFX, VST3 and CLAP plug-in again and try failed ones again", !pm.scanning(), false)
+            .clicked();
     let folders = ui.button("Folders");
     if folders.clicked() {
         pm.folders_open = !pm.folders_open;
@@ -252,7 +277,11 @@ pub fn plugin_manager_toolbar(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut O
         let (ae, other): (Vec<_>, Vec<_>) = found.iter().partition(|e| e.kind == aex::KIND);
         let ok = other.iter().filter(|e| e.status == Status::Ok).count();
         let (a, a_ok) = PluginManager::audio_counts();
-        let ae = if prefs.aex.enabled { format!("; {} AE-format found, {} loaded", ae.len(), ae.iter().filter(|e| e.status == Status::Ok).count()) } else { String::new() };
+        let ae = if prefs.aex.enabled {
+            format!("; {} AE-format found, {} loaded", ae.len(), ae.iter().filter(|e| e.status == Status::Ok).count())
+        } else {
+            String::new()
+        };
         format!("{} built in; {} OFX found, {ok} OK; {a} VST3/CLAP found, {a_ok} OK{ae}", plugins::builtins().count(), other.len())
     };
     ui.label(RichText::new(text).font(t.font(t.font.ui)).color(t.text_dim));
@@ -292,17 +321,53 @@ pub fn plugin_manager(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut OfxPrefs)
                 }
                 out.prefs_changed = true;
             }
-            hit.on_hover_text(if !ext { "Built-in plug-ins are always on" } else if on { "On: offered in the FX choosers. Click to turn it off" } else { "Off: not offered or run; projects that use it keep it, bypassed. Click to turn it on" });
+            hit.on_hover_text(if !ext {
+                "Built-in plug-ins are always on"
+            } else if on {
+                "On: offered in the FX choosers. Click to turn it off"
+            } else {
+                "Off: not offered or run; projects that use it keep it, bypassed. Click to turn it on"
+            });
             // LCD text in the list well (UI_SPEC.md §5): dimmer when off, amber when the plug-in failed.
-            let color = if sel { t.sel.text } else if !on { t.lcd.text_dim } else { t.lcd.text };
+            let color = if sel {
+                t.sel.text
+            } else if !on {
+                t.lcd.text_dim
+            } else {
+                t.lcd.text
+            };
             let status_color = if matches!(r.status, Status::Failed(_)) && !sel { t.amber.text } else { color };
             let x = resp.rect.min.x + CHECK_W;
             paint_icon(ui.painter(), Rect::from_min_size(pos2(x + 4.0, resp.rect.center().y - 8.0), vec2(16.0, 16.0)), Icon::FxBadge, None);
-            widgets::row_cells(ui, Rect::from_min_max(pos2(x + 18.0, resp.rect.min.y), resp.rect.max), &[("", COLS[0].1 - 18.0)], std::slice::from_ref(&r.name), color);
+            widgets::row_cells(
+                ui,
+                Rect::from_min_max(pos2(x + 18.0, resp.rect.min.y), resp.rect.max),
+                &[("", COLS[0].1 - 18.0)],
+                std::slice::from_ref(&r.name),
+                color,
+            );
             let at = |k: usize| x + COLS[..k].iter().map(|c| c.1).sum::<f32>();
-            widgets::row_cells(ui, Rect::from_min_max(pos2(at(1), resp.rect.min.y), resp.rect.max), &COLS[1..3], &[r.kind.to_string(), r.group.clone()], color);
-            widgets::row_cells(ui, Rect::from_min_max(pos2(at(3), resp.rect.min.y), resp.rect.max), &COLS[3..4], &[status_name(r).to_string()], status_color);
-            widgets::row_cells(ui, Rect::from_min_max(pos2(at(4), resp.rect.min.y), resp.rect.max), &COLS[4..], std::slice::from_ref(&r.version), color);
+            widgets::row_cells(
+                ui,
+                Rect::from_min_max(pos2(at(1), resp.rect.min.y), resp.rect.max),
+                &COLS[1..3],
+                &[r.kind.to_string(), r.group.clone()],
+                color,
+            );
+            widgets::row_cells(
+                ui,
+                Rect::from_min_max(pos2(at(3), resp.rect.min.y), resp.rect.max),
+                &COLS[3..4],
+                &[status_name(r).to_string()],
+                status_color,
+            );
+            widgets::row_cells(
+                ui,
+                Rect::from_min_max(pos2(at(4), resp.rect.min.y), resp.rect.max),
+                &COLS[4..],
+                std::slice::from_ref(&r.version),
+                color,
+            );
             if resp.clicked() {
                 pm.sel = Some(r.key.clone());
             }
@@ -328,7 +393,13 @@ pub fn plugin_manager(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut OfxPrefs)
         };
         let caps = if r.caps.is_empty() { String::new() } else { format!(" ({})", r.caps) };
         let text = format!("{}, {}, {status}{caps}, {}", r.name, r.kind, r.file);
-        p.with_clip_rect(strip.intersect(ui.clip_rect())).text(pos2(strip.min.x + 6.0, strip.center().y), Align2::LEFT_CENTER, text, t.font(t.font.ui), t.text);
+        p.with_clip_rect(strip.intersect(ui.clip_rect())).text(
+            pos2(strip.min.x + 6.0, strip.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            t.font(t.font.ui),
+            t.text,
+        );
     }
     out
 }
@@ -358,7 +429,8 @@ fn folders_menu(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut OfxPrefs, out: 
         }
         pm.folders_open = false;
     }
-    if widgets::push_button_enabled(ui, pm.only.is_none(), "Add VST3 / CLAP Folder...").on_hover_text("Also in Preferences › VST Effects").clicked() {
+    if widgets::push_button_enabled(ui, pm.only.is_none(), "Add VST3 / CLAP Folder...").on_hover_text("Also in Preferences › VST Effects").clicked()
+    {
         if let Some(d) = rfd::FileDialog::new().set_title("Add a VST3 or CLAP plug-in folder").pick_folder() {
             if !prefs.vst_folders.contains(&d) {
                 prefs.vst_folders.push(d);
@@ -397,7 +469,13 @@ mod tests {
         let mut pm = PluginManager::new(None, Some(Vec::new()));
         assert!(pm.rows().len() >= plugins::PLUGINS.len());
         pm.query = "invert".into();
-        assert!(pm.rows().iter().any(|r| r.id == "milan.fx.invert") && pm.rows().iter().all(|r| r.name.to_lowercase().contains("invert") || r.id.contains("invert") || r.file.to_lowercase().contains("invert")));
+        assert!(
+            pm.rows().iter().any(|r| r.id == "milan.fx.invert")
+                && pm
+                    .rows()
+                    .iter()
+                    .all(|r| r.name.to_lowercase().contains("invert") || r.id.contains("invert") || r.file.to_lowercase().contains("invert"))
+        );
         let mut prefs = OfxPrefs::default();
         let ctx = Context::default();
         crate::ui::fonts::install(&ctx);

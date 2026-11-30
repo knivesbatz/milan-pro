@@ -189,7 +189,9 @@ fn quiet() {
 /// watchdog ends the host when the dialog waits. With `MILAN_HOST_LOG=<file>`, a thread notes every window the plug-in
 /// opens on this thread ("dialog: <title>") in that file, so the report can tell a dialog from a hang.
 fn probe_mode() {
-    use windows_sys::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CREATEWINDOW, DESKTOP_READOBJECTS, DESKTOP_WRITEOBJECTS, SetThreadDesktop};
+    use windows_sys::Win32::System::StationsAndDesktops::{
+        CreateDesktopW, DESKTOP_CREATEWINDOW, DESKTOP_READOBJECTS, DESKTOP_WRITEOBJECTS, SetThreadDesktop,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW, IsWindowVisible};
     // The host's stderr goes nowhere (Milan opens it on a null handle), so a desktop failure is noted in the log file.
@@ -198,7 +200,14 @@ fn probe_mode() {
         let w: Vec<u16> = name.to_string_lossy().encode_utf16().chain([0]).collect();
         // SAFETY: a NUL-terminated name; the desktop handle is kept for the life of the process.
         unsafe {
-            let d = CreateDesktopW(w.as_ptr(), std::ptr::null(), std::ptr::null(), 0, DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS, std::ptr::null());
+            let d = CreateDesktopW(
+                w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS,
+                std::ptr::null(),
+            );
             if d.is_null() || SetThreadDesktop(d) == 0 {
                 desktop_error = Some(format!("cannot use desktop {}: {}", name.to_string_lossy(), std::io::Error::last_os_error()));
             }
@@ -251,7 +260,16 @@ fn serve(name: &str) -> Option<File> {
     let w: Vec<u16> = name.encode_utf16().chain([0]).collect();
     // SAFETY: a NUL-terminated name; the handle is owned by the returned File.
     unsafe {
-        let h = CreateNamedPipeW(w.as_ptr(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16, 1 << 16, 0, std::ptr::null());
+        let h = CreateNamedPipeW(
+            w.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            1 << 16,
+            1 << 16,
+            0,
+            std::ptr::null(),
+        );
         if h == INVALID_HANDLE_VALUE {
             return None;
         }

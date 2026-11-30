@@ -7,12 +7,22 @@ use crate::plugins::mvfx::WHITE;
 use crate::plugins::FxEval;
 use crate::vfx::ColorOp;
 
-
 /// R50: the rows live in `milan-core` (`plugins::mvfx::looks`).
 pub use crate::plugins::mvfx::looks::PLUGINS;
 
 /// Change every frame without a keyframe.
-pub const TEMPORAL: &[&str] = &["milan.fx.film_grain", "milan.fx.add_noise", "milan.fx.film_effects", "milan.fx.light_leak", "milan.fx.film_burn", "milan.fx.glitch", "milan.fx.vhs", "milan.fx.webcam", "milan.fx.night_vision", "milan.fx.tv_simulator"];
+pub const TEMPORAL: &[&str] = &[
+    "milan.fx.film_grain",
+    "milan.fx.add_noise",
+    "milan.fx.film_effects",
+    "milan.fx.light_leak",
+    "milan.fx.film_burn",
+    "milan.fx.glitch",
+    "milan.fx.vhs",
+    "milan.fx.webcam",
+    "milan.fx.night_vision",
+    "milan.fx.tv_simulator",
+];
 /// Blur on the way (parity 3 in 255).
 #[cfg(test)]
 pub const BLURS: &[&str] = &["milan.fx.glow", "milan.fx.soft_contrast", "milan.fx.starburst", "milan.fx.light_rays"];
@@ -118,7 +128,11 @@ pub fn recipe(e: &FxEval, w: usize, h: usize) -> Option<Vec<Step>> {
             let gp = e.f("glow_percent");
             let r = ((0.004 + 0.03 * gp) * hf).round().max(1.0) as usize;
             m.f[0][0] = e.f("intensity");
-            vec![bright(1.0 - gp, e.f("suppression"), e.c("color")), Step::Blur { of: Src::Step(0), rx: r, ry: r }, k("add", m, vec![], Src::In(0), Src::Step(1))]
+            vec![
+                bright(1.0 - gp, e.f("suppression"), e.c("color")),
+                Step::Blur { of: Src::Step(0), rx: r, ry: r },
+                k("add", m, vec![], Src::In(0), Src::Step(1)),
+            ]
         }
         "milan.fx.soft_contrast" => {
             let d = e.f("diffusion") / 100.0;
@@ -196,7 +210,12 @@ pub fn recipe(e: &FxEval, w: usize, h: usize) -> Option<Vec<Step>> {
         "milan.fx.tv_simulator" => {
             let t = e.f(super::T);
             let roll = if e.f("vsync") > 0.0 { ((t * e.f("vsync") * 1.3).fract() * hf).floor() } else { 0.0 };
-            m.i = [(1.0 + e.f("detail") * 3.0).round() as i32 * ((hf / 540.0).round() as i32).max(1), roll as i32, (super::frame_no(e) & 1) as i32, (e.f("phasing") * 0.006 * wf).round() as i32];
+            m.i = [
+                (1.0 + e.f("detail") * 3.0).round() as i32 * ((hf / 540.0).round() as i32).max(1),
+                roll as i32,
+                (super::frame_no(e) & 1) as i32,
+                (e.f("phasing") * 0.006 * wf).round() as i32,
+            ];
             m.j[0] = frame_seed(e, 7);
             m.f[0] = [e.f("aperture"), e.f("interlacing"), e.f("line_sync") * 0.04 * wf, e.f("phosphor")];
             m.f[1] = [e.f("static"), (0.04 * hf).max(1.0), hf, 0.0];

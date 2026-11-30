@@ -112,19 +112,40 @@ pub enum Rate {
     Default,
     /// Constant quality: CRF (x264, x265, SVT-AV1, VP8, VP9) or qscale (MPEG-2, MJPEG).
     Quality(u32),
-    Vbr { avg: u32, max: u32 },
+    Vbr {
+        avg: u32,
+        max: u32,
+    },
     Cbr(u32),
 }
 
 impl Default for Template {
     fn default() -> Self {
-        Self { name: "Untitled".into(), notes: String::new(), container: "mp4".into(), video: Some(VideoEnc::default()), audio: Some(AudioEnc::default()), quality: None }
+        Self {
+            name: "Untitled".into(),
+            notes: String::new(),
+            container: "mp4".into(),
+            video: Some(VideoEnc::default()),
+            audio: Some(AudioEnc::default()),
+            quality: None,
+        }
     }
 }
 
 impl Default for VideoEnc {
     fn default() -> Self {
-        Self { codec: "libx264".into(), size: None, fps: None, field: None, par: None, rate: Rate::Quality(18), preset: String::new(), profile: String::new(), pix_fmt: String::new(), color: ColorOut::Sdr }
+        Self {
+            codec: "libx264".into(),
+            size: None,
+            fps: None,
+            field: None,
+            par: None,
+            rate: Rate::Quality(18),
+            preset: String::new(),
+            profile: String::new(),
+            pix_fmt: String::new(),
+            color: ColorOut::Sdr,
+        }
     }
 }
 
@@ -147,21 +168,131 @@ pub struct Container {
     pub chapters: bool,
 }
 
-const ALL_V: &[&str] = &["libx264", "libx265", "libsvtav1", "libvpx-vp9", "libvpx", "mpeg2video", "prores_ks", "dnxhd", "cfhd", "ffv1", "mjpeg", "h264_hw", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "hevc_hw", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf", "av1_hw", "av1_nvenc", "av1_qsv", "av1_amf", "av1_mf"];
+const ALL_V: &[&str] = &[
+    "libx264",
+    "libx265",
+    "libsvtav1",
+    "libvpx-vp9",
+    "libvpx",
+    "mpeg2video",
+    "prores_ks",
+    "dnxhd",
+    "cfhd",
+    "ffv1",
+    "mjpeg",
+    "h264_hw",
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_mf",
+    "hevc_hw",
+    "hevc_nvenc",
+    "hevc_qsv",
+    "hevc_amf",
+    "hevc_mf",
+    "av1_hw",
+    "av1_nvenc",
+    "av1_qsv",
+    "av1_amf",
+    "av1_mf",
+];
 // R22: the hardware encoders a format can hold beside the software ones (`VCODECS`).
-const MP4_V: &[&str] = &["libx264", "libx265", "libsvtav1", "libvpx-vp9", "h264_hw", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "hevc_hw", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf", "av1_hw", "av1_nvenc", "av1_qsv", "av1_amf", "av1_mf"];
-const MOV_V: &[&str] = &["libx264", "libx265", "prores_ks", "dnxhd", "cfhd", "mjpeg", "h264_hw", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "hevc_hw", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf"];
-const TS_V: &[&str] = &["mpeg2video", "libx264", "libx265", "h264_hw", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "hevc_hw", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf"];
+const MP4_V: &[&str] = &[
+    "libx264",
+    "libx265",
+    "libsvtav1",
+    "libvpx-vp9",
+    "h264_hw",
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_mf",
+    "hevc_hw",
+    "hevc_nvenc",
+    "hevc_qsv",
+    "hevc_amf",
+    "hevc_mf",
+    "av1_hw",
+    "av1_nvenc",
+    "av1_qsv",
+    "av1_amf",
+    "av1_mf",
+];
+const MOV_V: &[&str] = &[
+    "libx264",
+    "libx265",
+    "prores_ks",
+    "dnxhd",
+    "cfhd",
+    "mjpeg",
+    "h264_hw",
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_mf",
+    "hevc_hw",
+    "hevc_nvenc",
+    "hevc_qsv",
+    "hevc_amf",
+    "hevc_mf",
+];
+const TS_V: &[&str] = &[
+    "mpeg2video",
+    "libx264",
+    "libx265",
+    "h264_hw",
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_mf",
+    "hevc_hw",
+    "hevc_nvenc",
+    "hevc_qsv",
+    "hevc_amf",
+    "hevc_mf",
+];
 const AVI_V: &[&str] = &["mjpeg", "libx264", "ffv1", "mpeg2video", "h264_hw", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"];
 const WEBM_V: &[&str] = &["libvpx-vp9", "libvpx", "libsvtav1", "av1_hw", "av1_nvenc", "av1_qsv", "av1_amf", "av1_mf"];
 pub static CONTAINERS: [Container; 18] = [
-    Container { id: "mp4", label: "MP4", ext: "mp4", muxer: "mp4", video: MP4_V, audio: &["aac", "libmp3lame", "ac3", "eac3", "alac", "libopus"], chapters: true },
+    Container {
+        id: "mp4",
+        label: "MP4",
+        ext: "mp4",
+        muxer: "mp4",
+        video: MP4_V,
+        audio: &["aac", "libmp3lame", "ac3", "eac3", "alac", "libopus"],
+        chapters: true,
+    },
     Container { id: "mov", label: "QuickTime", ext: "mov", muxer: "mov", video: MOV_V, audio: &["pcm", "aac", "alac"], chapters: true },
-    Container { id: "mkv", label: "Matroska", ext: "mkv", muxer: "matroska", video: ALL_V, audio: &["pcm", "flac", "aac", "libopus", "libvorbis", "ac3", "eac3", "libmp3lame", "alac"], chapters: true },
+    Container {
+        id: "mkv",
+        label: "Matroska",
+        ext: "mkv",
+        muxer: "matroska",
+        video: ALL_V,
+        audio: &["pcm", "flac", "aac", "libopus", "libvorbis", "ac3", "eac3", "libmp3lame", "alac"],
+        chapters: true,
+    },
     Container { id: "webm", label: "WebM", ext: "webm", muxer: "webm", video: WEBM_V, audio: &["libopus", "libvorbis"], chapters: true },
     Container { id: "avi", label: "AVI", ext: "avi", muxer: "avi", video: AVI_V, audio: &["pcm", "libmp3lame", "ac3"], chapters: false },
-    Container { id: "ts", label: "MPEG-2 Transport Stream", ext: "m2ts", muxer: "mpegts", video: TS_V, audio: &["ac3", "eac3", "aac", "mp2"], chapters: false },
-    Container { id: "mpg", label: "MPEG-2 Program Stream", ext: "mpg", muxer: "vob", video: &["mpeg2video"], audio: &["ac3", "mp2"], chapters: false },
+    Container {
+        id: "ts",
+        label: "MPEG-2 Transport Stream",
+        ext: "m2ts",
+        muxer: "mpegts",
+        video: TS_V,
+        audio: &["ac3", "eac3", "aac", "mp2"],
+        chapters: false,
+    },
+    Container {
+        id: "mpg",
+        label: "MPEG-2 Program Stream",
+        ext: "mpg",
+        muxer: "vob",
+        video: &["mpeg2video"],
+        audio: &["ac3", "mp2"],
+        chapters: false,
+    },
     Container { id: "mxf", label: "MXF", ext: "mxf", muxer: "mxf", video: &["dnxhd", "mpeg2video"], audio: &["pcm"], chapters: false },
     Container { id: "image", label: "Image Sequence", ext: "", muxer: "image2", video: &["png", "tiff", "exr", "dpx"], audio: &[], chapters: false },
     Container { id: "wav", label: "Wave", ext: "wav", muxer: "wav", video: &[], audio: &["pcm"], chapters: false },
@@ -214,12 +345,84 @@ const fn hwc(enc: &'static str, label: &'static str, hw: &'static str, q: (u32, 
 }
 
 pub static VCODECS: [VCodec; 30] = [
-    VCodec { enc: "libx264", label: "H.264", pix_fmts: &["yuv420p", "yuv422p", "yuv444p", "yuv420p10le"], rates: "QVC", q: (0, 51), preset: ("-preset", X26X_PRESETS), profile: NONE_P, interlace: true, ext: "", hw: "", extra: &[] },
-    VCodec { enc: "libx265", label: "HEVC", pix_fmts: &["yuv420p", "yuv420p10le", "yuv422p10le"], rates: "QVC", q: (0, 51), preset: ("-preset", X26X_PRESETS), profile: NONE_P, interlace: false, ext: "", hw: "", extra: &[] },
-    VCodec { enc: "libsvtav1", label: "AV1", pix_fmts: &["yuv420p", "yuv420p10le"], rates: "QV", q: (1, 63), preset: ("-preset", &["8", "4", "5", "6", "7", "9", "10", "11", "12"]), profile: NONE_P, interlace: false, ext: "", hw: "", extra: &[] },
-    VCodec { enc: "libvpx-vp9", label: "VP9", pix_fmts: &["yuv420p", "yuv444p"], rates: "QVC", q: (0, 63), preset: ("-deadline", &["good", "best", "realtime"]), profile: NONE_P, interlace: false, ext: "", hw: "", extra: &["-row-mt", "1"] },
-    VCodec { enc: "libvpx", label: "VP8", pix_fmts: &["yuv420p"], rates: "QVC", q: (4, 63), preset: ("-deadline", &["good", "best", "realtime"]), profile: NONE_P, interlace: false, ext: "", hw: "", extra: &[] },
-    VCodec { enc: "mpeg2video", label: "MPEG-2", pix_fmts: &["yuv420p", "yuv422p"], rates: "QVC", q: (2, 31), preset: ("", &[]), profile: NONE_P, interlace: true, ext: "", hw: "", extra: &[] },
+    VCodec {
+        enc: "libx264",
+        label: "H.264",
+        pix_fmts: &["yuv420p", "yuv422p", "yuv444p", "yuv420p10le"],
+        rates: "QVC",
+        q: (0, 51),
+        preset: ("-preset", X26X_PRESETS),
+        profile: NONE_P,
+        interlace: true,
+        ext: "",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "libx265",
+        label: "HEVC",
+        pix_fmts: &["yuv420p", "yuv420p10le", "yuv422p10le"],
+        rates: "QVC",
+        q: (0, 51),
+        preset: ("-preset", X26X_PRESETS),
+        profile: NONE_P,
+        interlace: false,
+        ext: "",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "libsvtav1",
+        label: "AV1",
+        pix_fmts: &["yuv420p", "yuv420p10le"],
+        rates: "QV",
+        q: (1, 63),
+        preset: ("-preset", &["8", "4", "5", "6", "7", "9", "10", "11", "12"]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "libvpx-vp9",
+        label: "VP9",
+        pix_fmts: &["yuv420p", "yuv444p"],
+        rates: "QVC",
+        q: (0, 63),
+        preset: ("-deadline", &["good", "best", "realtime"]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "",
+        hw: "",
+        extra: &["-row-mt", "1"],
+    },
+    VCodec {
+        enc: "libvpx",
+        label: "VP8",
+        pix_fmts: &["yuv420p"],
+        rates: "QVC",
+        q: (4, 63),
+        preset: ("-deadline", &["good", "best", "realtime"]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "mpeg2video",
+        label: "MPEG-2",
+        pix_fmts: &["yuv420p", "yuv422p"],
+        rates: "QVC",
+        q: (2, 31),
+        preset: ("", &[]),
+        profile: NONE_P,
+        interlace: true,
+        ext: "",
+        hw: "",
+        extra: &[],
+    },
     VCodec {
         enc: "prores_ks",
         label: "ProRes",
@@ -227,10 +430,21 @@ pub static VCODECS: [VCodec; 30] = [
         rates: "D",
         q: (0, 0),
         preset: ("", &[]),
-        profile: ("-profile:v", &[("2", "422", &["yuv422p10le"]), ("0", "422 Proxy", &["yuv422p10le"]), ("1", "422 LT", &["yuv422p10le"]), ("3", "422 HQ", &["yuv422p10le"]), ("4", "4444", &["yuv444p10le", "yuva444p10le"]), ("5", "4444 XQ", &["yuv444p10le", "yuva444p10le"])]),
+        profile: (
+            "-profile:v",
+            &[
+                ("2", "422", &["yuv422p10le"]),
+                ("0", "422 Proxy", &["yuv422p10le"]),
+                ("1", "422 LT", &["yuv422p10le"]),
+                ("3", "422 HQ", &["yuv422p10le"]),
+                ("4", "4444", &["yuv444p10le", "yuva444p10le"]),
+                ("5", "4444 XQ", &["yuv444p10le", "yuva444p10le"]),
+            ],
+        ),
         interlace: true,
         ext: "",
-        hw: "", extra: &["-vendor", "apl0"],
+        hw: "",
+        extra: &["-vendor", "apl0"],
     },
     VCodec {
         enc: "dnxhd",
@@ -239,11 +453,22 @@ pub static VCODECS: [VCodec; 30] = [
         rates: "DC",
         q: (0, 0),
         preset: ("", &[]),
-        profile: ("-profile:v", &[("dnxhr_sq", "DNxHR SQ", &["yuv422p"]), ("dnxhr_lb", "DNxHR LB", &["yuv422p"]), ("dnxhr_hq", "DNxHR HQ", &["yuv422p"]), ("dnxhr_hqx", "DNxHR HQX", &["yuv422p10le"]), ("dnxhr_444", "DNxHR 444", &["yuv444p10le"]), ("dnxhd", "DNxHD", &["yuv422p", "yuv422p10le"])]),
+        profile: (
+            "-profile:v",
+            &[
+                ("dnxhr_sq", "DNxHR SQ", &["yuv422p"]),
+                ("dnxhr_lb", "DNxHR LB", &["yuv422p"]),
+                ("dnxhr_hq", "DNxHR HQ", &["yuv422p"]),
+                ("dnxhr_hqx", "DNxHR HQX", &["yuv422p10le"]),
+                ("dnxhr_444", "DNxHR 444", &["yuv444p10le"]),
+                ("dnxhd", "DNxHD", &["yuv422p", "yuv422p10le"]),
+            ],
+        ),
         // DNxHR cannot be interlaced (ffmpeg 9), and DNxHD's sizes and rates are fixed per raster.
         interlace: false,
         ext: "",
-        hw: "", extra: &[],
+        hw: "",
+        extra: &[],
     },
     VCodec {
         enc: "cfhd",
@@ -252,17 +477,100 @@ pub static VCODECS: [VCodec; 30] = [
         rates: "D",
         q: (0, 0),
         preset: ("", &[]),
-        profile: ("-quality", &[("film1", "Film Scan 1", &[]), ("film3+", "Film Scan 3+", &[]), ("film2", "Film Scan 2", &[]), ("high", "High", &[]), ("medium", "Medium", &[]), ("low", "Low", &[])]),
+        profile: (
+            "-quality",
+            &[
+                ("film1", "Film Scan 1", &[]),
+                ("film3+", "Film Scan 3+", &[]),
+                ("film2", "Film Scan 2", &[]),
+                ("high", "High", &[]),
+                ("medium", "Medium", &[]),
+                ("low", "Low", &[]),
+            ],
+        ),
         interlace: false,
         ext: "",
-        hw: "", extra: &[],
+        hw: "",
+        extra: &[],
     },
-    VCodec { enc: "ffv1", label: "FFV1", pix_fmts: &["bgr0", "bgra", "yuv422p10le", "yuv444p10le"], rates: "D", q: (0, 0), preset: ("", &[]), profile: NONE_P, interlace: false, ext: "", hw: "", extra: &["-level", "3", "-g", "1", "-slicecrc", "1"] },
-    VCodec { enc: "mjpeg", label: "MJPEG", pix_fmts: &["yuvj422p", "yuvj420p", "yuvj444p"], rates: "Q", q: (2, 31), preset: ("", &[]), profile: NONE_P, interlace: false, ext: "", hw: "", extra: &[] },
-    VCodec { enc: "png", label: "PNG", pix_fmts: &["rgb24", "rgba"], rates: "D", q: (0, 0), preset: ("", &[]), profile: NONE_P, interlace: false, ext: "png", hw: "", extra: &[] },
-    VCodec { enc: "tiff", label: "TIFF", pix_fmts: &["rgb24", "rgba", "rgb48le"], rates: "D", q: (0, 0), preset: ("", &[]), profile: NONE_P, interlace: false, ext: "tif", hw: "", extra: &[] },
-    VCodec { enc: "exr", label: "OpenEXR", pix_fmts: &["gbrpf32le", "gbrapf32le"], rates: "D", q: (0, 0), preset: ("", &[]), profile: NONE_P, interlace: false, ext: "exr", hw: "", extra: &[] },
-    VCodec { enc: "dpx", label: "DPX", pix_fmts: &["rgb24", "rgb48le"], rates: "D", q: (0, 0), preset: ("", &[]), profile: NONE_P, interlace: false, ext: "dpx", hw: "", extra: &[] },
+    VCodec {
+        enc: "ffv1",
+        label: "FFV1",
+        pix_fmts: &["bgr0", "bgra", "yuv422p10le", "yuv444p10le"],
+        rates: "D",
+        q: (0, 0),
+        preset: ("", &[]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "",
+        hw: "",
+        extra: &["-level", "3", "-g", "1", "-slicecrc", "1"],
+    },
+    VCodec {
+        enc: "mjpeg",
+        label: "MJPEG",
+        pix_fmts: &["yuvj422p", "yuvj420p", "yuvj444p"],
+        rates: "Q",
+        q: (2, 31),
+        preset: ("", &[]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "png",
+        label: "PNG",
+        pix_fmts: &["rgb24", "rgba"],
+        rates: "D",
+        q: (0, 0),
+        preset: ("", &[]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "png",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "tiff",
+        label: "TIFF",
+        pix_fmts: &["rgb24", "rgba", "rgb48le"],
+        rates: "D",
+        q: (0, 0),
+        preset: ("", &[]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "tif",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "exr",
+        label: "OpenEXR",
+        pix_fmts: &["gbrpf32le", "gbrapf32le"],
+        rates: "D",
+        q: (0, 0),
+        preset: ("", &[]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "exr",
+        hw: "",
+        extra: &[],
+    },
+    VCodec {
+        enc: "dpx",
+        label: "DPX",
+        pix_fmts: &["rgb24", "rgb48le"],
+        rates: "D",
+        q: (0, 0),
+        preset: ("", &[]),
+        profile: NONE_P,
+        interlace: false,
+        ext: "dpx",
+        hw: "",
+        extra: &[],
+    },
     // R22: hardware encoders. The placeholders first (what the built-in templates name), then each device's encoder with
     // its own rate control (`Template::video_args`); 8-bit 4:2:0 only, the one pixel format every device takes.
     hwc("h264_hw", "H.264 (hardware)", "auto", (0, 51), ("", &[])),
@@ -295,8 +603,20 @@ pub struct ACodec {
 
 pub static ACODECS: [ACodec; 10] = [
     ACodec { enc: "pcm", label: "PCM", rates: &[], kbps: &[], bits: true },
-    ACodec { enc: "aac", label: "AAC", rates: &[96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000], kbps: &[128, 160, 192, 256, 320], bits: false },
-    ACodec { enc: "libmp3lame", label: "MP3", rates: &[48_000, 44_100, 32_000, 24_000, 22_050, 16_000], kbps: &[128, 160, 192, 256, 320], bits: false },
+    ACodec {
+        enc: "aac",
+        label: "AAC",
+        rates: &[96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000],
+        kbps: &[128, 160, 192, 256, 320],
+        bits: false,
+    },
+    ACodec {
+        enc: "libmp3lame",
+        label: "MP3",
+        rates: &[48_000, 44_100, 32_000, 24_000, 22_050, 16_000],
+        kbps: &[128, 160, 192, 256, 320],
+        bits: false,
+    },
     ACodec { enc: "libopus", label: "Opus", rates: &[48_000, 24_000, 16_000, 12_000, 8_000], kbps: &[64, 96, 128, 160, 192, 256], bits: false },
     ACodec { enc: "libvorbis", label: "Vorbis", rates: &[], kbps: &[96, 128, 160, 192, 256, 320], bits: false },
     ACodec { enc: "flac", label: "FLAC", rates: &[], kbps: &[], bits: true },
@@ -505,7 +825,11 @@ impl Template {
         if let Some(a) = &self.audio {
             let k = a.codec().ok_or_else(|| format!("Unknown audio codec \"{}\".", a.codec))?;
             if !c.audio.contains(&k.enc) {
-                return Err(if c.audio.is_empty() { format!("{} has no audio.", c.label) } else { format!("{} cannot hold {} audio.", c.label, k.label) });
+                return Err(if c.audio.is_empty() {
+                    format!("{} has no audio.", c.label)
+                } else {
+                    format!("{} cannot hold {} audio.", c.label, k.label)
+                });
             }
             match a.channels {
                 1 | 2 => {}
@@ -576,8 +900,12 @@ impl Template {
         match (v.rate, k.hw) {
             // R22: each device's own rate control switches.
             (Rate::Quality(q), "nvenc") => push(&mut a, &["-rc", "constqp", "-qp", &q.to_string()]),
-            (Rate::Vbr { avg, max }, "nvenc") => push(&mut a, &["-rc", "vbr", "-b:v", &format!("{avg}k"), "-maxrate", &format!("{max}k"), "-bufsize", &format!("{}k", max * 2)]),
-            (Rate::Cbr(r), "nvenc") => push(&mut a, &["-rc", "cbr", "-b:v", &format!("{r}k"), "-maxrate", &format!("{r}k"), "-bufsize", &format!("{r}k")]),
+            (Rate::Vbr { avg, max }, "nvenc") => {
+                push(&mut a, &["-rc", "vbr", "-b:v", &format!("{avg}k"), "-maxrate", &format!("{max}k"), "-bufsize", &format!("{}k", max * 2)])
+            }
+            (Rate::Cbr(r), "nvenc") => {
+                push(&mut a, &["-rc", "cbr", "-b:v", &format!("{r}k"), "-maxrate", &format!("{r}k"), "-bufsize", &format!("{r}k")])
+            }
             (Rate::Quality(q), "qsv") => push(&mut a, &["-global_quality", &q.to_string()]),
             (Rate::Quality(q), "amf") => push(&mut a, &["-rc", "cqp", "-qp_i", &q.to_string(), "-qp_p", &q.to_string()]),
             (Rate::Vbr { avg, max }, "amf") => push(&mut a, &["-rc", "vbr_peak", "-b:v", &format!("{avg}k"), "-maxrate", &format!("{max}k")]),
@@ -587,15 +915,20 @@ impl Template {
             (Rate::Cbr(r), "mf") => push(&mut a, &["-rate_control", "cbr", "-b:v", &format!("{r}k")]),
             (Rate::Default, _) => {}
             (rate, _) => match (rate, k.enc) {
-            (Rate::Quality(q), "mpeg2video" | "mjpeg") => push(&mut a, &["-q:v", &q.to_string()]),
-            // libvpx's CRF is capped by -b:v: 0 lifts the cap on VP9; VP8 needs one.
-            (Rate::Quality(q), "libvpx-vp9") => push(&mut a, &["-crf", &q.to_string(), "-b:v", "0"]),
-            (Rate::Quality(q), "libvpx") => push(&mut a, &["-crf", &q.to_string(), "-b:v", "50M"]),
-            (Rate::Quality(q), _) => push(&mut a, &["-crf", &q.to_string()]),
-            (Rate::Vbr { avg, max }, _) => push(&mut a, &["-b:v", &format!("{avg}k"), "-maxrate", &format!("{max}k"), "-bufsize", &format!("{}k", max * 2)]),
-            (Rate::Cbr(r), "dnxhd") => push(&mut a, &["-b:v", &format!("{r}k")]),
-            (Rate::Cbr(r), _) => push(&mut a, &["-b:v", &format!("{r}k"), "-minrate", &format!("{r}k"), "-maxrate", &format!("{r}k"), "-bufsize", &format!("{r}k")]),
-            (Rate::Default, _) => {}
+                (Rate::Quality(q), "mpeg2video" | "mjpeg") => push(&mut a, &["-q:v", &q.to_string()]),
+                // libvpx's CRF is capped by -b:v: 0 lifts the cap on VP9; VP8 needs one.
+                (Rate::Quality(q), "libvpx-vp9") => push(&mut a, &["-crf", &q.to_string(), "-b:v", "0"]),
+                (Rate::Quality(q), "libvpx") => push(&mut a, &["-crf", &q.to_string(), "-b:v", "50M"]),
+                (Rate::Quality(q), _) => push(&mut a, &["-crf", &q.to_string()]),
+                (Rate::Vbr { avg, max }, _) => {
+                    push(&mut a, &["-b:v", &format!("{avg}k"), "-maxrate", &format!("{max}k"), "-bufsize", &format!("{}k", max * 2)])
+                }
+                (Rate::Cbr(r), "dnxhd") => push(&mut a, &["-b:v", &format!("{r}k")]),
+                (Rate::Cbr(r), _) => push(
+                    &mut a,
+                    &["-b:v", &format!("{r}k"), "-minrate", &format!("{r}k"), "-maxrate", &format!("{r}k"), "-bufsize", &format!("{r}k")],
+                ),
+                (Rate::Default, _) => {}
             },
         }
         if !k.preset.0.is_empty() {
@@ -722,7 +1055,9 @@ impl Template {
 
     /// Follows the project's audio settings: its sample rate and bit depth.
     pub fn matches_audio(&self, s: &ProjectSettings) -> bool {
-        self.audio.as_ref().is_none_or(|a| a.sample_rate(s.sample_rate, &self.container) == s.sample_rate && (!a.codec().is_some_and(|c| c.bits) || a.bits(s) == s.bit_depth))
+        self.audio.as_ref().is_none_or(|a| {
+            a.sample_rate(s.sample_rate, &self.container) == s.sample_rate && (!a.codec().is_some_and(|c| c.bits) || a.bits(s) == s.bit_depth)
+        })
     }
 }
 
@@ -749,34 +1084,112 @@ pub static BUILTIN: LazyLock<Vec<Template>> = LazyLock::new(|| {
     let (hd, uhd, p720) = (Some((1920, 1080)), Some((3840, 2160)), Some((1280, 720)));
     let x264 = |size, rate| vid("libx264", size, rate, "", "");
     vec![
-        tpl("MP4 H.264 (AAC)", "Use this setting to create a high-quality file at the project size, suited to uploading and playback.", "mp4", x264(None, Quality(18)), aud("aac", 320)),
-        tpl("MP4 H.265 (HEVC)", "High-efficiency video at the project size: smaller files for the same quality.", "mp4", vid("libx265", None, Quality(22), "", ""), aud("aac", 320)),
-        tpl("MOV ProRes 422", "Intermediate-quality master for further editing and grading.", "mov", vid("prores_ks", None, Default, "2", ""), aud("pcm", 0)),
+        tpl(
+            "MP4 H.264 (AAC)",
+            "Use this setting to create a high-quality file at the project size, suited to uploading and playback.",
+            "mp4",
+            x264(None, Quality(18)),
+            aud("aac", 320),
+        ),
+        tpl(
+            "MP4 H.265 (HEVC)",
+            "High-efficiency video at the project size: smaller files for the same quality.",
+            "mp4",
+            vid("libx265", None, Quality(22), "", ""),
+            aud("aac", 320),
+        ),
+        tpl(
+            "MOV ProRes 422",
+            "Intermediate-quality master for further editing and grading.",
+            "mov",
+            vid("prores_ks", None, Default, "2", ""),
+            aud("pcm", 0),
+        ),
         tpl("WAV audio only", "Uncompressed stereo audio mix at the project's bit depth.", "wav", None, aud("pcm", 0)),
         tpl("MP3 audio only", "Compressed 320 kbps stereo audio mix.", "mp3", None, aud("libmp3lame", 320)),
         tpl("YouTube 1080p", "1920x1080 H.264 at 16 Mbps for upload to YouTube.", "mp4", x264(hd, Vbr { avg: 16_000, max: 24_000 }), aud("aac", 320)),
-        tpl("YouTube 2160p", "3840x2160 (4K) H.264 at 45 Mbps for upload to YouTube.", "mp4", x264(uhd, Vbr { avg: 45_000, max: 68_000 }), aud("aac", 320)),
+        tpl(
+            "YouTube 2160p",
+            "3840x2160 (4K) H.264 at 45 Mbps for upload to YouTube.",
+            "mp4",
+            x264(uhd, Vbr { avg: 45_000, max: 68_000 }),
+            aud("aac", 320),
+        ),
         tpl("Vimeo 1080p", "1920x1080 H.264 at 20 Mbps for upload to Vimeo.", "mp4", x264(hd, Vbr { avg: 20_000, max: 30_000 }), aud("aac", 320)),
         tpl("Web 720p", "1280x720 H.264 at 6 Mbps for web pages and streaming.", "mp4", x264(p720, Vbr { avg: 6_000, max: 9_000 }), aud("aac", 192)),
-        tpl("Social Vertical 1080x1920", "Portrait 1080x1920 H.264 for phone-first social video.", "mp4", x264(Some((1080, 1920)), Vbr { avg: 12_000, max: 18_000 }), aud("aac", 256)),
+        tpl(
+            "Social Vertical 1080x1920",
+            "Portrait 1080x1920 H.264 for phone-first social video.",
+            "mp4",
+            x264(Some((1080, 1920)), Vbr { avg: 12_000, max: 18_000 }),
+            aud("aac", 256),
+        ),
         tpl("ProRes 422 HQ", "High-quality 10-bit 4:2:2 master.", "mov", vid("prores_ks", None, Default, "3", ""), aud("pcm", 0)),
-        tpl("ProRes 4444 (alpha)", "10-bit 4:4:4 master with an alpha channel: transparent where no track covers the frame.", "mov", vid("prores_ks", None, Default, "4", "yuva444p10le"), aud("pcm", 0)),
-        tpl("DNxHR LB", "Avid DNxHR Low Bandwidth (8-bit 4:2:2) for offline editing.", "mov", vid("dnxhd", None, Default, "dnxhr_lb", "yuv422p"), aud("pcm", 0)),
+        tpl(
+            "ProRes 4444 (alpha)",
+            "10-bit 4:4:4 master with an alpha channel: transparent where no track covers the frame.",
+            "mov",
+            vid("prores_ks", None, Default, "4", "yuva444p10le"),
+            aud("pcm", 0),
+        ),
+        tpl(
+            "DNxHR LB",
+            "Avid DNxHR Low Bandwidth (8-bit 4:2:2) for offline editing.",
+            "mov",
+            vid("dnxhd", None, Default, "dnxhr_lb", "yuv422p"),
+            aud("pcm", 0),
+        ),
         tpl("DNxHR SQ", "Avid DNxHR Standard Quality (8-bit 4:2:2).", "mov", vid("dnxhd", None, Default, "dnxhr_sq", "yuv422p"), aud("pcm", 0)),
         tpl("DNxHR HQ", "Avid DNxHR High Quality (8-bit 4:2:2).", "mov", vid("dnxhd", None, Default, "dnxhr_hq", "yuv422p"), aud("pcm", 0)),
-        tpl("DNxHR HQX", "Avid DNxHR High Quality 10-bit 4:2:2 master.", "mov", vid("dnxhd", None, Default, "dnxhr_hqx", "yuv422p10le"), aud("pcm", 0)),
+        tpl(
+            "DNxHR HQX",
+            "Avid DNxHR High Quality 10-bit 4:2:2 master.",
+            "mov",
+            vid("dnxhd", None, Default, "dnxhr_hqx", "yuv422p10le"),
+            aud("pcm", 0),
+        ),
         tpl("DNxHR 444", "Avid DNxHR 10-bit 4:4:4 master.", "mov", vid("dnxhd", None, Default, "dnxhr_444", "yuv444p10le"), aud("pcm", 0)),
         tpl("MXF DNxHR HQ", "Avid DNxHR HQ in MXF (OP1a), 48 kHz PCM.", "mxf", vid("dnxhd", None, Default, "dnxhr_hq", "yuv422p"), aud("pcm", 0)),
         // R41: DNxHD's rasters and bit rates are fixed; 145 Mbps 8-bit is the common 1080 one (ffmpeg checks the size
         // and rate pair, not the frame rate).
-        tpl("MXF DNxHD 145 1080", "Avid DNxHD 145 Mbps (8-bit 4:2:2) at 1920x1080 in MXF (OP1a), 48 kHz PCM.", "mxf", vid("dnxhd", hd, Cbr(145_000), "dnxhd", "yuv422p"), aud("pcm", 0)),
+        tpl(
+            "MXF DNxHD 145 1080",
+            "Avid DNxHD 145 Mbps (8-bit 4:2:2) at 1920x1080 in MXF (OP1a), 48 kHz PCM.",
+            "mxf",
+            vid("dnxhd", hd, Cbr(145_000), "dnxhd", "yuv422p"),
+            aud("pcm", 0),
+        ),
         tpl("CineForm", "GoPro CineForm 10-bit 4:2:2 intermediate.", "mov", vid("cfhd", None, Default, "film1", "yuv422p10le"), aud("pcm", 0)),
-        tpl("FFV1 MKV archive", "Lossless FFV1 (RGB) with FLAC audio in Matroska, for archiving.", "mkv", vid("ffv1", None, Default, "", "bgr0"), aud("flac", 0)),
+        tpl(
+            "FFV1 MKV archive",
+            "Lossless FFV1 (RGB) with FLAC audio in Matroska, for archiving.",
+            "mkv",
+            vid("ffv1", None, Default, "", "bgr0"),
+            aud("flac", 0),
+        ),
         tpl("VP9 WebM", "VP9 with Opus audio in WebM for the web.", "webm", vid("libvpx-vp9", None, Quality(31), "", ""), aud("libopus", 192)),
         tpl("VP8 WebM", "VP8 with Vorbis audio in WebM for older browsers.", "webm", vid("libvpx", None, Quality(10), "", ""), aud("libvorbis", 192)),
-        tpl("AV1 (SVT)", "AV1 (SVT-AV1) with AAC audio in MP4: small files for modern players.", "mp4", vid("libsvtav1", None, Quality(30), "", ""), aud("aac", 256)),
-        tpl("MPEG-2 TS", "MPEG-2 video with AC-3 audio in a transport stream (.m2ts) for broadcast and Blu-ray authoring.", "ts", vid("mpeg2video", None, Vbr { avg: 15_000, max: 25_000 }, "", ""), aud("ac3", 384)),
-        tpl("MPEG-2 Program Stream", "MPEG-2 video with AC-3 audio in a program stream (.mpg) for DVD authoring.", "mpg", vid("mpeg2video", None, Vbr { avg: 8_000, max: 9_500 }, "", ""), aud("ac3", 384)),
+        tpl(
+            "AV1 (SVT)",
+            "AV1 (SVT-AV1) with AAC audio in MP4: small files for modern players.",
+            "mp4",
+            vid("libsvtav1", None, Quality(30), "", ""),
+            aud("aac", 256),
+        ),
+        tpl(
+            "MPEG-2 TS",
+            "MPEG-2 video with AC-3 audio in a transport stream (.m2ts) for broadcast and Blu-ray authoring.",
+            "ts",
+            vid("mpeg2video", None, Vbr { avg: 15_000, max: 25_000 }, "", ""),
+            aud("ac3", 384),
+        ),
+        tpl(
+            "MPEG-2 Program Stream",
+            "MPEG-2 video with AC-3 audio in a program stream (.mpg) for DVD authoring.",
+            "mpg",
+            vid("mpeg2video", None, Vbr { avg: 8_000, max: 9_500 }, "", ""),
+            aud("ac3", 384),
+        ),
         tpl("AVI (MJPEG)", "Motion JPEG with PCM audio in AVI.", "avi", vid("mjpeg", None, Quality(3), "", ""), aud("pcm", 0)),
         tpl("PNG sequence", "One PNG image per frame.", "image", vid("png", None, Default, "", "rgb24"), None),
         tpl("TIFF sequence", "One TIFF image per frame.", "image", vid("tiff", None, Default, "", "rgb24"), None),
@@ -792,25 +1205,79 @@ pub static BUILTIN: LazyLock<Vec<Template>> = LazyLock::new(|| {
         tpl("AIFF audio", "Uncompressed big-endian PCM audio (.aif).", "aiff", None, aud("pcm", 0)),
         // R10a: 5.1 and 7.1 surround (a stereo project fills the front pair; a surround project's channels go as they are).
         tpl("WAV 5.1 Surround", "Uncompressed 5.1 audio (L, R, C, LFE, Ls, Rs) at the project's bit depth.", "wav", None, aud_ch("pcm", 0, 6)),
-        tpl("WAV 7.1 Surround", "Uncompressed 7.1 audio (L, R, C, LFE, Lb, Rb, Ls, Rs) at the project's bit depth.", "wav", None, aud_ch("pcm", 0, 8)),
+        tpl(
+            "WAV 7.1 Surround",
+            "Uncompressed 7.1 audio (L, R, C, LFE, Lb, Rb, Ls, Rs) at the project's bit depth.",
+            "wav",
+            None,
+            aud_ch("pcm", 0, 8),
+        ),
         tpl("FLAC 5.1 Surround", "Lossless compressed 5.1 audio at the project's bit depth.", "flac", None, aud_ch("flac", 0, 6)),
         tpl("AAC 5.1 Surround", "AAC 384 kbps 5.1 audio (.m4a).", "m4a", None, aud_ch("aac", 384, 6)),
         tpl("AC-3 5.1 Surround", "Dolby Digital AC-3 448 kbps 5.1 audio, as DVD and Blu-ray authoring take it.", "ac3", None, aud_ch("ac3", 448, 6)),
         tpl("E-AC-3 5.1 Surround", "Dolby Digital Plus E-AC-3 640 kbps 5.1 audio.", "eac3", None, aud_ch("eac3", 640, 6)),
         tpl("MP4 H.264 (AAC 5.1)", "H.264 at the project size with 5.1 AAC audio.", "mp4", x264(None, Quality(18)), aud_ch("aac", 384, 6)),
-        tpl("MPEG-2 TS (AC-3 5.1)", "MPEG-2 video with 5.1 AC-3 audio in a transport stream (.m2ts) for Blu-ray authoring.", "ts", vid("mpeg2video", None, Vbr { avg: 15_000, max: 25_000 }, "", ""), aud_ch("ac3", 448, 6)),
+        tpl(
+            "MPEG-2 TS (AC-3 5.1)",
+            "MPEG-2 video with 5.1 AC-3 audio in a transport stream (.m2ts) for Blu-ray authoring.",
+            "ts",
+            vid("mpeg2video", None, Vbr { avg: 15_000, max: 25_000 }, "", ""),
+            aud_ch("ac3", 448, 6),
+        ),
         // R22: the graphics card's encoder (the device Preferences › Video chose, or the first that passed the test),
         // and the software encoder with a note when none is available.
-        tpl("MP4 H.264 (hardware)", "H.264 at the project size on the graphics card's encoder (NVENC, Quick Sync, AMF or Media Foundation, as Preferences > Video allows); in software when none passed the test.", "mp4", vid("h264_hw", None, Quality(23), "", ""), aud("aac", 320)),
-        tpl("MP4 HEVC (hardware)", "HEVC at the project size on the graphics card's encoder; in software when none passed the test.", "mp4", vid("hevc_hw", None, Quality(26), "", ""), aud("aac", 320)),
-        tpl("MP4 AV1 (hardware)", "AV1 at the project size on the graphics card's encoder; in software when none passed the test.", "mp4", vid("av1_hw", None, Quality(30), "", ""), aud("aac", 256)),
+        tpl(
+            "MP4 H.264 (hardware)",
+            "H.264 at the project size on the graphics card's encoder (NVENC, Quick Sync, AMF or Media Foundation, as Preferences > Video allows); in software when none passed the test.",
+            "mp4",
+            vid("h264_hw", None, Quality(23), "", ""),
+            aud("aac", 320),
+        ),
+        tpl(
+            "MP4 HEVC (hardware)",
+            "HEVC at the project size on the graphics card's encoder; in software when none passed the test.",
+            "mp4",
+            vid("hevc_hw", None, Quality(26), "", ""),
+            aud("aac", 320),
+        ),
+        tpl(
+            "MP4 AV1 (hardware)",
+            "AV1 at the project size on the graphics card's encoder; in software when none passed the test.",
+            "mp4",
+            vid("av1_hw", None, Quality(30), "", ""),
+            aud("aac", 256),
+        ),
         // R40b: 10-bit and HDR delivery (a 32-bit floating point project keeps its precision to the file; HDR from an
         // SDR project places SDR white at 203 cd/m², as BT.2408 has it).
-        tpl("MP4 HEVC Main10 (10-bit)", "10-bit HEVC at the project size: no banding in gradients from a 32-bit floating point project.", "mp4", vid("libx265", None, Quality(20), "", "yuv420p10le"), aud("aac", 320)),
-        tpl("MP4 HEVC HDR10 (PQ)", "HDR10: 10-bit HEVC in Rec.2020 PQ with mastering display and content light level metadata (1000 cd/m²).", "mp4", hdr(ColorOut::Hdr10), aud("aac", 320)),
+        tpl(
+            "MP4 HEVC Main10 (10-bit)",
+            "10-bit HEVC at the project size: no banding in gradients from a 32-bit floating point project.",
+            "mp4",
+            vid("libx265", None, Quality(20), "", "yuv420p10le"),
+            aud("aac", 320),
+        ),
+        tpl(
+            "MP4 HEVC HDR10 (PQ)",
+            "HDR10: 10-bit HEVC in Rec.2020 PQ with mastering display and content light level metadata (1000 cd/m²).",
+            "mp4",
+            hdr(ColorOut::Hdr10),
+            aud("aac", 320),
+        ),
         tpl("MP4 HEVC HLG", "Hybrid Log-Gamma: 10-bit HEVC in Rec.2020 HLG for a 1000 cd/m² display.", "mp4", hdr(ColorOut::Hlg), aud("aac", 320)),
-        tpl("ProRes 4444 XQ", "The highest-quality ProRes: 10-bit 4:4:4 master.", "mov", vid("prores_ks", None, Default, "5", "yuv444p10le"), aud("pcm", 0)),
-        tpl("ProRes 4444 XQ HDR10 (PQ)", "10-bit 4:4:4 ProRes master in Rec.2020 PQ (tagged; the mastering metadata is written by the HEVC HDR10 template).", "mov", Some(VideoEnc { color: ColorOut::Hdr10, ..vid("prores_ks", None, Default, "5", "yuv444p10le").expect("a video encoder") }), aud("pcm", 0)),
+        tpl(
+            "ProRes 4444 XQ",
+            "The highest-quality ProRes: 10-bit 4:4:4 master.",
+            "mov",
+            vid("prores_ks", None, Default, "5", "yuv444p10le"),
+            aud("pcm", 0),
+        ),
+        tpl(
+            "ProRes 4444 XQ HDR10 (PQ)",
+            "10-bit 4:4:4 ProRes master in Rec.2020 PQ (tagged; the mastering metadata is written by the HEVC HDR10 template).",
+            "mov",
+            Some(VideoEnc { color: ColorOut::Hdr10, ..vid("prores_ks", None, Default, "5", "yuv444p10le").expect("a video encoder") }),
+            aud("pcm", 0),
+        ),
     ]
 });
 
@@ -868,7 +1335,17 @@ impl SubsOut {
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { quickfade: true, stretch: false, rotate: true, markers: false, loudness_log: None, multichannel: false, subs: SubsOut::BurnedIn, subs_track: 0, subs_burn: true }
+        Self {
+            quickfade: true,
+            stretch: false,
+            rotate: true,
+            markers: false,
+            loudness_log: None,
+            multichannel: false,
+            subs: SubsOut::BurnedIn,
+            subs_track: 0,
+            subs_burn: true,
+        }
     }
 }
 
@@ -1046,7 +1523,14 @@ pub struct Job {
 impl Job {
     /// Run `work` on a "milan-render" thread. Ok is Done; an error is Cancelled once Cancel was pressed, else Failed.
     pub fn start(ctx: crate::Repaint, work: impl FnOnce(&Ctl) -> Result<(), String> + Send + 'static) -> Job {
-        let ctl = Arc::new(Ctl { state: Mutex::default(), child: Mutex::default(), cancel: Arc::default(), temp: Mutex::default(), log: Mutex::default(), ctx });
+        let ctl = Arc::new(Ctl {
+            state: Mutex::default(),
+            child: Mutex::default(),
+            cancel: Arc::default(),
+            temp: Mutex::default(),
+            log: Mutex::default(),
+            ctx,
+        });
         let c = ctl.clone();
         std::thread::Builder::new()
             .name("milan-render".into())
@@ -1231,8 +1715,20 @@ impl RenderQueue {
         let dir = self.snapshot_dir();
         let snapshot = dir.join(format!("{id}.mnle"));
         let json = serde_json::to_string(project).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&snapshot, json)).map_err(|e| format!("Cannot save the project for the render queue in {}: {e}", dir.display()))?;
-        self.jobs.push(QueuedJob { id: id.clone(), project: project.name.clone(), template: template.clone(), out, range, opts, snapshot, state: JobState::Queued, log: None });
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&snapshot, json))
+            .map_err(|e| format!("Cannot save the project for the render queue in {}: {e}", dir.display()))?;
+        self.jobs.push(QueuedJob {
+            id: id.clone(),
+            project: project.name.clone(),
+            template: template.clone(),
+            out,
+            range,
+            opts,
+            snapshot,
+            state: JobState::Queued,
+            log: None,
+        });
         self.save();
         Ok(id)
     }
@@ -1430,7 +1926,9 @@ pub fn batch(p: &Project, templates: &[&Template], base: &std::path::Path, mode:
         let stem = format!("{prefix}{}_{}", fix_name(&t.format()), fix_name(&t.name));
         let file = |tag: &str| if t.sequence() { format!("{stem}{tag}_000000.{}", t.ext()) } else { format!("{stem}{tag}.{}", t.ext()) };
         match mode {
-            BatchMode::Regions => out.extend(p.timeline.regions.iter().enumerate().map(|(i, r)| ((*t).clone(), dir.join(file(&format!("[{i}]"))), (r.start, r.end)))),
+            BatchMode::Regions => {
+                out.extend(p.timeline.regions.iter().enumerate().map(|(i, r)| ((*t).clone(), dir.join(file(&format!("[{i}]"))), (r.start, r.end))))
+            }
             BatchMode::Selection => out.push(((*t).clone(), dir.join(file("")), p.timeline.loop_region.filter(|(a, b)| b > a).unwrap_or(whole))),
             BatchMode::Project => out.push(((*t).clone(), dir.join(file("")), whole)),
         }
@@ -1471,7 +1969,8 @@ mod tests {
         p.timeline.regions = vec![crate::project::Region { start: 2.0, end: 3.0, name: "Solo".into() }];
         let c = chapters(&p, (1.0, 10.0)).unwrap();
         let chapter = |a: u32, b: u32, t: &str| format!("[CHAPTER]\nTIMEBASE=1/1000\nSTART={a}\nEND={b}\ntitle={t}\n");
-        let want = format!(";FFMETADATA1\n{}{}{}", chapter(0, 1000, "Marker 1"), chapter(1000, 2000, "Solo"), chapter(3000, 9000, r"Verse\; 2 \= \#1"));
+        let want =
+            format!(";FFMETADATA1\n{}{}{}", chapter(0, 1000, "Marker 1"), chapter(1000, 2000, "Solo"), chapter(3000, 9000, r"Verse\; 2 \= \#1"));
         assert_eq!(c, want);
     }
 
@@ -1548,7 +2047,8 @@ mod tests {
         p.timeline.markers.push(crate::project::Marker { position: 1.0, name: "later".into(), color: [0; 3] });
         let b = q.add(&p, &BUILTIN[3], dir.join("b.wav"), (1.0, 2.0), Opts { markers: true, ..Opts::default() }).unwrap();
         assert!(q.busy() && q.ahead(&a) == 0 && q.ahead(&b) == 1);
-        let snap = |id: &str, q: &RenderQueue| serde_json::from_str::<Project>(&std::fs::read_to_string(&q.job(id).unwrap().snapshot).unwrap()).unwrap();
+        let snap =
+            |id: &str, q: &RenderQueue| serde_json::from_str::<Project>(&std::fs::read_to_string(&q.job(id).unwrap().snapshot).unwrap()).unwrap();
         assert!(snap(&a, &q).timeline.markers.is_empty() && snap(&b, &q).timeline.markers.len() == 1, "edits after queueing are not rendered");
         assert_eq!(on_disk(), q.jobs, "round trip");
         // A simulated kill while the first job rendered.
@@ -1604,7 +2104,11 @@ mod tests {
             };
             q.running = Some((ids[0].clone(), Job::start(ctx.clone(), wait)));
             assert!(q.busy() && q.status().unwrap().starts_with("Rendering x.mp4 (1 of 2): "));
-            if keep { q.halt() } else { q.cancel_all() }
+            if keep {
+                q.halt()
+            } else {
+                q.cancel_all()
+            }
             let want = if keep { JobState::Queued } else { JobState::Cancelled };
             assert!(q.jobs.iter().all(|j| j.state == want) && !q.busy() && q.running.is_none(), "keep {keep}");
             assert!(q.tick(&ctx).is_empty() && q.running.is_none(), "nothing starts");
@@ -1638,8 +2142,14 @@ mod tests {
         assert!(batch(&p, &[seq], base, BatchMode::Project)[0].1.to_string_lossy().ends_with("_000000.png"));
         p.timeline.audio_tracks.push(crate::project::Track::new("Voice: take 2", crate::project::TrackKind::Audio));
         let tracks = per_track(&p, wav, std::path::Path::new(r"C:\v"));
-        assert_eq!(tracks.iter().map(|t| t.1.clone()).collect::<Vec<_>>(), [PathBuf::from(r"C:\v\track 02 (Audio 1).wav"), PathBuf::from(r"C:\v\track 03 (Voice- take 2).wav")]);
-        assert_eq!(tracks.iter().map(|(q, _)| q.timeline.audio_tracks.iter().map(|t| t.solo).collect::<Vec<_>>()).collect::<Vec<_>>(), [[true, false], [false, true]]);
+        assert_eq!(
+            tracks.iter().map(|t| t.1.clone()).collect::<Vec<_>>(),
+            [PathBuf::from(r"C:\v\track 02 (Audio 1).wav"), PathBuf::from(r"C:\v\track 03 (Voice- take 2).wav")]
+        );
+        assert_eq!(
+            tracks.iter().map(|(q, _)| q.timeline.audio_tracks.iter().map(|t| t.solo).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            [[true, false], [false, true]]
+        );
     }
 
     #[test]

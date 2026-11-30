@@ -11,17 +11,17 @@
 //! R50: the `milan-interchange` crate; `subtitles` lives in `milan-engine` (a render burns subtitles in) and is
 //! re-exported here.
 pub mod archive;
+#[cfg(test)]
+mod compat_matrix;
 pub mod cutlist;
 pub mod edl;
 pub mod fcpxml;
 pub mod otio;
 pub mod vegas;
-pub mod vegas_export;
-pub mod vegas_map;
 #[cfg(test)]
 pub mod vegas_examples;
-#[cfg(test)]
-mod compat_matrix;
+pub mod vegas_export;
+pub mod vegas_map;
 pub mod xmeml;
 pub mod xml;
 
@@ -114,7 +114,11 @@ impl Format {
 
     /// The export report's first line.
     pub fn export_intro(self, path: &Path, notes_follow: bool) -> String {
-        format!("Written {}.{}", path.display(), if notes_follow { format!(" These parts have no {} counterpart:", self.label()) } else { String::new() })
+        format!(
+            "Written {}.{}",
+            path.display(),
+            if notes_follow { format!(" These parts have no {} counterpart:", self.label()) } else { String::new() }
+        )
     }
 }
 
@@ -220,7 +224,11 @@ pub fn probe_all(paths: &[String]) -> HashMap<String, Result<MediaItem, String>>
     };
     paths
         .chunks(8)
-        .flat_map(|chunk| std::thread::scope(|s| chunk.iter().map(|p| s.spawn(move || probe(p))).collect::<Vec<_>>().into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>()))
+        .flat_map(|chunk| {
+            std::thread::scope(|s| {
+                chunk.iter().map(|p| s.spawn(move || probe(p))).collect::<Vec<_>>().into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>()
+            })
+        })
         .collect()
 }
 
@@ -236,7 +244,10 @@ mod tests {
         std::fs::write(&clip, b"").unwrap();
         let veg: Vec<u8> = format!("{}\0{}\0", clip.display(), gone.display()).encode_utf16().flat_map(u16::to_le_bytes).collect();
         std::fs::write(dir.join("Show.veg"), veg).unwrap();
-        let json = format!(r#"{{"format":"milan-vegas","tracks":[{{"kind":"audio","events":[{{"length":1,"path":{}}}]}}]}}"#, serde_json::to_string(&gone).unwrap());
+        let json = format!(
+            r#"{{"format":"milan-vegas","tracks":[{{"kind":"audio","events":[{{"length":1,"path":{}}}]}}]}}"#,
+            serde_json::to_string(&gone).unwrap()
+        );
         std::fs::write(dir.join("Show.milan.json"), json).unwrap();
         let from_veg = import(&dir.join("Show.veg"), 25.0);
         let from_json = import(&dir.join("Show.milan.json"), 25.0);

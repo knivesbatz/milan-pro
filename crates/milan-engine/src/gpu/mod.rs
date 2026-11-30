@@ -44,7 +44,6 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Uint;
 /// Textures kept between frames for reuse, at most this many bytes.
 const POOL_BYTES: usize = 256 << 20;
 
-
 /// R21c: the format a composed frame is kept in on the GPU (`GpuCompositor::set_intermediate`). The passes compose in
 /// 8-bit either way today; `Rgba16Float` holds the result in linear light with 16-bit float channels, the format
 /// R21c's float hook. The preview samples both; a readback converts both to the 8-bit picture. (R40b composes float frames in textures of its own, `wide.rs`.)
@@ -208,14 +207,20 @@ fn half(v: u16) -> f32 {
 
 /// The limits the compositor asks of a device: the adapter's own (frames up to its largest texture).
 pub fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
-    wgpu::DeviceDescriptor { label: Some("milan"), required_features: wgpu::Features::empty(), required_limits: adapter.limits(), memory_hints: wgpu::MemoryHints::MemoryUsage }
+    wgpu::DeviceDescriptor {
+        label: Some("milan"),
+        required_features: wgpu::Features::empty(),
+        required_limits: adapter.limits(),
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+    }
 }
 
 impl GpuCompositor {
     /// A device of its own on `adapter`.
     fn open(adapter: &wgpu::Adapter) -> Result<Arc<GpuCompositor>, String> {
         let name = adapter.get_info().name;
-        let (device, queue) = block_on(adapter.request_device(&device_descriptor(adapter), None)).map_err(|e| format!("{name} could not be opened ({e})"))?;
+        let (device, queue) =
+            block_on(adapter.request_device(&device_descriptor(adapter), None)).map_err(|e| format!("{name} could not be opened ({e})"))?;
         Self::on(name, device, queue, false)
     }
 
@@ -235,15 +240,33 @@ impl GpuCompositor {
         }
         let math = include_str!("math.wgsl");
         let composite_src = format!("{math}\n{}", include_str!("composite.wgsl"));
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("composite.wgsl"), source: wgpu::ShaderSource::Wgsl(composite_src.into()) });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("composite.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(composite_src.into()),
+        });
         let stage = wgpu::ShaderStages::FRAGMENT;
-        let tex = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: stage, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None };
-        let buf = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: stage, ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
+        let tex = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: stage,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Uint,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let buf = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: stage,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[tex(0), tex(1), buf(2, wgpu::BufferBindingType::Uniform), buf(3, wgpu::BufferBindingType::Storage { read_only: true })],
         });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
+        let pl =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
         let pipe_to = |module: &wgpu::ShaderModule, fs: &str, format: wgpu::TextureFormat| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
@@ -281,7 +304,8 @@ impl GpuCompositor {
             drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[Some(at)], ..Default::default() }));
             queue.submit([enc.finish()]);
         }
-        let no_rows = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 8, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let no_rows =
+            device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 8, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
         let max = device.limits().max_texture_dimension_2d;
         device.poll(wgpu::Maintain::Wait);
         if broken.load(Relaxed) {
@@ -352,7 +376,8 @@ impl GpuCompositor {
             view_formats: if srgb { &[wgpu::TextureFormat::Rgba8UnormSrgb] } else { &[] },
         });
         let target = tex.create_view(&Default::default());
-        let sample = tex.create_view(&wgpu::TextureViewDescriptor { format: srgb.then_some(wgpu::TextureFormat::Rgba8UnormSrgb), ..Default::default() });
+        let sample =
+            tex.create_view(&wgpu::TextureViewDescriptor { format: srgb.then_some(wgpu::TextureFormat::Rgba8UnormSrgb), ..Default::default() });
         OutTex { tex, target, sample, format, w, h }
     }
 
@@ -372,7 +397,12 @@ impl GpuCompositor {
         self.readbacks.fetch_add(1, Relaxed);
         let bpp = if t.format == Intermediate::Rgba8 { 4 } else { 8 };
         let row = (t.w * bpp).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: row as u64 * t.h as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: row as u64 * t.h as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let mut enc = self.device.create_command_encoder(&Default::default());
         let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
         enc.copy_texture_to_buffer(t.tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout }, t.tex.size());
@@ -396,7 +426,12 @@ impl GpuCompositor {
                 let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                 for px in bytemuck::cast_slice::<u8, [u16; 4]>(&line[..w * 8]) {
                     let [r, g, b, a] = px.map(|v| f32::from(half(v)));
-                    pixels.push(Rgba8::from_rgba_premultiplied(to8(crate::vfx::to_srgb(r)), to8(crate::vfx::to_srgb(g)), to8(crate::vfx::to_srgb(b)), to8(a)));
+                    pixels.push(Rgba8::from_rgba_premultiplied(
+                        to8(crate::vfx::to_srgb(r)),
+                        to8(crate::vfx::to_srgb(g)),
+                        to8(crate::vfx::to_srgb(b)),
+                        to8(a),
+                    ));
                 }
             }
         }
@@ -455,7 +490,16 @@ impl Compositor for GpuCompositor {
         Some(Picture::on_gpu(Output { g: self.me.clone(), tex: Some(out) }))
     }
 
-    fn compose_wide(&self, fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize, wk: &Arc<crate::wide::Working>) -> Option<Picture> {
+    fn compose_wide(
+        &self,
+        fp: &FramePlan,
+        src: &mut dyn Sources,
+        w: usize,
+        h: usize,
+        bilinear: bool,
+        k: usize,
+        wk: &Arc<crate::wide::Working>,
+    ) -> Option<Picture> {
         self.compose_wide_gpu(fp, src, w, h, bilinear, k, wk)
     }
 }
@@ -468,7 +512,11 @@ fn new_tex(device: &wgpu::Device, w: u32, h: u32, cpu: bool) -> Tex {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: FORMAT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
@@ -594,7 +642,9 @@ impl Frame<'_> {
         for (fx, a) in &l.adjust {
             if fx.iter().all(fx::ported) {
                 if let Some(out) = self.fx_chain(&dst, fx) {
-                    let mixed = if *a >= 1.0 { out } else {
+                    let mixed = if *a >= 1.0 {
+                        out
+                    } else {
                         let m = self.lerp(&dst, &out, *a);
                         self.give(out);
                         m
@@ -631,7 +681,8 @@ impl Frame<'_> {
         if let Some(out) = self.fx_chain(&layer, &l.fx) {
             self.give(layer);
             let blank = self.clear(w, h, Rgba8::TRANSPARENT);
-            layer = self.draw(blank, &out, Affine::scale(1.0 / w as f64, 1.0 / h as f64).then(composite::layer_to_out(l, w as usize, h as usize)), 1.0);
+            layer =
+                self.draw(blank, &out, Affine::scale(1.0 / w as f64, 1.0 / h as f64).then(composite::layer_to_out(l, w as usize, h as usize)), 1.0);
             self.give(out);
         }
         if let Some((c, t)) = l.fade {
@@ -688,7 +739,15 @@ impl Frame<'_> {
     }
 
     /// `composite::transition_image`: both sides as whole frames without Track Motion, mixed; None: the CPU composes.
-    fn transition_tex(&mut self, src: &mut dyn Sources, a: Option<&EventPlan>, b: Option<&EventPlan>, p: f32, kind: &FxEval, to_out: Affine) -> Option<Tex> {
+    fn transition_tex(
+        &mut self,
+        src: &mut dyn Sources,
+        a: Option<&EventPlan>,
+        b: Option<&EventPlan>,
+        p: f32,
+        kind: &FxEval,
+        to_out: Affine,
+    ) -> Option<Tex> {
         let (w, h) = (self.w, self.h);
         if !fx::ported(kind) || !a.into_iter().chain(b).all(Self::event_here) {
             let img = composite::transition_image(src, a, b, p, kind, to_out, [w as usize, h as usize], self.bilinear, self.k);
@@ -735,7 +794,15 @@ impl Frame<'_> {
                     let evs = composite::events(item);
                     let last = evs.len().saturating_sub(1);
                     for (i, e) in evs.into_iter().enumerate() {
-                        let alpha = e.alpha * gain * if out { 1.0 - p } else if i == last { p } else { 1.0 };
+                        let alpha = e.alpha
+                            * gain
+                            * if out {
+                                1.0 - p
+                            } else if i == last {
+                                p
+                            } else {
+                                1.0
+                            };
                         if alpha <= 0.0 {
                             continue;
                         }
@@ -828,10 +895,28 @@ impl Frame<'_> {
         t
     }
 
-    fn bind(&self, layout: &wgpu::BindGroupLayout, dst: &Tex, src: Option<&Tex>, uniform: &[u32], data: &[u32], out: Option<&Tex>) -> wgpu::BindGroup {
+    fn bind(
+        &self,
+        layout: &wgpu::BindGroupLayout,
+        dst: &Tex,
+        src: Option<&Tex>,
+        uniform: &[u32],
+        data: &[u32],
+        out: Option<&Tex>,
+    ) -> wgpu::BindGroup {
         let g = self.g;
-        let uniform = g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(uniform), usage: wgpu::BufferUsages::UNIFORM });
-        let data = (!data.is_empty()).then(|| g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::STORAGE }));
+        let uniform = g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let data = (!data.is_empty()).then(|| {
+            g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::cast_slice(data),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        });
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&dst.view) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&src.unwrap_or(&g.none).view) },
@@ -897,7 +982,12 @@ impl Frame<'_> {
         let g = self.g;
         g.readbacks.fetch_add(1, Relaxed);
         let row = (t.w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buf = g.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: row as u64 * t.h as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let buf = g.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: row as u64 * t.h as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
         self.enc.copy_texture_to_buffer(t.tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout }, t.tex.size());
         let enc = std::mem::replace(&mut self.enc, g.device.create_command_encoder(&Default::default()));
@@ -1204,7 +1294,11 @@ pub(crate) mod tests {
     /// (largest per-channel difference, channels that differ).
     pub(crate) fn diff(a: &Rgba8Image, b: &Rgba8Image) -> (u8, usize) {
         assert_eq!(a.size, b.size);
-        a.pixels.iter().zip(&b.pixels).flat_map(|(x, y)| x.to_array().into_iter().zip(y.to_array())).fold((0, 0), |(m, n), (x, y)| (m.max(x.abs_diff(y)), n + (x != y) as usize))
+        a.pixels
+            .iter()
+            .zip(&b.pixels)
+            .flat_map(|(x, y)| x.to_array().into_iter().zip(y.to_array()))
+            .fold((0, 0), |(m, n), (x, y)| (m.max(x.abs_diff(y)), n + (x != y) as usize))
     }
 
     /// `fp` on both, at most `within` in 255 apart.
@@ -1245,7 +1339,30 @@ pub(crate) mod tests {
 
     const MODES: [Composite; 22] = {
         use Composite::*;
-        [SourceAlpha, Add, Subtract, Multiply, Screen, Overlay, Darken, Lighten, Difference, ThreeD, Cut, HardLight, Dodge, Burn, DifferenceSquared, SoftLight, Exclusion, HardMix, Hue, Saturation, Color, Luminosity]
+        [
+            SourceAlpha,
+            Add,
+            Subtract,
+            Multiply,
+            Screen,
+            Overlay,
+            Darken,
+            Lighten,
+            Difference,
+            ThreeD,
+            Cut,
+            HardLight,
+            Dodge,
+            Burn,
+            DifferenceSquared,
+            SoftLight,
+            Exclusion,
+            HardMix,
+            Hue,
+            Saturation,
+            Color,
+            Luminosity,
+        ]
     };
 
     /// 1-4 random layers; sometimes a compositing group with Parent Motion, a transparent background.
@@ -1263,7 +1380,11 @@ pub(crate) mod tests {
                     Item::Event(ev(r, a))
                 };
                 let any = 360.0 * r.f();
-                let mo = if r.f() < 0.4 { Motion::default() } else { Motion { x: r.f() - 0.5, y: r.f() - 0.5, w: 0.2 + r.f(), h: 0.2 + r.f(), rot: r.pick(&[0.0, any]), ..Default::default() } };
+                let mo = if r.f() < 0.4 {
+                    Motion::default()
+                } else {
+                    Motion { x: r.f() - 0.5, y: r.f() - 0.5, w: 0.2 + r.f(), h: 0.2 + r.f(), rot: r.pick(&[0.0, any]), ..Default::default() }
+                };
                 let mut l = layer(vec![item], r.pick(&MODES), if r.f() < 0.5 { 1.0 } else { r.f() }, mo);
                 if r.f() < 0.15 {
                     l.fade = Some(([(r.f() * 255.0) as u8, 40, 200], r.f()));
@@ -1273,7 +1394,11 @@ pub(crate) mod tests {
             .collect();
         if n >= 2 && r.f() < 0.3 {
             layers[..n - 1].iter_mut().for_each(|l| l.child = true);
-            let pm = if r.f() < 0.5 { Affine::scale(1.0, 1.0) } else { plan::motion(Motion { w: 0.6, h: 0.7, x: 0.1, rot: 20.0, ..Default::default() }, (1920.0, 1080.0)) };
+            let pm = if r.f() < 0.5 {
+                Affine::scale(1.0, 1.0)
+            } else {
+                plan::motion(Motion { w: 0.6, h: 0.7, x: 0.1, rot: 20.0, ..Default::default() }, (1920.0, 1080.0))
+            };
             layers[n - 1].parent = Some((r.pick(&MODES), pm));
         }
         FramePlan { alpha: r.f() < 0.2, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers }
@@ -1370,7 +1495,11 @@ pub(crate) mod tests {
     #[test]
     fn gpu_float_ops_round_as_the_cpu() {
         let Some(g) = gpu_or_skip("gpu_float_ops_round_as_the_cpu") else { return };
-        let src = format!("{}\n{}\n{}", include_str!("math.wgsl"), include_str!("composite.wgsl"), r#"
+        let src = format!(
+            "{}\n{}\n{}",
+            include_str!("math.wgsl"),
+            include_str!("composite.wgsl"),
+            r#"
 fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u); }
 @fragment fn fs_probe(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
     let q = vec2<u32>(pos.xy);
@@ -1381,14 +1510,24 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
     switch p.k.y { case 0u: { r = div(a, b); } case 1u: { r = root(a); } case 2u: { r = add(mul(a, b), a); } default: { r = a / b; } }
     let u = bitcast<u32>(r);
     return vec4<u32>(u & 255u, (u >> 8u) & 255u, (u >> 16u) & 255u, u >> 24u);
-}"#);
+}"#
+        );
         let shader = g.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) });
-        let pl = g.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&g.layout], push_constant_ranges: &[] });
+        let pl = g.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&g.layout],
+            push_constant_ranges: &[],
+        });
         let pipe = g.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&pl),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_probe"), targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_probe"),
+                targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
             primitive: Default::default(),
             depth_stencil: None,
             multisample: Default::default(),
@@ -1407,7 +1546,11 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
             for i in 0..65536u32 {
                 let a = (hash(i) & 0xffffff) as f32 * (1.0 / 16777216.0);
                 let b = (hash(i ^ 0x5bd1e995) & 0xffffff) as f32 * (1.0 / 16777216.0) + 0.001;
-                let want = match op { 0 | 3 => a / b, 1 => a.sqrt(), _ => a * b + a };
+                let want = match op {
+                    0 | 3 => a / b,
+                    1 => a.sqrt(),
+                    _ => a * b + a,
+                };
                 bad += (f32::from_bits(u32::from_le_bytes(img.pixels[i as usize].to_array())) != want) as usize;
             }
             match op {
@@ -1415,7 +1558,10 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
                 _ => assert_eq!(bad, 0, "op {op} ({}): {bad} of 65536 results are not the CPU's", ["div", "sqrt", "mul then add"][op as usize]),
             }
         }
-        println!("gpu_float_ops_round_as_the_cpu on {}: the GPU's own division differs from the CPU's in {native_div_differs} of 65536 cases; the emulation in none", g.name);
+        println!(
+            "gpu_float_ops_round_as_the_cpu on {}: the GPU's own division differs from the CPU's in {native_div_differs} of 65536 cases; the emulation in none",
+            g.name
+        );
     }
 
     /// The tests that set the process-wide choice take turns.
@@ -1438,7 +1584,14 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
         let mut p = Project::new("gpu");
         (p.settings.width, p.settings.height, p.settings.frame_rate) = (320, 180, 30.0);
         let info = find("milan.gen.gradient").unwrap();
-        let m = MediaItem { id: "g".into(), name: "g".into(), media_type: MediaType::Image, duration: 60.0, generator: Some(crate::plugins::new_fx(info, info.presets.get(2))), ..Default::default() };
+        let m = MediaItem {
+            id: "g".into(),
+            name: "g".into(),
+            media_type: MediaType::Image,
+            duration: 60.0,
+            generator: Some(crate::plugins::new_fx(info, info.presets.get(2))),
+            ..Default::default()
+        };
         let mut c = Clip::from_media(&m, 0.0);
         (c.duration, c.out_point) = (10.0, 10.0);
         p.timeline.video_tracks[0].clips.push(c);
@@ -1526,13 +1679,32 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
     #[test]
     #[ignore]
     fn bench_compose() {
-        let mo = |i: usize, pip: bool| if pip { Motion { w: 0.45, h: 0.45, x: (i % 2) as f32 * 0.5 - 0.25, y: (i / 2) as f32 * 0.5 - 0.25, rot: 15.0, ..Default::default() } } else { Motion::default() };
+        let mo = |i: usize, pip: bool| {
+            if pip {
+                Motion { w: 0.45, h: 0.45, x: (i % 2) as f32 * 0.5 - 0.25, y: (i / 2) as f32 * 0.5 - 0.25, rot: 15.0, ..Default::default() }
+            } else {
+                Motion::default()
+            }
+        };
         let fp = |pip: bool, (mw, mh): (u32, u32)| FramePlan {
             alpha: false,
             fade: None,
             samples: Vec::new(),
             out_fx: Vec::new(),
-            layers: (0..4).map(|i| layer(vec![Item::Event(event(&Arc::new(MediaRef { id: format!("m{i}").into(), ..(*media(mw, mh)).clone() }), PanCrop::default(), 1.0))], Composite::SourceAlpha, 0.5, mo(i, pip))).collect(),
+            layers: (0..4)
+                .map(|i| {
+                    layer(
+                        vec![Item::Event(event(
+                            &Arc::new(MediaRef { id: format!("m{i}").into(), ..(*media(mw, mh)).clone() }),
+                            PanCrop::default(),
+                            1.0,
+                        ))],
+                        Composite::SourceAlpha,
+                        0.5,
+                        mo(i, pip),
+                    )
+                })
+                .collect(),
         };
         let ms = |f: &mut dyn FnMut()| {
             f(); // warm: pictures made, textures pooled
@@ -1565,7 +1737,11 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
                 let mut ps = crate::project::ProjectSettings::default();
                 ps.pixel.set_format(crate::project::pixel::PixelFormat::FloatFull);
                 let wk = Arc::new(crate::wide::Working::of(&ps).expect("float"));
-                let compose_wide = |src: &mut Noise| c.compose_wide(&fp, src, size.0 as usize, size.1 as usize, true, k, &wk).unwrap_or_else(|| composite::CpuCompositor.compose_wide(&fp, src, size.0 as usize, size.1 as usize, true, k, &wk).expect("composed"));
+                let compose_wide = |src: &mut Noise| {
+                    c.compose_wide(&fp, src, size.0 as usize, size.1 as usize, true, k, &wk).unwrap_or_else(|| {
+                        composite::CpuCompositor.compose_wide(&fp, src, size.0 as usize, size.1 as usize, true, k, &wk).expect("composed")
+                    })
+                };
                 let t = ms(&mut || {
                     std::hint::black_box(compose_wide(&mut src));
                 });

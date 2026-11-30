@@ -81,7 +81,13 @@ impl PrefsDialog {
                 VIDEO => video(ui, d),
                 PREVIEW_DEVICE => preview_device(ui, d, monitors.get_or_insert_with(crate::ui::monitors::list)),
                 AUDIO => audio(ui, d),
-                AUDIO_DEVICE => audio_device(ui, d, inputs.get_or_insert_with(crate::record::input_devices), outputs.get_or_insert_with(crate::audio::output_devices), latency),
+                AUDIO_DEVICE => audio_device(
+                    ui,
+                    d,
+                    inputs.get_or_insert_with(crate::record::input_devices),
+                    outputs.get_or_insert_with(crate::audio::output_devices),
+                    latency,
+                ),
                 VST_EFFECTS => vst_effects(ui, d),
                 EDITING => editing(ui, d),
                 DISPLAY => display(ui, d, track, kinds),
@@ -118,7 +124,8 @@ fn general(ui: &mut Ui, d: &mut Prefs) {
         widgets::checkbox(ui, &mut d.open_last, "Automatically open last project on startup");
         widgets::checkbox(ui, &mut d.show_splash, "Show logo splash screen on startup");
         // Space always plays and pauses (the VEGAS 23 keys).
-        ui.add_enabled(false, Checkbox::new(&mut true, "Make spacebar and F12 Play/Pause instead of Play/Stop")).on_disabled_hover_text(ALWAYS_ON.text());
+        ui.add_enabled(false, Checkbox::new(&mut true, "Make spacebar and F12 Play/Pause instead of Play/Stop"))
+            .on_disabled_hover_text(ALWAYS_ON.text());
         widgets::checkbox(ui, &mut d.show_welcome, "Show Welcome Screen on startup");
         widgets::checkbox(ui, &mut d.auto_update, "Check for updates automatically");
         widgets::checkbox(ui, &mut d.nested_breadcrumb, "Show the parent timelines of a nested timeline above the track list");
@@ -143,7 +150,10 @@ fn general(ui: &mut Ui, d: &mut Prefs) {
     let shown = d.temp_folder.clone().unwrap_or_else(crate::settings::system_temp);
     ui.horizontal(|ui| {
         let mut path = shown.display().to_string();
-        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(300.0)).on_hover_text("Takes effect the next time Milan Pro starts").changed() {
+        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(300.0))
+            .on_hover_text("Takes effect the next time Milan Pro starts")
+            .changed()
+        {
             d.temp_folder = (!path.trim().is_empty()).then(|| path.trim().into()).filter(|p| *p != crate::settings::system_temp());
         }
         if widgets::push_button(ui, "Browse...").clicked() {
@@ -248,7 +258,8 @@ fn audio(ui: &mut Ui, d: &mut Prefs) {
     });
     widgets::checkbox_enabled(ui, false, &mut true, "Import audio at project sample rate")
         .on_disabled_hover_text(Fixed("every file plays at the project rate through Milan Pro's resampler; no converted copy is made").text());
-    widgets::checkbox_enabled(ui, false, &mut true, "Use default metronome sounds").on_disabled_hover_text(Fixed("the clicks of Options > Metronome are Milan Pro's own sounds").text());
+    widgets::checkbox_enabled(ui, false, &mut true, "Use default metronome sounds")
+        .on_disabled_hover_text(Fixed("the clicks of Options > Metronome are Milan Pro's own sounds").text());
     ui.add_space(8.0);
     ui.label("Preferred audio editor:");
     ui.horizontal(|ui| {
@@ -310,15 +321,18 @@ fn video(ui: &mut Ui, d: &mut Prefs) {
         n => format!("{n} (not found)"),
     };
     super::row(ui, "GPU acceleration of video processing:", 230.0, true, |ui| {
-        ComboBox::from_id_salt("pv_gpu").width(180.0).selected_text(shown).show_ui(ui, |ui| {
-            ui.selectable_value(&mut d.gpu, gpu::OFF.to_string(), gpu::OFF);
-            ui.selectable_value(&mut d.gpu, String::new(), auto);
-            for n in adapters.iter().flatten() {
-                ui.selectable_value(&mut d.gpu, n.clone(), n.as_str());
-            }
-        })
-        .response
-        .on_hover_text("Compositing on the graphics card (Vulkan). Without one, or Off, the CPU composites; the picture is the same either way.")
+        ComboBox::from_id_salt("pv_gpu")
+            .width(180.0)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut d.gpu, gpu::OFF.to_string(), gpu::OFF);
+                ui.selectable_value(&mut d.gpu, String::new(), auto);
+                for n in adapters.iter().flatten() {
+                    ui.selectable_value(&mut d.gpu, n.clone(), n.as_str());
+                }
+            })
+            .response
+            .on_hover_text("Compositing on the graphics card (Vulkan). Without one, or Off, the CPU composites; the picture is the same either way.")
     });
     ui.label(gpu::status());
     // R22: hardware decoding and the encode device, from the capability table (`engine::hw`).
@@ -364,7 +378,10 @@ fn video(ui: &mut Ui, d: &mut Prefs) {
     });
     ui.horizontal(|ui| {
         ui.label("Hardware acceleration test:");
-        if widgets::push_button_enabled(ui, table.is_some(), "Test Again").on_hover_text("Measure every decoder path and encoder again (about 10 s)").clicked() {
+        if widgets::push_button_enabled(ui, table.is_some(), "Test Again")
+            .on_hover_text("Measure every decoder path and encoder again (about 10 s)")
+            .clicked()
+        {
             hw::start(true, true);
         }
     });
@@ -379,10 +396,13 @@ fn video(ui: &mut Ui, d: &mut Prefs) {
     // R23: the caches.
     ui.add_space(6.0);
     super::row(ui, "Dynamic RAM Preview max (MB):", 230.0, true, |ui| {
-        widgets::spin(ui, &mut d.ram_preview_mb, 16.0, |s| s.range(16..=65536)).on_hover_text("How much memory Build Dynamic RAM Preview (Shift+B) may fill with frames of the loop region")
+        widgets::spin(ui, &mut d.ram_preview_mb, 16.0, |s| s.range(16..=65536))
+            .on_hover_text("How much memory Build Dynamic RAM Preview (Shift+B) may fill with frames of the loop region")
     });
     super::row(ui, "Disk cache for decoded HEVC, AV1 and 4K frames (MB):", 230.0, true, |ui| {
-        widgets::spin(ui, &mut d.disk_cache_mb, 256.0, |s| s.range(0..=1_048_576)).on_hover_text("Milan Pro's own (not in VEGAS), off at 0: decoded frames of heavy sources are kept on disk, so seeking back to them needs no decode");
+        widgets::spin(ui, &mut d.disk_cache_mb, 256.0, |s| s.range(0..=1_048_576)).on_hover_text(
+            "Milan Pro's own (not in VEGAS), off at 0: decoded frames of heavy sources are kept on disk, so seeking back to them needs no decode",
+        );
         if widgets::push_button(ui, "Clear").on_hover_text("Delete the cached frames").clicked() {
             crate::engine::diskcache::clear();
         }
@@ -390,7 +410,10 @@ fn video(ui: &mut Ui, d: &mut Prefs) {
     ui.label("Prerendered files folder:");
     ui.horizontal(|ui| {
         let mut path = d.prerender_folder.clone().unwrap_or_else(crate::engine::prerender::default_folder).display().to_string();
-        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(300.0)).on_hover_text("Selectively Prerender Video writes each project's files to a folder of its own in here").changed() {
+        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(300.0))
+            .on_hover_text("Selectively Prerender Video writes each project's files to a folder of its own in here")
+            .changed()
+        {
             d.prerender_folder = (!path.trim().is_empty()).then(|| path.trim().into());
         }
         if widgets::push_button(ui, "Browse...").clicked() {
@@ -419,7 +442,10 @@ fn preview_device(ui: &mut Ui, d: &mut Prefs, monitors: &[crate::ui::monitors::M
     ui.add_space(6.0);
     super::group(ui, "Details");
     let auto = "Automatic (the first secondary display)";
-    let shown = d.ext_display.as_deref().map_or(auto.to_string(), |n| monitors.iter().find(|m| m.name == n).map_or(format!("{n} (not connected)"), |m| m.label()));
+    let shown = d
+        .ext_display
+        .as_deref()
+        .map_or(auto.to_string(), |n| monitors.iter().find(|m| m.name == n).map_or(format!("{n} (not connected)"), |m| m.label()));
     super::row(ui, "Display adapter:", 110.0, true, |ui| {
         widgets::combo(ui, "ppd_display", W, shown, |ui| {
             ui.selectable_value(&mut d.ext_display, None, auto);
@@ -437,10 +463,13 @@ fn preview_device(ui: &mut Ui, d: &mut Prefs, monitors: &[crate::ui::monitors::M
     }
     ui.add_space(6.0);
     widgets::checkbox(ui, &mut d.ext_fit, "Scale output to fit display").on_hover_text("Off: one project pixel per display pixel, centred");
-    widgets::checkbox_enabled(ui, false, &mut false, "Apply deinterlace filter")
-        .on_disabled_hover_text(Fixed("frames are progressive already: interlaced sources are deinterlaced as they are decoded (Project Properties > Deinterlace method)").text());
-    widgets::checkbox_enabled(ui, false, &mut false, "Adjust levels from studio RGB to computer RGB")
-        .on_disabled_hover_text(Fixed("the timeline is computer RGB (0-255) end to end; sources are expanded from studio levels as they are decoded").text());
+    widgets::checkbox_enabled(ui, false, &mut false, "Apply deinterlace filter").on_disabled_hover_text(
+        Fixed("frames are progressive already: interlaced sources are deinterlaced as they are decoded (Project Properties > Deinterlace method)")
+            .text(),
+    );
+    widgets::checkbox_enabled(ui, false, &mut false, "Adjust levels from studio RGB to computer RGB").on_disabled_hover_text(
+        Fixed("the timeline is computer RGB (0-255) end to end; sources are expanded from studio levels as they are decoded").text(),
+    );
     widgets::checkbox_enabled(ui, false, &mut true, "Wait for vertical sync").on_disabled_hover_text(ALWAYS_ON.text());
     widgets::checkbox_enabled(ui, false, &mut true, "Optimize GPU display performance").on_disabled_hover_text(ALWAYS_ON.text());
     widgets::checkbox_enabled(ui, false, &mut false, "Recompress edited frames").on_disabled_hover_text(NotPlanned("R59").text());
@@ -479,7 +508,8 @@ fn audio_device(ui: &mut Ui, d: &mut Prefs, inputs: &[String], outputs: &[String
                     r.on_hover_text("Milan Pro's low-latency output (not in VEGAS): takes the device for itself, so other programs go silent while Milan Pro runs");
                 }
             }
-            ui.add_enabled(false, SelectableLabel::new(false, "ASIO")).on_disabled_hover_text(Fixed("not feasible: the ASIO SDK licence forbids shipping it (use exclusive mode for low latency)").text());
+            ui.add_enabled(false, SelectableLabel::new(false, "ASIO"))
+                .on_disabled_hover_text(Fixed("not feasible: the ASIO SDK licence forbids shipping it (use exclusive mode for low latency)").text());
         });
     });
     let mapper = d.device_type == DeviceType::SoundMapper;
@@ -499,17 +529,19 @@ fn audio_device(ui: &mut Ui, d: &mut Prefs, inputs: &[String], outputs: &[String
         });
     });
     // R10a: Milan Pro monitors a surround project as its stereo fold-down on the main device (the render has the channels).
-    const FOLD: Why = Fixed("surround projects are monitored as a stereo fold-down on the stereo and front device; separate rear and center/LFE devices are not offered");
+    const FOLD: Why = Fixed(
+        "surround projects are monitored as a stereo fold-down on the stereo and front device; separate rear and center/LFE devices are not offered",
+    );
     super::row(ui, "Default rear playback device:", LABEL_W, false, |ui| super::fixed_combo(ui, "pad_rear", "None", COMBO_W, FOLD));
     super::row(ui, "Default center and LFE playback device:", LABEL_W, false, |ui| super::fixed_combo(ui, "pad_lfe", "None", COMBO_W, FOLD));
     super::row(ui, "Buffer size:", LABEL_W, true, |ui| {
         widgets::combo(ui, "pad_buf", COMBO_W, buffer_text(d.buffer_frames), |ui| {
-                for n in BUFFERS {
-                    ui.selectable_value(&mut d.buffer_frames, n, buffer_text(n));
-                }
-            })
-            .response
-            .on_hover_text("Smaller buffers lower the latency of playback and input monitoring; too small for this computer, and the sound breaks up");
+            for n in BUFFERS {
+                ui.selectable_value(&mut d.buffer_frames, n, buffer_text(n));
+            }
+        })
+        .response
+        .on_hover_text("Smaller buffers lower the latency of playback and input monitoring; too small for this computer, and the sound breaks up");
     });
     super::row(ui, "Default audio recording device:", LABEL_W, true, |ui| {
         let shown = d.record_input.clone().unwrap_or_else(|| DEFAULT.into());
@@ -715,7 +747,6 @@ fn user_color(ui: &mut Ui, map: &mut std::collections::BTreeMap<String, [u8; 3]>
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -36,20 +36,60 @@ pub(super) struct Pipes {
 }
 
 impl Pipes {
-    pub fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, math: &str, render_to: &dyn Fn(&wgpu::ShaderModule, &str, wgpu::TextureFormat) -> wgpu::RenderPipeline) -> Pipes {
+    pub fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        math: &str,
+        render_to: &dyn Fn(&wgpu::ShaderModule, &str, wgpu::TextureFormat) -> wgpu::RenderPipeline,
+    ) -> Pipes {
         let render = |module: &wgpu::ShaderModule, fs: &str| render_to(module, fs, super::FORMAT);
         let src = format!("{math}\n{}", include_str!("fx.wgsl"));
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("fx.wgsl"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let module =
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("fx.wgsl"), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let stage = wgpu::ShaderStages::COMPUTE;
-        let tex = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: stage, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None };
-        let buf = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: stage, ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
-        let out = wgpu::BindGroupLayoutEntry { binding: 4, visibility: stage, ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: super::FORMAT, view_dimension: wgpu::TextureViewDimension::D2 }, count: None };
+        let tex = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: stage,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Uint,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let buf = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: stage,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let out = wgpu::BindGroupLayoutEntry {
+            binding: 4,
+            visibility: stage,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: super::FORMAT,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        };
         let box_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("box"),
             entries: &[tex(0), tex(1), buf(2, wgpu::BufferBindingType::Uniform), buf(3, wgpu::BufferBindingType::Storage { read_only: true }), out],
         });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&box_layout], push_constant_ranges: &[] });
-        let box_blur = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("cs_box"), layout: Some(&pl), module: &module, entry_point: Some("cs_box"), compilation_options: Default::default(), cache: None });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&box_layout],
+            push_constant_ranges: &[],
+        });
+        let box_blur = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_box"),
+            layout: Some(&pl),
+            module: &module,
+            entry_point: Some("cs_box"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
         let _ = layout;
         Pipes {
             color_op: render(&module, "fs_color_op"),
@@ -167,7 +207,10 @@ impl Frame<'_> {
                     return self.copy(t);
                 }
                 let bl = self.blur(t, r, r).expect("a radius");
-                let u = U { f: [[amount, threshold * 255.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() };
+                let u = U {
+                    f: [[amount, threshold * 255.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]],
+                    ..Default::default()
+                };
                 let out = self.pass(&pipes.sharpen, t, Some(&bl), &u.words(), &[]);
                 self.give(bl);
                 out
@@ -175,7 +218,20 @@ impl Frame<'_> {
             GpuPort::Vignette => {
                 let (amount, size, soft) = (e.f("amount"), e.f("size"), e.f("softness"));
                 let (cx, cy) = (t.w as f32 / 2.0, t.h as f32 / 2.0);
-                let u = U { f: [[amount, size - soft / 2.0, size + soft / 2.0, cx], [cy, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() }.colour(vfx::premul(e.c("color")));
+                let u = U {
+                    f: [
+                        [amount, size - soft / 2.0, size + soft / 2.0, cx],
+                        [cy, 0.0, 0.0, 0.0],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ],
+                    ..Default::default()
+                }
+                .colour(vfx::premul(e.c("color")));
                 self.pass(&pipes.vignette, t, None, &u.words(), &[])
             }
             GpuPort::Mirror => {
@@ -187,17 +243,36 @@ impl Frame<'_> {
             }
             GpuPort::Crop => {
                 let wf = t.w as f32;
-                let u = U { f: [[e.f("left") * wf, e.f("top") * hf, (1.0 - e.f("right")) * wf, (1.0 - e.f("bottom")) * hf], [e.f("feather") * hf, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() };
+                let u = U {
+                    f: [
+                        [e.f("left") * wf, e.f("top") * hf, (1.0 - e.f("right")) * wf, (1.0 - e.f("bottom")) * hf],
+                        [e.f("feather") * hf, 0.0, 0.0, 0.0],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ],
+                    ..Default::default()
+                };
                 self.pass(&pipes.crop, t, None, &u.words(), &[])
             }
             GpuPort::Border => {
-                let u = U { f: [[e.f("size") * hf, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() }.colour(vfx::premul(e.c("color")));
+                let u = U {
+                    f: [[e.f("size") * hf, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]],
+                    ..Default::default()
+                }
+                .colour(vfx::premul(e.c("color")));
                 self.pass(&pipes.border, t, None, &u.words(), &[])
             }
             GpuPort::ChromaKey => {
                 let key = e.c("color");
                 let (kb, kr) = vfx::cbcr([key[0], key[1], key[2]]);
-                let u = U { f: [[kb, kr, e.f("low"), e.f("high")], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() };
+                let u = U {
+                    f: [[kb, kr, e.f("low"), e.f("high")], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]],
+                    ..Default::default()
+                };
                 let mask = self.pass(&pipes.chroma_mask, t, None, &u.words(), &[]);
                 let r = vfx::px_of(e.f("blur"), h);
                 let mask = match self.blur(&mask, r, r) {
@@ -208,7 +283,11 @@ impl Frame<'_> {
                     None => mask,
                 };
                 let d = (0..3).max_by(|&a, &b| key[a].total_cmp(&key[b])).unwrap_or(1);
-                let u = U { i: [e.on("mask_only") as i32, d as i32, 0, 0], f: [[e.f("spill"), 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() };
+                let u = U {
+                    i: [e.on("mask_only") as i32, d as i32, 0, 0],
+                    f: [[e.f("spill"), 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]],
+                    ..Default::default()
+                };
                 let out = self.pass(&pipes.chroma_apply, t, Some(&mask), &u.words(), &[]);
                 self.give(mask);
                 out
@@ -279,7 +358,11 @@ impl Frame<'_> {
 
     fn cube(&mut self, t: &Tex, c: &Cube) -> Tex {
         let (words, shaper_at, main_at) = cube_words(c);
-        let mut u = U { i: [c.shaper.is_some() as i32, c.shaper.as_ref().map_or(0, |s| s.size as i32), c.size as i32, c.three_d as i32], j: [shaper_at as i32, main_at as i32, 0, 0], ..Default::default() };
+        let mut u = U {
+            i: [c.shaper.is_some() as i32, c.shaper.as_ref().map_or(0, |s| s.size as i32), c.size as i32, c.three_d as i32],
+            j: [shaper_at as i32, main_at as i32, 0, 0],
+            ..Default::default()
+        };
         if let Some(s) = &c.shaper {
             u.f[0] = [s.min[0], s.min[1], s.min[2], 0.0];
             u.f[1] = span(s);
@@ -506,9 +589,27 @@ mod tests {
                     }
                     ParamKind::Text { .. } | ParamKind::Font { .. } => {
                         let v = match p.key {
-                            "stops" => if k == 1 { "0:#ff7a00ff;0.5:#00ff00ff;1:#401060ff" } else { "0.2:#000000ff;0.8:#ffffff80" },
-                            "input_lut" | "look_lut" => if k == 1 { lut } else { "" },
-                            k2 if k2.starts_with("curve") => if k == 1 { "0:0;0.3:0.5;1:1" } else { "0:0.1;0.5:0.4;0.7:0.9;1:0.8" },
+                            "stops" => {
+                                if k == 1 {
+                                    "0:#ff7a00ff;0.5:#00ff00ff;1:#401060ff"
+                                } else {
+                                    "0.2:#000000ff;0.8:#ffffff80"
+                                }
+                            }
+                            "input_lut" | "look_lut" => {
+                                if k == 1 {
+                                    lut
+                                } else {
+                                    ""
+                                }
+                            }
+                            k2 if k2.starts_with("curve") => {
+                                if k == 1 {
+                                    "0:0;0.3:0.5;1:1"
+                                } else {
+                                    "0:0.1;0.5:0.4;0.7:0.9;1:0.8"
+                                }
+                            }
                             _ => "",
                         };
                         fx.text.insert(p.key.into(), v.into());
@@ -613,9 +714,15 @@ mod tests {
                 let e = param_set(info, k, "");
                 for t in [0.0, 1.7] {
                     let mut top = ev(&mut r, "m1".into());
-                    top.src = SrcAt { m: Arc::new(MediaRef { id: "gen".into(), ..(*media(640, 360)).clone() }), sf: None, generator: Some((e.clone(), t)), nested: None };
+                    top.src = SrcAt {
+                        m: Arc::new(MediaRef { id: "gen".into(), ..(*media(640, 360)).clone() }),
+                        sf: None,
+                        generator: Some((e.clone(), t)),
+                        nested: None,
+                    };
                     let bg = layer(vec![Item::Event(ev(&mut r, "m0".into()))], Composite::SourceAlpha, 1.0, Motion::default());
-                    let fp = frame(vec![bg, layer(vec![Item::Event(top)], Composite::SourceAlpha, 1.0, Motion { w: 0.9, h: 0.9, ..Default::default() })]);
+                    let fp =
+                        frame(vec![bg, layer(vec![Item::Event(top)], Composite::SourceAlpha, 1.0, Motion { w: 0.9, h: 0.9, ..Default::default() })]);
                     let (d, _) = check_within(&g, &fp, [320, 180], true, 2, &format!("{} set {k} at {t} s", info.id));
                     println!("{} set {k} at {t} s: largest difference {d}", info.id);
                 }

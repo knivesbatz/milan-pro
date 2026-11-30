@@ -127,18 +127,22 @@ impl FileProps {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.spacing_mut().interact_size.y = 16.0;
                     match &self.info {
-                    None => {
-                        ui.label(RichText::new("Reading the file...").color(d.text_disabled));
-                    }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(format!("ffprobe could not read the file: {e}")).color(d.text_disabled));
-                    }
-                    Some(Ok(v)) => {
-                        for (k, (title, s)) in sections(v).into_iter().enumerate() {
-                            CollapsingHeader::new(RichText::new(title).strong()).id_salt(("fp_sec", k)).default_open(k < 3).show(ui, |ui| tree(ui, s, k));
+                        None => {
+                            ui.label(RichText::new("Reading the file...").color(d.text_disabled));
+                        }
+                        Some(Err(e)) => {
+                            ui.label(RichText::new(format!("ffprobe could not read the file: {e}")).color(d.text_disabled));
+                        }
+                        Some(Ok(v)) => {
+                            for (k, (title, s)) in sections(v).into_iter().enumerate() {
+                                CollapsingHeader::new(RichText::new(title).strong())
+                                    .id_salt(("fp_sec", k))
+                                    .default_open(k < 3)
+                                    .show(ui, |ui| tree(ui, s, k));
+                            }
                         }
                     }
-                }});
+                });
             });
             ui.add_space(8.0);
             super::button_row(ui, &[("Close", true), ("Copy as Text", matches!(self.info, Some(Ok(_))))])
@@ -201,7 +205,16 @@ mod tests {
         let titles: Vec<String> = sections(&v).into_iter().map(|s| s.0).collect();
         assert_eq!(titles, ["Format", "Stream #0: video (h264)", "Stream #1: audio (aac)", "Chapter #1"]);
         let text = to_text("a.mp4", &v);
-        for want in ["format_name: mov,mp4", "  tags:\n", "    com.apple.quicktime.make: Sony", "handler_name: VideoHandler", "default: 1", "sample_rate: 48000", "title: Intro", "width: 1920"] {
+        for want in [
+            "format_name: mov,mp4",
+            "  tags:\n",
+            "    com.apple.quicktime.make: Sony",
+            "handler_name: VideoHandler",
+            "default: 1",
+            "sample_rate: 48000",
+            "title: Intro",
+            "width: 1920",
+        ] {
             assert!(text.contains(want), "{want:?} missing from\n{text}");
         }
     }

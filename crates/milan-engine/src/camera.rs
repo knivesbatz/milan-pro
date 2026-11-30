@@ -125,7 +125,8 @@ pub fn spans(files: &[PathBuf], bounds: &dyn Fn(&Path) -> Option<(f64, f64)>, to
         let name = f.file_stem().unwrap_or_default().to_string_lossy().to_uppercase();
         if matches!(ext.as_str(), "mts" | "m2ts" | "ts" | "m2t") {
             let (start, dur) = bounds(f).unwrap_or((0.0, 0.0));
-            let joins = prev_end.is_some_and(|e| dur > 0.0 && (start - e).abs() <= tol) && groups.last().is_some_and(|g| matches!(ext_of(&g[0].0).as_str(), "mts" | "m2ts" | "ts" | "m2t"));
+            let joins = prev_end.is_some_and(|e| dur > 0.0 && (start - e).abs() <= tol)
+                && groups.last().is_some_and(|g| matches!(ext_of(&g[0].0).as_str(), "mts" | "m2ts" | "ts" | "m2t"));
             if joins {
                 groups.last_mut().expect("a group").push((f.clone(), dur));
             } else {
@@ -136,8 +137,11 @@ pub fn spans(files: &[PathBuf], bounds: &dyn Fn(&Path) -> Option<(f64, f64)>, to
         }
         prev_end = None;
         // GoPro: GX01 0001 (HEVC), GH01 0001 (H.264), GP01 0001 (older); chapter then number.
-        let chapter = (name.len() == 8 && ext == "mp4" && (name.starts_with("GX") || name.starts_with("GH") || name.starts_with("GP")) && name[2..].chars().all(|c| c.is_ascii_digit()))
-            .then(|| (name[4..].to_string(), name[2..4].parse::<u32>().unwrap_or(0)));
+        let chapter = (name.len() == 8
+            && ext == "mp4"
+            && (name.starts_with("GX") || name.starts_with("GH") || name.starts_with("GP"))
+            && name[2..].chars().all(|c| c.is_ascii_digit()))
+        .then(|| (name[4..].to_string(), name[2..4].parse::<u32>().unwrap_or(0)));
         match chapter {
             Some((number, ch)) if gopro.iter().any(|g| g.0 == number) => {
                 let g = gopro.iter().find(|g| g.0 == number).expect("found").2;
@@ -223,7 +227,14 @@ pub fn scan_with(root: &Path, bounds: &dyn Fn(&Path) -> Option<(f64, f64)>) -> V
     if out.is_empty() {
         // Not a known card: the folder's own media, and one level down.
         let mut dirs = vec![root.to_path_buf()];
-        dirs.extend(std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.file_name().unwrap_or_default().to_string_lossy().starts_with('.')));
+        dirs.extend(
+            std::fs::read_dir(root)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && !p.file_name().unwrap_or_default().to_string_lossy().starts_with('.')),
+        );
         for dir in dirs {
             for g in spans(&media_in(&dir), bounds, 0.1) {
                 out.push(Found { files: g.into_iter().map(|(p, _)| p).collect(), layout: "folder" });
@@ -257,7 +268,11 @@ pub fn import_paths_with(root: &Path, bounds: &dyn Fn(&Path) -> Option<(f64, f64
         match write_span(&parts) {
             Some(list) => paths.push(list),
             None => {
-                notes.push(format!("{}: {} spanned parts could not be joined (the folder is read-only); imported one by one", f.files[0].display(), f.files.len()));
+                notes.push(format!(
+                    "{}: {} spanned parts could not be joined (the folder is read-only); imported one by one",
+                    f.files[0].display(),
+                    f.files.len()
+                ));
                 paths.extend(f.files);
             }
         }
@@ -268,11 +283,17 @@ pub fn import_paths_with(root: &Path, bounds: &dyn Fn(&Path) -> Option<(f64, f64
 /// Camera folder layouts and their support, for docs/FORMAT_SUPPORT.md (written by `formats_e2e::format_corpus_e2e`).
 #[cfg_attr(not(test), allow(dead_code))]
 pub static SUPPORT: &[(&str, &str)] = &[
-    ("AVCHD (PRIVATE/AVCHD/BDMV/STREAM/*.MTS)", "imported as clips; parts whose timestamps run on (a recording split at 2 GB) join into one item through a .ffconcat list beside the first part; timecode from the H.264 SEI when present"),
+    (
+        "AVCHD (PRIVATE/AVCHD/BDMV/STREAM/*.MTS)",
+        "imported as clips; parts whose timestamps run on (a recording split at 2 GB) join into one item through a .ffconcat list beside the first part; timecode from the H.264 SEI when present",
+    ),
     ("XDCAM EX (BPAV/CLPR/*/*.MP4)", "each clip imports; spans are not joined (the .SMI/XML links are not read)"),
     ("XDCAM HD / XDCAM HD422 (Clip/*.MXF, MPEG-2 4:2:2 in MXF OP1a)", "decodes; MXF timecode, reel (material package) and company/product tags read"),
     ("XAVC / XAVC Intra / XAVC-S (MXF OP1a or MP4, H.264/HEVC)", "decodes; MXF or QuickTime timecode read"),
-    ("P2 (CONTENTS/VIDEO/*.MXF, AVC-Intra or DVCPRO HD, MXF OP-Atom)", "the picture and each audio essence file import as separate items (Milan Pro has no multi-file item); drop them together and group them"),
+    (
+        "P2 (CONTENTS/VIDEO/*.MXF, AVC-Intra or DVCPRO HD, MXF OP-Atom)",
+        "the picture and each audio essence file import as separate items (Milan Pro has no multi-file item); drop them together and group them",
+    ),
     ("Canon XF (CONTENTS/CLIPS001/*/*.MXF, MPEG-2 4:2:2)", "decodes; spans are not joined"),
     ("GoPro (DCIM/100GOPRO/GX01xxxx.MP4 ...)", "chapters of one recording join into one item; the GPMF data stream is skipped (-dn)"),
     ("Sony / Panasonic / Canon MP4 and MOV", "decode through FFmpeg; make/model and timecode tags read"),
@@ -290,7 +311,16 @@ mod tests {
     /// number; other files stand alone.
     #[test]
     fn spans_by_timestamps_and_gopro_chapters() {
-        let files = [p(r"C:\c\00000.MTS"), p(r"C:\c\00001.MTS"), p(r"C:\c\00002.MTS"), p(r"C:\c\00003.MTS"), p(r"C:\c\GX010001.MP4"), p(r"C:\c\GX020001.MP4"), p(r"C:\c\GX010002.MP4"), p(r"C:\c\clip.mov")];
+        let files = [
+            p(r"C:\c\00000.MTS"),
+            p(r"C:\c\00001.MTS"),
+            p(r"C:\c\00002.MTS"),
+            p(r"C:\c\00003.MTS"),
+            p(r"C:\c\GX010001.MP4"),
+            p(r"C:\c\GX020001.MP4"),
+            p(r"C:\c\GX010002.MP4"),
+            p(r"C:\c\clip.mov"),
+        ];
         let bounds = |f: &Path| -> Option<(f64, f64)> {
             match f.file_name()?.to_str()? {
                 "00000.MTS" => Some((1.4, 2.0)),
@@ -303,13 +333,31 @@ mod tests {
             }
         };
         let g = spans(&files, &bounds, 0.1);
-        let names: Vec<Vec<String>> = g.iter().map(|g| g.iter().map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned()).collect()).collect();
-        assert_eq!(names, [vec!["00000.MTS", "00001.MTS", "00002.MTS"], vec!["00003.MTS"], vec!["GX010001.MP4", "GX020001.MP4"], vec!["GX010002.MP4"], vec!["clip.mov"]]);
-        assert_eq!(concat_list(&g[0]), "ffconcat version 1.0\nfile 00000.MTS\nduration 2.000000\nfile 00001.MTS\nduration 3.000000\nfile 00002.MTS\nduration 1.000000\n");
+        let names: Vec<Vec<String>> =
+            g.iter().map(|g| g.iter().map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned()).collect()).collect();
+        assert_eq!(
+            names,
+            [
+                vec!["00000.MTS", "00001.MTS", "00002.MTS"],
+                vec!["00003.MTS"],
+                vec!["GX010001.MP4", "GX020001.MP4"],
+                vec!["GX010002.MP4"],
+                vec!["clip.mov"]
+            ]
+        );
+        assert_eq!(
+            concat_list(&g[0]),
+            "ffconcat version 1.0\nfile 00000.MTS\nduration 2.000000\nfile 00001.MTS\nduration 3.000000\nfile 00002.MTS\nduration 1.000000\n"
+        );
         assert_eq!(list_path(&g[0][0].0), p(r"C:\c\00000-span.ffconcat"));
-        assert_eq!(raw_reason("braw").unwrap(), "unsupported format Blackmagic RAW: needs the Blackmagic RAW SDK, whose licence forbids redistribution; FFmpeg has no decoder");
+        assert_eq!(
+            raw_reason("braw").unwrap(),
+            "unsupported format Blackmagic RAW: needs the Blackmagic RAW SDK, whose licence forbids redistribution; FFmpeg has no decoder"
+        );
         assert!(raw_reason("r3d").is_some() && raw_reason("ari").is_some() && raw_reason("mp4").is_none());
-        assert!(safe_name(&p(r"C:\c d\00001.MTS")) && safe_name(&p("GX010001.MP4")) && !safe_name(&p("my clip.mts")) && !safe_name(&p(".hidden.mts")));
+        assert!(
+            safe_name(&p(r"C:\c d\00001.MTS")) && safe_name(&p("GX010001.MP4")) && !safe_name(&p("my clip.mts")) && !safe_name(&p(".hidden.mts"))
+        );
     }
 
     /// A made-up card: the AVCHD STREAM folder found from the card root and from the folder itself, the clips of a
@@ -345,7 +393,10 @@ mod tests {
         let paths = import_paths_with(&dir, &bounds, &mut notes);
         assert_eq!(paths.len(), 4);
         assert!(paths[0].ends_with("00000-span.ffconcat") && paths[2].ends_with("GX010001-span.ffconcat") && notes.is_empty());
-        assert_eq!(std::fs::read_to_string(&paths[0]).unwrap(), "ffconcat version 1.0\nfile 00000.MTS\nduration 2.000000\nfile 00001.MTS\nduration 3.000000\n");
+        assert_eq!(
+            std::fs::read_to_string(&paths[0]).unwrap(),
+            "ffconcat version 1.0\nfile 00000.MTS\nduration 2.000000\nfile 00001.MTS\nduration 3.000000\n"
+        );
         assert_eq!(list_members(&paths[0]), [stream.join("00000.MTS"), stream.join("00001.MTS")]);
         // A plain folder: its media files, none joined.
         let plain = dir.join("plain");

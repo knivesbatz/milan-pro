@@ -391,7 +391,9 @@ impl Deinterlace {
     pub fn filter(self) -> &'static str {
         match self {
             Deinterlace::None => "",
-            Deinterlace::Blend => "convolution=0m='0 1 0 0 2 0 0 1 0':1m='0 1 0 0 2 0 0 1 0':2m='0 1 0 0 2 0 0 1 0':0rdiv=0.25:1rdiv=0.25:2rdiv=0.25,",
+            Deinterlace::Blend => {
+                "convolution=0m='0 1 0 0 2 0 0 1 0':1m='0 1 0 0 2 0 0 1 0':2m='0 1 0 0 2 0 0 1 0':0rdiv=0.25:1rdiv=0.25:2rdiv=0.25,"
+            }
             Deinterlace::Interpolate => "yadif=deint=interlaced,",
         }
     }
@@ -467,7 +469,8 @@ pub enum BlurType {
 }
 
 impl BlurType {
-    pub const ALL: [BlurType; 6] = [BlurType::Gaussian, BlurType::Pyramid, BlurType::Box, BlurType::AsymmetricGaussian, BlurType::AsymmetricPyramid, BlurType::AsymmetricBox];
+    pub const ALL: [BlurType; 6] =
+        [BlurType::Gaussian, BlurType::Pyramid, BlurType::Box, BlurType::AsymmetricGaussian, BlurType::AsymmetricPyramid, BlurType::AsymmetricBox];
 
     pub fn name(self) -> &'static str {
         ["Gaussian", "Pyramid", "Box", "Asymmetric Gaussian", "Asymmetric Pyramid", "Asymmetric Box"][self as usize]
@@ -548,7 +551,23 @@ pub enum RulerFormat {
 impl RulerFormat {
     pub const ALL: [RulerFormat; 15] = {
         use RulerFormat::*;
-        [Samples, Time, Seconds, TimeFrames, AbsFrames, MeasuresBeats, Feet16, Feet35, SmpteFilmIvtc, SmpteFilm, SmpteEbu, SmpteNonDrop, SmpteDrop, Smpte30, AudioCd]
+        [
+            Samples,
+            Time,
+            Seconds,
+            TimeFrames,
+            AbsFrames,
+            MeasuresBeats,
+            Feet16,
+            Feet35,
+            SmpteFilmIvtc,
+            SmpteFilm,
+            SmpteEbu,
+            SmpteNonDrop,
+            SmpteDrop,
+            Smpte30,
+            AudioCd,
+        ]
     };
 
     pub fn name(self) -> &'static str {
@@ -791,7 +810,19 @@ pub struct Bus {
 
 impl Bus {
     pub fn new(name: String, fx: Vec<Fx>) -> Self {
-        Self { id: uuid::Uuid::new_v4().to_string(), name, volume: 1.0, pan: 0.0, muted: false, fx, envelopes: Vec::new(), out: Out::Master, automation: AutoMode::Read, auto_controls: false, layout: None }
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            volume: 1.0,
+            pan: 0.0,
+            muted: false,
+            fx,
+            envelopes: Vec::new(),
+            out: Out::Master,
+            automation: AutoMode::Read,
+            auto_controls: false,
+            layout: None,
+        }
     }
 }
 
@@ -901,10 +932,12 @@ pub enum PanType {
 }
 
 impl PanType {
-    pub const ALL: [PanType; 6] = [PanType::AddChannels, PanType::Balance0, PanType::Balance3, PanType::Balance6, PanType::ConstantPower, PanType::Film];
+    pub const ALL: [PanType; 6] =
+        [PanType::AddChannels, PanType::Balance0, PanType::Balance3, PanType::Balance6, PanType::ConstantPower, PanType::Film];
 
     pub fn name(self) -> &'static str {
-        ["Add Channels (0 dB Center)", "Balance (0 dB Center)", "Balance (-3 dB Center)", "Balance (-6 dB Center)", "Constant Power", "Film"][self as usize]
+        ["Add Channels (0 dB Center)", "Balance (0 dB Center)", "Balance (-3 dB Center)", "Balance (-6 dB Center)", "Constant Power", "Film"]
+            [self as usize]
     }
 
     fn is_default(&self) -> bool {
@@ -1380,7 +1413,13 @@ impl Sequence {
 
     /// `shot_0001.png ... shot_0048.png (48 frames at 24.000 fps)`, for Media Properties.
     pub fn describe(&self) -> String {
-        format!("{} ... {} ({} frames at {:.3} fps)", self.file_name(self.start), self.file_name(self.start + self.count.saturating_sub(1)), self.count, self.fps)
+        format!(
+            "{} ... {} ({} frames at {:.3} fps)",
+            self.file_name(self.start),
+            self.file_name(self.start + self.count.saturating_sub(1)),
+            self.count,
+            self.fps
+        )
     }
 }
 
@@ -1831,7 +1870,8 @@ impl Project {
         // Media not where it was saved: relative to the project as it was then, else next to the project file.
         if let Some(dir) = path.parent().map(std::path::absolute).and_then(Result::ok) {
             for m in project.media_pool.iter_mut().filter(|m| !m.path.as_os_str().is_empty() && !m.path.exists()) {
-                let found = [m.rel_path.as_ref().map(|r| dir.join(r)), m.path.file_name().map(|f| dir.join(f))].into_iter().flatten().find(|p| p.exists());
+                let found =
+                    [m.rel_path.as_ref().map(|r| dir.join(r)), m.path.file_name().map(|f| dir.join(f))].into_iter().flatten().find(|p| p.exists());
                 match found {
                     Some(p) => m.path = p,
                     None => m.missing = m.generator.is_none(),
@@ -1868,9 +1908,11 @@ impl Project {
     /// Where the event with `id` is now.
     pub fn find_clip(&self, id: &str) -> Option<ClipRef> {
         [true, false].into_iter().find_map(|is_video| {
-            self.timeline.tracks(is_video).iter().enumerate().find_map(|(track_idx, t)| {
-                t.clips.iter().position(|c| c.id == id).map(|clip_idx| ClipRef { is_video, track_idx, clip_idx })
-            })
+            self.timeline
+                .tracks(is_video)
+                .iter()
+                .enumerate()
+                .find_map(|(track_idx, t)| t.clips.iter().position(|c| c.id == id).map(|clip_idx| ClipRef { is_video, track_idx, clip_idx }))
         })
     }
 
@@ -1897,7 +1939,10 @@ impl Project {
     /// media generator (R33a: a plug-in's own edits are written back to it).
     pub fn fx_by_id_mut(&mut self, id: &str) -> Option<&mut Fx> {
         let tl = &mut self.timeline;
-        let tracks = tl.video_tracks.iter_mut().flat_map(|t| t.fx.iter_mut().chain(t.compositor.iter_mut()).chain(t.clips.iter_mut().flat_map(|c| c.fx.iter_mut())));
+        let tracks = tl
+            .video_tracks
+            .iter_mut()
+            .flat_map(|t| t.fx.iter_mut().chain(t.compositor.iter_mut()).chain(t.clips.iter_mut().flat_map(|c| c.fx.iter_mut())));
         let audio = tl.audio_tracks.iter_mut().flat_map(|t| t.fx.iter_mut().chain(t.clips.iter_mut().flat_map(|c| c.fx.iter_mut())));
         let buses = tl.audio.buses.iter_mut().chain(tl.audio.fx.iter_mut()).flat_map(|b| b.fx.iter_mut());
         let master = tl.master.video_fx.iter_mut().chain(tl.master.audio_fx.iter_mut());
@@ -1964,7 +2009,8 @@ impl ProjectSettings {
     pub fn parse_ruler_len(&self, text: &str) -> Option<f64> {
         match self.ruler.format {
             RulerFormat::MeasuresBeats => {
-                let f: Vec<f64> = text.trim().split('.').map(|x| x.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)).collect::<Option<_>>()?;
+                let f: Vec<f64> =
+                    text.trim().split('.').map(|x| x.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)).collect::<Option<_>>()?;
                 let (m, b, t) = (f[0], f.get(1).copied().unwrap_or(0.0), f.get(2).copied().unwrap_or(0.0));
                 (f.len() <= 3).then(|| (m * self.ruler.beats_per_measure.max(1) as f64 + b + t / TICKS) * self.beat_secs())
             }
@@ -2087,7 +2133,11 @@ pub fn default_track_chain(saved: Option<&[Fx]>) -> Vec<Fx> {
     match saved {
         // A track's FX automation is its own: the default chain takes the settings only.
         Some(s) => s.iter().map(|f| Fx { id: uuid::Uuid::new_v4().to_string(), auto: Default::default(), ..f.clone() }).collect(),
-        None => ["milan.afx.gate", "milan.afx.eq", "milan.afx.compressor"].into_iter().filter_map(plugins::find).map(|i| plugins::new_fx(i, None)).collect(),
+        None => ["milan.afx.gate", "milan.afx.eq", "milan.afx.compressor"]
+            .into_iter()
+            .filter_map(plugins::find)
+            .map(|i| plugins::new_fx(i, None))
+            .collect(),
     }
 }
 
@@ -2346,11 +2396,7 @@ fn hue_to_rgb(h: u8) -> [u8; 3] {
         4 => (x, 0.0, c),
         _ => (c, 0.0, x),
     };
-    [
-        ((r + m) * 255.0) as u8,
-        ((g + m) * 255.0) as u8,
-        ((b + m) * 255.0) as u8,
-    ]
+    [((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8]
 }
 
 fn gcd(a: u64, b: u64) -> u64 {
@@ -2580,7 +2626,11 @@ mod tests {
                     // From a ruler start time, and as a negative length.
                     (s.ruler.offset, s.ruler.format) = (3600.0, fmt);
                     let back = s.parse_ruler_time(&s.ruler_time(t));
-                    assert!(back.is_some_and(|b| (b - t).abs() <= res / 2.0 + 1e-9), "{fmt:?} {fps} frame {n} offset: {} -> {back:?}", s.ruler_time(t));
+                    assert!(
+                        back.is_some_and(|b| (b - t).abs() <= res / 2.0 + 1e-9),
+                        "{fmt:?} {fps} frame {n} offset: {} -> {back:?}",
+                        s.ruler_time(t)
+                    );
                     s.ruler.offset = 0.0;
                     assert!((parse_time(&format_time(-t, fmt, &s), fmt, &s).unwrap() + t).abs() <= res / 2.0 + 1e-9);
                 }
@@ -2635,10 +2685,39 @@ mod tests {
             }
         };
         strip(&mut v["timeline"], &["loop_region", "master", "record_dir"]);
-        strip(&mut v["settings"], &["ruler", "resample", "field_order", "par", "rotation", "render_quality", "deinterlace", "adjust_media", "bit_depth", "color_management"]);
+        strip(
+            &mut v["settings"],
+            &[
+                "ruler",
+                "resample",
+                "field_order",
+                "par",
+                "rotation",
+                "render_quality",
+                "deinterlace",
+                "adjust_media",
+                "bit_depth",
+                "color_management",
+            ],
+        );
         strip(&mut v["timeline"]["video_tracks"][0], &["composite", "motion", "fx", "envelopes", "invert", "fade_colors"]);
         strip(&mut v["timeline"]["audio_tracks"][0], &["fx", "invert", "fade_colors"]);
-        let clip_keys = ["fade_in", "gain_db", "fade_in_curve", "fade_out_curve", "rate", "reverse", "muted", "pan_crop", "fx", "transition", "envelopes", "group", "takes", "looping"];
+        let clip_keys = [
+            "fade_in",
+            "gain_db",
+            "fade_in_curve",
+            "fade_out_curve",
+            "rate",
+            "reverse",
+            "muted",
+            "pan_crop",
+            "fx",
+            "transition",
+            "envelopes",
+            "group",
+            "takes",
+            "looping",
+        ];
         let r3b_keys = ["invert", "normalize", "auto_normalize", "channels", "stream", "keep_aspect", "reduce_flicker", "resample"];
         strip(&mut v["timeline"]["video_tracks"][0]["clips"][0], &[&clip_keys[..], &r3b_keys].concat());
         strip(&mut v["media_pool"][0], &["has_alpha", "rotation", "color_matrix", "interlaced", "generator", "audio_streams", "video_streams"]);
@@ -2699,7 +2778,9 @@ mod tests {
         assert_eq!((s.render_quality, s.deinterlace), (crate::project::Quality::Best, Deinterlace::Interpolate));
         let n = Project::new("n").settings;
         assert_eq!((n.render_quality, n.deinterlace), (crate::project::Quality::Good, Deinterlace::Blend), "VEGAS's defaults");
-        let s: ProjectSettings = serde_json::from_str(r#"{"width":2,"height":2,"frame_rate":25,"sample_rate":48000,"render_quality":"Ultra","deinterlace":"Smart"}"#).unwrap();
+        let s: ProjectSettings =
+            serde_json::from_str(r#"{"width":2,"height":2,"frame_rate":25,"sample_rate":48000,"render_quality":"Ultra","deinterlace":"Smart"}"#)
+                .unwrap();
         assert_eq!((s.render_quality, s.deinterlace), (crate::project::Quality::Best, Deinterlace::Blend), "values from a newer build");
         assert_eq!(Project::new("n").settings.resample, Resample::Smart, "a new project resamples smartly, as VEGAS 16");
         let m = &back.media_pool[0];
@@ -2762,8 +2843,12 @@ mod tests {
         let n: Note = serde_json::from_str(r#"{"text":"x"}"#).unwrap();
         assert_eq!(n, Note { at: 0.0, text: "x".into(), resolved: false });
         // R18a: no command markers, CD track regions or indexes, and no media markers; none written.
-        assert!(tl.commands.is_empty() && tl.cd_tracks.is_empty() && tl.cd_indexes.is_empty() && !tl.cd_layout() && back.media_pool[0].markers.is_empty());
-        assert!(["commands", "cd_tracks", "cd_indexes"].iter().all(|k| v["timeline"].get(*k).is_none()) && v["media_pool"][0].get("markers").is_none());
+        assert!(
+            tl.commands.is_empty() && tl.cd_tracks.is_empty() && tl.cd_indexes.is_empty() && !tl.cd_layout() && back.media_pool[0].markers.is_empty()
+        );
+        assert!(
+            ["commands", "cd_tracks", "cd_indexes"].iter().all(|k| v["timeline"].get(*k).is_none()) && v["media_pool"][0].get("markers").is_none()
+        );
         let cd: CdTrack = serde_json::from_str(r#"{"start":1,"end":2}"#).unwrap();
         assert!(cd.name.is_empty() && cd.isrc.is_empty() && !cd.protect && !cd.emphasis);
         // R18b: no adjustment tracks or events, and neither is written; generated media keeps no size of its own.
@@ -2779,7 +2864,10 @@ mod tests {
         let dir = temp_dir("notes");
         let path = dir.join("notes.mnle");
         let mut p = Project::new("t");
-        p.notes = vec![Note { at: 2.5, text: "Swap the B-roll\nand fix the fade".into(), resolved: false }, Note { at: 0.0, text: "Done".into(), resolved: true }];
+        p.notes = vec![
+            Note { at: 2.5, text: "Swap the B-roll\nand fix the fade".into(), resolved: false },
+            Note { at: 0.0, text: "Done".into(), resolved: true },
+        ];
         p.settings.summary = Summary { title: "Show".into(), artist: "Me".into(), comments: "Two\nlines".into(), ..Default::default() };
         p.save(&path).unwrap();
         let back = Project::load(&path).unwrap();
@@ -2791,7 +2879,8 @@ mod tests {
     #[test]
     fn every_new_field_round_trips() {
         let mut p = Project::new("t");
-        let keys = |v: f32| Keyframes { keys: vec![Keyframe { t: 0.0, v, curve: Curve::Hold }, Keyframe { t: 1.5, v: v * 2.0, curve: Curve::Sharp }] };
+        let keys =
+            |v: f32| Keyframes { keys: vec![Keyframe { t: 0.0, v, curve: Curve::Hold }, Keyframe { t: 1.5, v: v * 2.0, curve: Curve::Sharp }] };
         let fx = |plugin: &str| Fx {
             id: "fx1".into(),
             plugin: plugin.into(),
@@ -2806,9 +2895,11 @@ mod tests {
         c.gain_db = -3.5;
         (c.fade_in_curve, c.fade_out_curve) = (Curve::Fast, Curve::Slow);
         (c.rate, c.reverse, c.muted) = (0.5, true, true);
-        c.pan_crop = Keyframes { keys: vec![Keyframe { t: 0.5, v: PanCrop { cx: 0.25, cy: 0.75, w: -0.5, h: 0.5, rot: 30.0 }, curve: Curve::Linear }] };
+        c.pan_crop =
+            Keyframes { keys: vec![Keyframe { t: 0.5, v: PanCrop { cx: 0.25, cy: 0.75, w: -0.5, h: 0.5, rot: 30.0 }, curve: Curve::Linear }] };
         c.fx = vec![fx("milan.fx.blur")];
-        c.transition = Some(Transition { plugin: "milan.tr.dissolve".into(), params: BTreeMap::from([("soft".to_string(), 0.5)]), progress: keys(0.25) });
+        c.transition =
+            Some(Transition { plugin: "milan.tr.dissolve".into(), params: BTreeMap::from([("soft".to_string(), 0.5)]), progress: keys(0.25) });
         c.transition_out = Some(Transition { plugin: "milan.tr.linear_wipe".into(), ..Default::default() });
         c.envelopes = vec![env(EnvKind::Volume), env(EnvKind::Velocity)];
         c.group = Some("g1".into());
@@ -2816,12 +2907,17 @@ mod tests {
         c.take_no = 1;
         c.looping = false;
         (c.invert, c.normalize, c.auto_normalize, c.channels, c.stream) = (true, true, true, ChannelMap::Combine, 2);
-        c.normalized = Some(Normalized { db: 4.5, span: NormSpan { media: Some("m".into()), stream: 2, channels: ChannelMap::Combine, in_point: 1.0, duration: 4.0, rate: 0.5 } });
+        c.normalized = Some(Normalized {
+            db: 4.5,
+            span: NormSpan { media: Some("m".into()), stream: 2, channels: ChannelMap::Combine, in_point: 1.0, duration: 4.0, rate: 0.5 },
+        });
         (c.keep_aspect, c.reduce_flicker, c.resample, c.undersample) = (false, true, Some(Resample::OpticalFlow), Some(0.25));
         c.pitch_cents = -1250.0;
         let t = &mut p.timeline.video_tracks[0];
         t.composite = Composite::Screen;
-        t.motion = Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { x: 0.1, y: -0.2, w: 0.5, h: 0.5, rot: 45.0, ..Default::default() }, curve: Curve::Smooth }] };
+        t.motion = Keyframes {
+            keys: vec![Keyframe { t: 0.0, v: Motion { x: 0.1, y: -0.2, w: 0.5, h: 0.5, rot: 45.0, ..Default::default() }, curve: Curve::Smooth }],
+        };
         t.fx = vec![fx("milan.fx.grade")];
         t.envelopes = vec![env(EnvKind::CompositeLevel), env(EnvKind::Opacity), env(EnvKind::Mute), env(EnvKind::FadeToColor)];
         t.fade_colors = [[10, 20, 30], [200, 100, 50]];
@@ -2843,13 +2939,17 @@ mod tests {
         p.settings.motion_blur = BlurType::AsymmetricPyramid;
         {
             let c = &mut p.timeline.video_tracks[0].clips[0];
-            let path = Keyframes { keys: vec![Keyframe { t: 0.0, v: vec![[0.1, 0.2, 0.0, 0.0, 0.05, 0.0], [0.5, 0.9, -0.1, 0.0, 0.1, 0.0]], curve: Curve::Linear }] };
+            let path = Keyframes {
+                keys: vec![Keyframe { t: 0.0, v: vec![[0.1, 0.2, 0.0, 0.0, 0.05, 0.0], [0.5, 0.9, -0.1, 0.0, 0.1, 0.0]], curve: Curve::Linear }],
+            };
             c.masks = vec![Mask { path, mode: MaskMode::Negative, opacity: 0.5, feather: 0.02 }];
             let t = &mut p.timeline.video_tracks[0];
             (t.child, t.parent_mode, t.bypass_blur, t.composite) = (true, Composite::Cut, true, Composite::Custom);
-            t.parent_motion = Keyframes { keys: vec![Keyframe { t: 1.0, v: Motion { z: 0.5, rx: 10.0, ry: -20.0, ..Default::default() }, curve: Curve::Linear }] };
+            t.parent_motion =
+                Keyframes { keys: vec![Keyframe { t: 1.0, v: Motion { z: 0.5, rx: 10.0, ry: -20.0, ..Default::default() }, curve: Curve::Linear }] };
             t.compositor = Some(fx("milan.comp.displacement"));
-            t.shadow = Halo2D { on: true, keys: Keyframes { keys: vec![Keyframe { t: 0.0, v: Halo { x: 0.1, ..Halo::glow() }, curve: Curve::Linear }] } };
+            t.shadow =
+                Halo2D { on: true, keys: Keyframes { keys: vec![Keyframe { t: 0.0, v: Halo { x: 0.1, ..Halo::glow() }, curve: Curve::Linear }] } };
             t.glow.on = true;
         }
         p.timeline.record_dir = Some(PathBuf::from(r"D:\Takes"));
@@ -2902,8 +3002,10 @@ mod tests {
         assert_eq!(p.media_pool[0].hdr(), Some(Hdr::Pq));
         assert_eq!(p.media_pool[0].sequence.as_ref().unwrap().describe(), "shot_0001.png ... shot_0048.png (48 frames at 24.000 fps)");
         assert!(p.media_pool[0].is_offline(), "an unsupported codec is offline");
-        p.timeline.commands = vec![CommandMarker { position: 2.0, command: "URL".into(), parameter: "https://example.com".into(), comment: "Shop".into() }];
-        p.timeline.cd_tracks = vec![CdTrack { start: 2.0, end: 5.0, name: "Intro".into(), isrc: "USRC17607839".into(), protect: true, emphasis: true }];
+        p.timeline.commands =
+            vec![CommandMarker { position: 2.0, command: "URL".into(), parameter: "https://example.com".into(), comment: "Shop".into() }];
+        p.timeline.cd_tracks =
+            vec![CdTrack { start: 2.0, end: 5.0, name: "Intro".into(), isrc: "USRC17607839".into(), protect: true, emphasis: true }];
         p.timeline.cd_indexes = vec![3.5];
         // R18b: an adjustment track and event.
         p.timeline.video_tracks[0].adjustment = true;
@@ -2924,10 +3026,19 @@ mod tests {
         assert!(a.monitor == Monitor::Auto && back.timeline.audio.inputs.len() == 1);
         assert_eq!(back.settings, p.settings);
         assert_eq!((back.media_pool[0].timecode, back.media_pool[0].created), (Some(3600.5), Some(1_714_566_896.25)));
-        assert_eq!((&back.timeline.commands, &back.timeline.cd_tracks, &back.timeline.cd_indexes, &back.media_pool[0].markers), (&p.timeline.commands, &p.timeline.cd_tracks, &p.timeline.cd_indexes, &p.media_pool[0].markers));
+        assert_eq!(
+            (&back.timeline.commands, &back.timeline.cd_tracks, &back.timeline.cd_indexes, &back.media_pool[0].markers),
+            (&p.timeline.commands, &p.timeline.cd_tracks, &p.timeline.cd_indexes, &p.media_pool[0].markers)
+        );
         assert!(back.timeline.video_tracks[0].adjustment && back.timeline.video_tracks[0].clips[0].adjustment);
         // A resample mode or channel map from a newer build loads as the default.
-        let c: Clip = serde_json::from_str(&serde_json::to_string(&p.timeline.video_tracks[0].clips[0]).unwrap().replace("OpticalFlow", "Warp").replace(r#""channels":"Combine","stream""#, r#""channels":"Mid","stream""#)).unwrap();
+        let c: Clip = serde_json::from_str(
+            &serde_json::to_string(&p.timeline.video_tracks[0].clips[0])
+                .unwrap()
+                .replace("OpticalFlow", "Warp")
+                .replace(r#""channels":"Combine","stream""#, r#""channels":"Mid","stream""#),
+        )
+        .unwrap();
         assert_eq!((c.resample, c.channels), (None, ChannelMap::Both));
     }
 

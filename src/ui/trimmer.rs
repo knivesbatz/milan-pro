@@ -30,7 +30,16 @@ pub struct Trimmer {
 
 impl Trimmer {
     pub fn new(ctx: &Context) -> Self {
-        Self { history: Vec::new(), current: None, cursor: 0.0, mark_in: None, mark_out: None, playing: false, preview: Preview::new(Screen::new(ctx)), preview_b: Preview::new(Screen::new(ctx)) }
+        Self {
+            history: Vec::new(),
+            current: None,
+            cursor: 0.0,
+            mark_in: None,
+            mark_out: None,
+            playing: false,
+            preview: Preview::new(Screen::new(ctx)),
+            preview_b: Preview::new(Screen::new(ctx)),
+        }
     }
 
     /// Show `path` (most recent first in the history).
@@ -119,7 +128,17 @@ pub type EditSide = Option<(MediaItem, f64)>;
 /// `edit_point` (Expanded Edit Mode): the Trimmer shows the outgoing event's last frame and the incoming event's first
 /// frame at the selected edit point, side by side, instead of its media.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_trimmer(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, history: &mut History, waves: &mut Waveforms, thumbs: &mut Thumbs, still_len: f64, xfade: bool, edit_point: Option<[EditSide; 2]>) {
+pub fn draw_trimmer(
+    ui: &mut Ui,
+    tr: &mut Trimmer,
+    project: &mut Project,
+    history: &mut History,
+    waves: &mut Waveforms,
+    thumbs: &mut Thumbs,
+    still_len: f64,
+    xfade: bool,
+    edit_point: Option<[EditSide; 2]>,
+) {
     let t = theme::get();
     let rect = ui.max_rect();
     let p = ui.painter().clone();
@@ -140,9 +159,18 @@ pub fn draw_trimmer(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, histor
             };
             pv.display_w = monitor.width().max(2.0) as u32;
             let video = m.media_type != MediaType::Audio;
-            pv.show(video.then_some((m, if m.media_type == MediaType::Image { 0.0 } else { *src })), fps, m.width.unwrap_or(1920), project.settings.color_management);
+            pv.show(
+                video.then_some((m, if m.media_type == MediaType::Image { 0.0 } else { *src })),
+                fps,
+                m.width.unwrap_or(1920),
+                project.settings.color_management,
+            );
             let aspect = m.width.zip(m.height).map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
-            let (w, h) = if monitor.width() / monitor.height().max(1.0) > aspect { (monitor.height() * aspect, monitor.height()) } else { (monitor.width(), monitor.width() / aspect) };
+            let (w, h) = if monitor.width() / monitor.height().max(1.0) > aspect {
+                (monitor.height() * aspect, monitor.height())
+            } else {
+                (monitor.width(), monitor.width() / aspect)
+            };
             let frame = super::widgets::px(Rect::from_center_size(monitor.center(), vec2(w, h).max(Vec2::ZERO)));
             p.rect_filled(frame, 0.0, t.preview_frame);
             match &pv.texture {
@@ -182,7 +210,10 @@ pub fn draw_trimmer(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, histor
     let transport_h = 28.0;
     let film_h = 30.0;
     let wave_h = if has_audio { 36.0 } else { 0.0 };
-    let film = Rect::from_min_max(pos2(rect.min.x + 4.0, rect.max.y - bottom_h - transport_h - film_h), pos2(rect.max.x - 4.0, rect.max.y - bottom_h - transport_h));
+    let film = Rect::from_min_max(
+        pos2(rect.min.x + 4.0, rect.max.y - bottom_h - transport_h - film_h),
+        pos2(rect.max.x - 4.0, rect.max.y - bottom_h - transport_h),
+    );
     let wave = Rect::from_min_max(pos2(film.min.x, film.min.y - wave_h), pos2(film.max.x, film.min.y));
     let monitor = Rect::from_min_max(rect.min, pos2(rect.max.x, wave.min.y - 4.0));
     // The picture on black, the strips in a dark well, the transport and read-outs on a chrome bar (as the Video
@@ -197,7 +228,11 @@ pub fn draw_trimmer(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, histor
     let src = (m.media_type != MediaType::Audio).then_some((&m, if m.media_type == MediaType::Image { 0.0 } else { tr.cursor.min(dur - 0.001) }));
     tr.preview.show(src, fps, pw, project.settings.color_management);
     let aspect = m.width.zip(m.height).map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
-    let (w, h) = if monitor.width() / monitor.height().max(1.0) > aspect { (monitor.height() * aspect, monitor.height()) } else { (monitor.width(), monitor.width() / aspect) };
+    let (w, h) = if monitor.width() / monitor.height().max(1.0) > aspect {
+        (monitor.height() * aspect, monitor.height())
+    } else {
+        (monitor.width(), monitor.width() / aspect)
+    };
     let frame = super::widgets::px(Rect::from_center_size(monitor.center(), vec2(w, h).max(Vec2::ZERO)));
     p.rect_filled(frame, 0.0, t.preview_frame);
     if let Some(tex) = &tr.preview.texture {
@@ -245,7 +280,11 @@ pub fn draw_trimmer(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, histor
         p.rect_filled(Rect::from_x_y_ranges(Rangef::new(to_x(a), to_x(b)), film.y_range()), 0.0, RANGE_FILL);
         for (x, left) in [(to_x(a), true), (to_x(b), false)] {
             let y = film.min.y;
-            let pts = if left { vec![pos2(x, y - 7.0), pos2(x + 7.0, y - 7.0), pos2(x, y)] } else { vec![pos2(x - 7.0, y - 7.0), pos2(x, y - 7.0), pos2(x, y)] };
+            let pts = if left {
+                vec![pos2(x, y - 7.0), pos2(x + 7.0, y - 7.0), pos2(x, y)]
+            } else {
+                vec![pos2(x - 7.0, y - 7.0), pos2(x, y - 7.0), pos2(x, y)]
+            };
             p.add(Shape::convex_polygon(pts, FLAG, Stroke::NONE));
             p.vline(x, film.y_range(), Stroke::new(1.0_f32, Color32::from_rgb(0x20, 0x30, 0x90)));
         }
@@ -280,7 +319,17 @@ pub fn draw_trimmer(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, histor
         }
     }
 
-    transport(ui, tr, project, history, idx, &m, Rect::from_min_max(pos2(rect.min.x, film.max.y), pos2(rect.max.x, film.max.y + transport_h)), still_len, xfade);
+    transport(
+        ui,
+        tr,
+        project,
+        history,
+        idx,
+        &m,
+        Rect::from_min_max(pos2(rect.min.x, film.max.y), pos2(rect.max.x, film.max.y + transport_h)),
+        still_len,
+        xfade,
+    );
 
     // In ◤ · Out ◥ · Length.
     let (a, b) = tr.range(&m);
@@ -299,7 +348,17 @@ pub fn draw_trimmer(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, histor
 }
 
 /// ▶ ❚❚ ■ · Add to Timeline · ≡ (full set behind More).
-fn transport(ui: &mut Ui, tr: &mut Trimmer, project: &mut Project, history: &mut History, idx: usize, m: &MediaItem, row: Rect, still_len: f64, xfade: bool) {
+fn transport(
+    ui: &mut Ui,
+    tr: &mut Trimmer,
+    project: &mut Project,
+    history: &mut History,
+    idx: usize,
+    m: &MediaItem,
+    row: Rect,
+    still_len: f64,
+    xfade: bool,
+) {
     let t = theme::get();
     let r = Rect::from_center_size(row.center(), vec2(5.0 * t.m.button_pitch, t.m.button));
     let mut ui = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)));

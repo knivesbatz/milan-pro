@@ -119,14 +119,21 @@ fn float_compose_follows_the_8bit_compose() {
 #[test]
 fn gpu_float_matches_cpu_float() {
     let Some(g) = gpu_or_skip("gpu_float_matches_cpu_float") else { return };
-    for (name, wk, tol) in spaces().into_iter().filter_map(|(n, wk)| [("video levels, 2.222", 0.001), ("full range, linear", 0.001), ("ACEScg, Rec.709 view", 0.03)].into_iter().find(|t| t.0 == n).map(|t| (n, wk, t.1))) {
+    for (name, wk, tol) in spaces().into_iter().filter_map(|(n, wk)| {
+        [("video levels, 2.222", 0.001), ("full range, linear", 0.001), ("ACEScg, Rec.709 view", 0.03)]
+            .into_iter()
+            .find(|t| t.0 == n)
+            .map(|t| (n, wk, t.1))
+    }) {
         let wk = Arc::new(wk);
         let mut r = Rng(23);
         let (mut worst, mut far, mut n, mut bad, mut pixels) = (0.0f32, 0usize, 0usize, 0usize, 0usize);
         for i in 0..120 {
             let (fp, [w, h], bilinear) = plan_n(&mut r);
             let cpu = compose::compose(&fp, &mut Noise::default(), w, h, bilinear, 2, &wk);
-            let pic = g.compose_wide(&fp, &mut Noise::default(), w, h, bilinear, 2, &wk).unwrap_or_else(|| panic!("{name} plan {i}: the GPU did not compose it"));
+            let pic = g
+                .compose_wide(&fp, &mut Noise::default(), w, h, bilinear, 2, &wk)
+                .unwrap_or_else(|| panic!("{name} plan {i}: the GPU did not compose it"));
             let gpu = pic.wide_image().expect("a float frame").0;
             for (a, b) in cpu.px.iter().zip(&gpu.px) {
                 for (x, y) in a.iter().zip(b) {
@@ -142,7 +149,10 @@ fn gpu_float_matches_cpu_float() {
             bad += pv.pixels.iter().zip(&cv.pixels).filter(|(a, b)| a.to_array().iter().zip(b.to_array()).any(|(x, y)| x.abs_diff(y) > 2)).count();
             pixels += pv.pixels.len();
         }
-        println!("gpu_float_matches_cpu_float on {} ({name}): largest difference {worst:.2e}, {far} of {n} channels over 2e-3, {bad} of {pixels} preview pixels over 2 in 255", g.name);
+        println!(
+            "gpu_float_matches_cpu_float on {} ({name}): largest difference {worst:.2e}, {far} of {n} channels over 2e-3, {bad} of {pixels} preview pixels over 2 in 255",
+            g.name
+        );
         assert!((far as f64) <= n as f64 * tol, "{name}: {far} of {n} channels over 2e-3 (largest {worst})");
         assert!(bad * 100 <= pixels || tol > 0.01, "{name}: {bad} of {pixels} preview pixels over 2 in 255");
     }
@@ -152,7 +162,15 @@ fn gpu_float_matches_cpu_float() {
 /// as they were and keeps the rest within half an 8-bit step.
 #[test]
 fn fx_keep_float_precision() {
-    let ramp = |w: usize| WImage { size: [w, 2], px: (0..2 * w).map(|i| { let v = (i % w) as f32 / (w - 1) as f32; [v, v, v, 1.0] }).collect() };
+    let ramp = |w: usize| WImage {
+        size: [w, 2],
+        px: (0..2 * w)
+            .map(|i| {
+                let v = (i % w) as f32 / (w - 1) as f32;
+                [v, v, v, 1.0]
+            })
+            .collect(),
+    };
     let unique = |img: &WImage| {
         let mut v: Vec<u32> = img.px[..img.size[0]].iter().map(|p| (p[0] * 1023.0).round() as u32).collect();
         v.dedup();
@@ -264,7 +282,26 @@ fn ten_bit_source_round_trips_through_a_ten_bit_render() {
     let d = dir("roundtrip");
     let src = d.join("src.mkv");
     // A 16-bit RGB gradient (in gamut by construction), coded 10-bit 4:4:4 Rec.709.
-    ff(&["-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=512x64:r=25:d=0.4,format=gbrp16le,geq=r='X*128':g='Y*1000+X*8':b='65535-X*120',scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le", "-c:v", "ffv1", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", &src.to_string_lossy()]);
+    ff(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "nullsrc=s=512x64:r=25:d=0.4,format=gbrp16le,geq=r='X*128':g='Y*1000+X*8':b='65535-X*120',scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le",
+        "-c:v",
+        "ffv1",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-colorspace",
+        "bt709",
+        "-color_range",
+        "tv",
+        &src.to_string_lossy(),
+    ]);
     let m = crate::media::probe_media(&src).unwrap();
     assert_eq!(m.bit_depth, Some(10));
     let mut t = template("FFV1 MKV archive");
@@ -292,7 +329,22 @@ fn ten_bit_source_round_trips_through_a_ten_bit_render() {
 fn ten_bit_gradient_renders_without_banding() {
     let d = dir("banding");
     let src = d.join("ramp.mkv");
-    ff(&["-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=1920x16:r=25:d=0.2,format=gbrp16le,geq=r='X*34.15':g='X*34.15':b='X*34.15',scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le", "-c:v", "ffv1", "-colorspace", "bt709", "-color_range", "tv", &src.to_string_lossy()]);
+    ff(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "nullsrc=s=1920x16:r=25:d=0.2,format=gbrp16le,geq=r='X*34.15':g='X*34.15':b='X*34.15',scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le",
+        "-c:v",
+        "ffv1",
+        "-colorspace",
+        "bt709",
+        "-color_range",
+        "tv",
+        &src.to_string_lossy(),
+    ]);
     let m = crate::media::probe_media(&src).unwrap();
     let t = crate::render::Template { audio: None, ..template("ProRes 422 HQ") };
     let mut levels = Vec::new();
@@ -330,14 +382,64 @@ fn hdr_projects_render_hdr10_and_hlg() {
     let bars = "smptehdbars=s=640x360:r=25:d=0.4,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
     let make = |name: &str, vf: &str, trc: &str| {
         let p = d.join(name);
-        ff(&["-v", "error", "-y", "-f", "lavfi", "-i", bars, "-vf", vf, "-c:v", "libx265", "-preset", "ultrafast", "-crf", "4", "-x265-params", "log-level=error", "-color_primaries", "bt2020", "-color_trc", trc, "-colorspace", "bt2020nc", &p.to_string_lossy()]);
+        ff(&[
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            bars,
+            "-vf",
+            vf,
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "4",
+            "-x265-params",
+            "log-level=error",
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            trc,
+            "-colorspace",
+            "bt2020nc",
+            &p.to_string_lossy(),
+        ]);
         crate::media::probe_media(&p).unwrap()
     };
-    let pq = make("pq.mp4", "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020,zscale=t=smpte2084:m=bt2020nc:r=tv:npl=203,format=yuv420p10le", "smpte2084");
-    let hlg = make("hlg.mp4", "zscale=t=linear,format=gbrpf32le,zscale=p=bt2020,exposure=exposure=-2.300,zscale=t=arib-std-b67:m=bt2020nc:r=tv:npl=1000,format=yuv420p10le", "arib-std-b67");
+    let pq = make(
+        "pq.mp4",
+        "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020,zscale=t=smpte2084:m=bt2020nc:r=tv:npl=203,format=yuv420p10le",
+        "smpte2084",
+    );
+    let hlg = make(
+        "hlg.mp4",
+        "zscale=t=linear,format=gbrpf32le,zscale=p=bt2020,exposure=exposure=-2.300,zscale=t=arib-std-b67:m=bt2020nc:r=tv:npl=1000,format=yuv420p10le",
+        "arib-std-b67",
+    );
     let sdr = {
         let p = d.join("sdr.mp4");
-        ff(&["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=white:s=640x360:r=25:d=0.4", "-vf", "format=yuv420p", "-c:v", "libx264", "-qp", "0", "-colorspace", "bt709", &p.to_string_lossy()]);
+        ff(&[
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white:s=640x360:r=25:d=0.4",
+            "-vf",
+            "format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-colorspace",
+            "bt709",
+            &p.to_string_lossy(),
+        ]);
         crate::media::probe_media(&p).unwrap()
     };
     let hdr = |m| {
@@ -346,14 +448,28 @@ fn hdr_projects_render_hdr10_and_hlg() {
         px
     };
     let side = |p: &std::path::Path| probe(p, &["-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames"]);
-    let stream = |p: &std::path::Path| probe(p, &["-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_transfer,color_primaries,color_space", "-of", "default=nw=1"]);
+    let stream = |p: &std::path::Path| {
+        probe(p, &["-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_transfer,color_primaries,color_space", "-of", "default=nw=1"])
+    };
     // HDR10.
     let out = d.join("hdr10.mp4");
     render(&project(&pq, (640, 360), 0.4, hdr(HdrMode::Hdr10)), &template("MP4 HEVC HDR10 (PQ)"), &out, 0.4);
     let s = stream(&out);
-    assert!(s.contains("pix_fmt=yuv420p10le") && s.contains("color_transfer=smpte2084") && s.contains("color_primaries=bt2020") && s.contains("color_space=bt2020nc"), "{s}");
+    assert!(
+        s.contains("pix_fmt=yuv420p10le")
+            && s.contains("color_transfer=smpte2084")
+            && s.contains("color_primaries=bt2020")
+            && s.contains("color_space=bt2020nc"),
+        "{s}"
+    );
     let sd = side(&out);
-    assert!(sd.contains("side_data_type=Mastering display metadata") && sd.contains("max_luminance=10000000/10000") && sd.contains("side_data_type=Content light level metadata") && sd.contains("max_content=1000"), "{sd}");
+    assert!(
+        sd.contains("side_data_type=Mastering display metadata")
+            && sd.contains("max_luminance=10000000/10000")
+            && sd.contains("side_data_type=Content light level metadata")
+            && sd.contains("max_content=1000"),
+        "{sd}"
+    );
     // The picture: the 40 % grey bar's luma, source against render (PQ in, PQ out, under the roll-off).
     let luma = |p: &std::path::Path| {
         let y = words(&raw(p, "yuv420p10le"));
@@ -396,7 +512,26 @@ fn linear_exr_keeps_its_highlights() {
     }
     let raw_in = d.join("ramp.gbrpf32");
     std::fs::write(&raw_in, &planes).unwrap();
-    ff(&["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gbrpf32le", "-s", &format!("{w}x{h}"), "-i", &raw_in.to_string_lossy(), "-frames:v", "1", "-c:v", "exr", "-compression", "0", &src.to_string_lossy()]);
+    ff(&[
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gbrpf32le",
+        "-s",
+        &format!("{w}x{h}"),
+        "-i",
+        &raw_in.to_string_lossy(),
+        "-frames:v",
+        "1",
+        "-c:v",
+        "exr",
+        "-compression",
+        "0",
+        &src.to_string_lossy(),
+    ]);
     let m = crate::media::probe_media(&src).unwrap();
     let t = template("OpenEXR sequence");
     let mut maxima = Vec::new();

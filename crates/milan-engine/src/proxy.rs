@@ -130,14 +130,41 @@ pub fn args(m: &MediaItem, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-v", "error", "-i"].map(String::from).to_vec();
     a.push(m.path.to_string_lossy().into_owned());
     let pre = crate::color::view_transform(m, crate::project::ColorManagement::default());
-    let matrix = if pre.is_empty() { crate::plan::matrix(m).map(|x| format!(":in_color_matrix={x}:out_color_matrix={x}")).unwrap_or_default() } else { ":out_color_matrix=bt709".to_string() };
+    let matrix = if pre.is_empty() {
+        crate::plan::matrix(m).map(|x| format!(":in_color_matrix={x}:out_color_matrix={x}")).unwrap_or_default()
+    } else {
+        ":out_color_matrix=bt709".to_string()
+    };
     let deint = if m.interlaced { "yadif=deint=interlaced," } else { "" };
     a.extend(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf"].map(String::from));
     a.push(format!("{deint}{pre}scale='min(1280,iw)':-2:flags=bicubic{matrix},format=yuv420p"));
     a.extend(
         [
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", "15", "-bf", "0", "-tune", "fastdecode", "-fps_mode", "passthrough", "-c:a", "aac", "-ac", "1",
-            "-b:a", "32k", "-movflags", "+faststart", "-progress", "pipe:1", "-y",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-g",
+            "15",
+            "-bf",
+            "0",
+            "-tune",
+            "fastdecode",
+            "-fps_mode",
+            "passthrough",
+            "-c:a",
+            "aac",
+            "-ac",
+            "1",
+            "-b:a",
+            "32k",
+            "-movflags",
+            "+faststart",
+            "-progress",
+            "pipe:1",
+            "-y",
         ]
         .map(String::from),
     );
@@ -360,7 +387,9 @@ fn start(m: &MediaItem, done: Arc<AtomicU32>) -> Result<Running, String> {
             }
         }
     });
-    let err = std::thread::spawn(move || BufReader::new(err_pipe).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).last().unwrap_or_default());
+    let err = std::thread::spawn(move || {
+        BufReader::new(err_pipe).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).last().unwrap_or_default()
+    });
     Ok(Running { src: src.to_path_buf(), out, partial, child, err: Some(err) })
 }
 
@@ -436,17 +465,27 @@ mod tests {
         let tail = "-c:v libx264 -preset veryfast -crf 23 -g 15 -bf 0 -tune fastdecode -fps_mode passthrough -c:a aac -ac 1 -b:a 32k -movflags +faststart -progress pipe:1 -y C:\\a b\\in.mov.milanproxy.partial.mp4";
         assert_eq!(
             args(&m, out).join(" "),
-            format!(r"-hide_banner -v error -i C:\a b\in.mov -map 0:v:0 -map 0:a:0? -sn -dn -vf scale='min(1280,iw)':-2:flags=bicubic:in_color_matrix=bt709:out_color_matrix=bt709,format=yuv420p {tail}")
+            format!(
+                r"-hide_banner -v error -i C:\a b\in.mov -map 0:v:0 -map 0:a:0? -sn -dn -vf scale='min(1280,iw)':-2:flags=bicubic:in_color_matrix=bt709:out_color_matrix=bt709,format=yuv420p {tail}"
+            )
         );
         // Interlaced SD (no matrix known: the decoder reads both with auto) is deinterlaced first.
         let sd = MediaItem { width: Some(720), height: Some(576), interlaced: true, ..m.clone() };
         assert!(args(&sd, out).join(" ").contains(" -vf yadif=deint=interlaced,scale='min(1280,iw)':-2:flags=bicubic,format=yuv420p "));
         // R40a: an HDR source is tone-mapped into a BT.709 proxy.
-        let hdr = MediaItem { transfer: Some("smpte2084".into()), primaries: Some("bt2020".into()), color_matrix: Some("bt2020nc".into()), ..m.clone() };
+        let hdr =
+            MediaItem { transfer: Some("smpte2084".into()), primaries: Some("bt2020".into()), color_matrix: Some("bt2020nc".into()), ..m.clone() };
         let a = args(&hdr, out).join(" ");
-        assert!(a.contains(" -vf zscale=t=linear:npl=203,") && a.contains("format=gbrp,scale='min(1280,iw)':-2:flags=bicubic:out_color_matrix=bt709,format=yuv420p "), "{a}");
+        assert!(
+            a.contains(" -vf zscale=t=linear:npl=203,")
+                && a.contains("format=gbrp,scale='min(1280,iw)':-2:flags=bicubic:out_color_matrix=bt709,format=yuv420p "),
+            "{a}"
+        );
         // R38/R37: no proxy for a sequence or an offline item.
-        assert!(!is_video(&MediaItem { sequence: Some(crate::project::Sequence { pattern: "a_%04d.png".into(), start: 1, count: 2, fps: 24.0 }), ..m.clone() }));
+        assert!(!is_video(&MediaItem {
+            sequence: Some(crate::project::Sequence { pattern: "a_%04d.png".into(), start: 1, count: 2, fps: 24.0 }),
+            ..m.clone()
+        }));
         assert!(!is_video(&MediaItem { unsupported: Some("unsupported codec x".into()), ..m.clone() }));
         assert_eq!(progress("out_time_us=2500000", 10.0), Some(0.25));
         assert_eq!(progress("out_time_us=N/A", 10.0), None);

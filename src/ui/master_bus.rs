@@ -82,7 +82,8 @@ pub fn master_bus(ui: &mut Ui, view: &mut MasterView, fx: bool, project: &mut Pr
             }
             icon => {
                 paint_icon(&p, c, icon, None);
-                ui.interact(c, ui.id().with("master_solo"), Sense::hover()).on_hover_text(super::menus::NotPlanned("R57").tip("Solo: the master solos against the preview bus"));
+                ui.interact(c, ui.id().with("master_solo"), Sense::hover())
+                    .on_hover_text(super::menus::NotPlanned("R57").tip("Solo: the master solos against the preview bus"));
             }
         }
     }
@@ -174,7 +175,11 @@ fn automation_badge(ui: &mut Ui, p: &Painter, r: Rect, project: &mut Project, hi
         AutoMode::Latch => "L",
     };
     p.text(c, Align2::CENTER_CENTER, letter, t.bold(9.0), ink);
-    let resp = ui.interact(r, ui.id().with("master_auto"), Sense::click()).on_hover_text(format!("Automation Settings: {}{}", mode.name(), if shown { ", controls shown" } else { "" }));
+    let resp = ui.interact(r, ui.id().with("master_auto"), Sense::click()).on_hover_text(format!(
+        "Automation Settings: {}{}",
+        mode.name(),
+        if shown { ", controls shown" } else { "" }
+    ));
     let pid = ui.id().with("master_auto_menu");
     if resp.clicked() {
         ui.memory_mut(|m| m.toggle_popup(pid));
@@ -212,7 +217,17 @@ pub(crate) fn paint_bar(p: &Painter, well: Rect, y: f32, to_y: &dyn Fn(f32) -> f
 /// Faders travel the meter height: one stereo thumb left of the wells. Double-click resets to 0 dB. R10c: as an
 /// automation control (`auto`), a move writes the master's Volume envelope (`automation::touch`) instead.
 #[allow(clippy::too_many_arguments)]
-fn faders(ui: &mut Ui, view: &mut MasterView, r: Rect, top: f32, bottom: f32, wells: [f32; 2], auto: Option<AutoMode>, project: &mut Project, history: &mut History) {
+fn faders(
+    ui: &mut Ui,
+    view: &mut MasterView,
+    r: Rect,
+    top: f32,
+    bottom: f32,
+    wells: [f32; 2],
+    auto: Option<AutoMode>,
+    project: &mut Project,
+    history: &mut History,
+) {
     let t = theme::get();
     let p = ui.painter().clone();
     let xs: Vec<f32> = vec![(r.min.x + wells[0]) * 0.5 - 2.0];

@@ -245,7 +245,12 @@ pub fn from_project(p: &Project, format: &str) -> (Cut, Vec<String>) {
                 if !c.fx.is_empty() {
                     notes.push(format!("{where_}: event FX {} are not in {format}", names(&c.fx)));
                 }
-                let dynamic = c.envelopes.iter().filter(|e| !(e.kind == EnvKind::Opacity && e.points.keys.len() <= 1)).map(|e| format!("{:?}", e.kind)).collect::<Vec<_>>();
+                let dynamic = c
+                    .envelopes
+                    .iter()
+                    .filter(|e| !(e.kind == EnvKind::Opacity && e.points.keys.len() <= 1))
+                    .map(|e| format!("{:?}", e.kind))
+                    .collect::<Vec<_>>();
                 if !dynamic.is_empty() {
                     notes.push(format!("{where_}: the {} envelope(s) are not in {format}", dynamic.join(", ")));
                 }
@@ -341,7 +346,8 @@ pub fn to_project(cut: &Cut, probed: &HashMap<String, Result<MediaItem, String>>
             }
             c.in_point = c.in_point.max(0.0);
             if m.duration > 0.0 && c.in_point >= m.duration && !m.path.as_os_str().is_empty() {
-                warnings.push(format!("{at}: its source offset {:.3} s is past the end of {}; the event starts at the file's start", c.in_point, m.name));
+                warnings
+                    .push(format!("{at}: its source offset {:.3} s is past the end of {}; the event starts at the file's start", c.in_point, m.name));
                 c.in_point = 0.0;
             }
             c.out_point = c.in_point + c.duration * c.rate;
@@ -399,8 +405,22 @@ pub(crate) mod tests {
     pub(crate) fn sample() -> Project {
         let mut p = Project::new("Cut Sample");
         p.settings = ProjectSettings { width: 1280, height: 720, frame_rate: 25.0, sample_rate: 48000, ..Default::default() };
-        let item = |name: &str, t, w: Option<u32>| MediaItem { id: name.into(), path: format!(r"C:\m\{name}").into(), name: name.into(), media_type: t, duration: 60.0, width: w, height: w.map(|_| 720), sample_rate: Some(48000), frame_rate: w.map(|_| 25.0), audio_streams: 1, video_streams: w.map_or(0, |_| 1), ..Default::default() };
-        p.media_pool = vec![item("a.mp4", MediaType::Video, Some(1280)), item("b.mp4", MediaType::Video, Some(1280)), item("t.wav", MediaType::Audio, None)];
+        let item = |name: &str, t, w: Option<u32>| MediaItem {
+            id: name.into(),
+            path: format!(r"C:\m\{name}").into(),
+            name: name.into(),
+            media_type: t,
+            duration: 60.0,
+            width: w,
+            height: w.map(|_| 720),
+            sample_rate: Some(48000),
+            frame_rate: w.map(|_| 25.0),
+            audio_streams: 1,
+            video_streams: w.map_or(0, |_| 1),
+            ..Default::default()
+        };
+        p.media_pool =
+            vec![item("a.mp4", MediaType::Video, Some(1280)), item("b.mp4", MediaType::Video, Some(1280)), item("t.wav", MediaType::Audio, None)];
         let mut v = Track::new("Video 1", TrackKind::Video);
         let mut a = Clip::from_media(&p.media_pool[0], 0.0);
         (a.duration, a.in_point, a.out_point, a.fade_in) = (5.0, 2.0, 7.0, 1.0);
@@ -441,7 +461,10 @@ pub(crate) mod tests {
         assert!(w.is_empty(), "{w:?}");
         let qv = &q.timeline.video_tracks[0];
         assert_eq!(qv.clips.len(), 3);
-        assert_eq!((qv.clips[0].position, qv.clips[0].duration, qv.clips[0].in_point, qv.clips[0].fade_in, qv.clips[0].opacity()), (0.0, 5.0, 2.0, 1.0, 0.5));
+        assert_eq!(
+            (qv.clips[0].position, qv.clips[0].duration, qv.clips[0].in_point, qv.clips[0].fade_in, qv.clips[0].opacity()),
+            (0.0, 5.0, 2.0, 1.0, 0.5)
+        );
         assert_eq!((qv.clips[1].position, qv.clips[1].in_point, qv.clips[1].rate, qv.clips[1].out_point), (4.0, 10.0, 2.0, 18.0));
         assert_eq!(qv.clips[1].transition.as_ref().map(|t| t.plugin.as_str()), Some(DISSOLVE));
         assert!(qv.clips[2].reverse);
@@ -455,7 +478,17 @@ pub(crate) mod tests {
     fn a_transition_without_an_overlap_becomes_a_fade() {
         let cut = Cut {
             fps: 25.0,
-            tracks: vec![CutTrack { video: true, clips: vec![CutClip { start: 0.0, end: 4.0, name: "R1".into(), transition: Some(CutTransition { plugin: DISSOLVE.into(), duration: 1.0 }), ..Default::default() }], ..Default::default() }],
+            tracks: vec![CutTrack {
+                video: true,
+                clips: vec![CutClip {
+                    start: 0.0,
+                    end: 4.0,
+                    name: "R1".into(),
+                    transition: Some(CutTransition { plugin: DISSOLVE.into(), duration: 1.0 }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
             ..Default::default()
         };
         let (p, w) = to_project(&cut, &HashMap::new());

@@ -63,26 +63,88 @@ impl Launch {
 /// Lavfi sources for the demo media: (file name, ffmpeg input/output args).
 /// HD video is encoded and tagged BT.709, as cameras do, so it previews in its true colours.
 const MEDIA: [(&str, &[&str]); 5] = [
-    ("testsrc2.mp4", &[
-        "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30000/1001:duration=10",
-        "-f", "lavfi", "-i", "sine=frequency=440:beep_factor=4:duration=10",
-        "-vf", "format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-ac", "2", "-shortest",
-    ]),
+    (
+        "testsrc2.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1920x1080:rate=30000/1001:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:beep_factor=4:duration=10",
+            "-vf",
+            "format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-shortest",
+        ],
+    ),
     // smptehdbars is generated as BT.709 YUV already: tagged only.
-    ("smptebars.mp4", &[
-        "-f", "lavfi", "-i", "smptehdbars=size=1920x1080:rate=30000/1001:duration=8",
-        "-f", "lavfi", "-i", "sine=frequency=1000:duration=8",
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-shortest",
-    ]),
-    ("color.mp4", &[
-        "-f", "lavfi", "-i", "color=c=0x2a5d8f:size=1920x1080:rate=30000/1001:duration=6",
-        "-vf", "format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-c:v", "libx264", "-preset", "ultrafast",
-    ]),
+    (
+        "smptebars.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "smptehdbars=size=1920x1080:rate=30000/1001:duration=8",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=1000:duration=8",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-shortest",
+        ],
+    ),
+    (
+        "color.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x2a5d8f:size=1920x1080:rate=30000/1001:duration=6",
+            "-vf",
+            "format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+        ],
+    ),
     // Stereo, with different L/R envelopes, so the two stacked channel waveforms differ.
     ("tone.wav", &["-f", "lavfi", "-i", "aevalsrc=0.8*sin(2*PI*220*t)*abs(sin(PI*t/3))|0.6*sin(2*PI*330*t)*abs(cos(PI*t/4)):s=48000:d=12"]),
     ("still.png", &["-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=1", "-frames:v", "1"]),
@@ -158,7 +220,11 @@ pub fn project(theme: &Theme) -> anyhow::Result<(Project, ClipRef)> {
 
 /// R48: the harness's interface scale (`MILAN_SCALE`, 1 to 3; 1 without it).
 pub fn harness_scale() -> f32 {
-    std::env::var("MILAN_SCALE").ok().and_then(|v| v.trim().trim_end_matches('%').parse::<f32>().ok()).map_or(1.0, |s| if s > 10.0 { s / 100.0 } else { s }).clamp(1.0, 3.0)
+    std::env::var("MILAN_SCALE")
+        .ok()
+        .and_then(|v| v.trim().trim_end_matches('%').parse::<f32>().ok())
+        .map_or(1.0, |s| if s > 10.0 { s / 100.0 } else { s })
+        .clamp(1.0, 3.0)
 }
 
 /// The harness window in physical pixels: 1920×1080, or `MILAN_SHOT_SIZE=3840x2160` (R48: a 4K display at 200 %).
@@ -198,7 +264,14 @@ const IDLE_SECS: f64 = 2.0;
 
 impl Shot {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, start: None, quiet_since: None, requested: false, idle: None, idle_check: std::env::var_os("MILAN_IDLE_CHECK").is_some_and(|v| v == "1") }
+        Self {
+            path,
+            start: None,
+            quiet_since: None,
+            requested: false,
+            idle: None,
+            idle_check: std::env::var_os("MILAN_IDLE_CHECK").is_some_and(|v| v == "1"),
+        }
     }
 
     /// Call once per frame. `busy`: preview frames or waveforms still loading (or the harness dialog not open yet).
@@ -363,7 +436,12 @@ mod tests {
             for dialog in ["", "fx-event", "render", "prefs", "pan-crop"] {
                 let shot = review.join(format!("fit-{}-{scale}.png", if dialog.is_empty() { "main" } else { dialog }));
                 let _ = std::fs::remove_file(&shot);
-                let out = harness(&[("MILAN_SCREENSHOT", &shot.display().to_string()), ("MILAN_SCALE", scale), ("MILAN_SHOT_SIZE", size), ("MILAN_DIALOG", dialog)]);
+                let out = harness(&[
+                    ("MILAN_SCREENSHOT", &shot.display().to_string()),
+                    ("MILAN_SCALE", scale),
+                    ("MILAN_SHOT_SIZE", size),
+                    ("MILAN_DIALOG", dialog),
+                ]);
                 assert!(shot.is_file(), "no shot at {scale} of {dialog:?}");
                 bad.extend(out.lines().filter(|l| l.starts_with("overflow:")).map(|l| format!("{scale} {dialog}: {l}")));
             }
@@ -378,7 +456,11 @@ mod tests {
     fn paused_preview_paints_no_extra_frames() {
         let shot = std::env::temp_dir().join("milan-agent").join("r48-tests").join("idle.png");
         let out = harness(&[("MILAN_SCREENSHOT", &shot.display().to_string()), ("MILAN_IDLE_CHECK", "1")]);
-        let frames: u32 = out.lines().find_map(|l| l.strip_prefix("idle frames: ")).and_then(|n| n.trim().parse().ok()).unwrap_or_else(|| panic!("no idle report in {out:?}"));
+        let frames: u32 = out
+            .lines()
+            .find_map(|l| l.strip_prefix("idle frames: "))
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no idle report in {out:?}"));
         assert!(frames <= 5, "{frames} frames painted while paused and idle");
     }
 

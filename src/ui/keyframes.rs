@@ -126,13 +126,29 @@ const LANE_H: f32 = 12.0;
 const BTN_H: f32 = 26.0;
 pub const HEIGHT: f32 = 125.0;
 
-const CURVES: [(&str, Curve); 6] =
-    [("&Linear", Curve::Linear), ("&Fast", Curve::Fast), ("&Slow", Curve::Slow), ("S&mooth", Curve::Smooth), ("S&harp", Curve::Sharp), ("H&old", Curve::Hold)];
+const CURVES: [(&str, Curve); 6] = [
+    ("&Linear", Curve::Linear),
+    ("&Fast", Curve::Fast),
+    ("&Slow", Curve::Slow),
+    ("S&mooth", Curve::Smooth),
+    ("S&harp", Curve::Sharp),
+    ("H&old", Curve::Hold),
+];
 
 /// Draw the controller in `rect` for one lane `name` with `keys` (time, curve) over 0..`span`, the cursor at `at`; no
 /// key moves past `end`.
 #[allow(clippy::too_many_arguments)]
-pub fn controller(ui: &mut Ui, rect: Rect, st: &mut KfState, name: &str, keys: &[(f64, Curve)], span: f64, end: f64, at: f64, fps: f64) -> Option<KfResponse> {
+pub fn controller(
+    ui: &mut Ui,
+    rect: Rect,
+    st: &mut KfState,
+    name: &str,
+    keys: &[(f64, Curve)],
+    span: f64,
+    end: f64,
+    at: f64,
+    fps: f64,
+) -> Option<KfResponse> {
     // VEGAS always shows the first keyframe, even before anything is keyed.
     let keys = if keys.is_empty() { &[(0.0, Curve::Smooth)][..] } else { keys };
     let t = theme::get();
@@ -147,7 +163,8 @@ pub fn controller(ui: &mut Ui, rect: Rect, st: &mut KfState, name: &str, keys: &
     let x_of = |time: f64| lanes.min.x + (time / view) as f32 * lanes.width();
     let t_of = |x: f32| ((x - lanes.min.x) / lanes.width()).clamp(0.0, 1.0) as f64 * view;
     let times: Vec<f64> = keys.iter().map(|k| k.0).collect();
-    let hit_at = |pos: Pos2| if lane0.y_range().contains(pos.y) { kf_hit(&times, view, lanes.width(), pos.x - lanes.min.x) } else { KfHit::Seek(t_of(pos.x)) };
+    let hit_at =
+        |pos: Pos2| if lane0.y_range().contains(pos.y) { kf_hit(&times, view, lanes.width(), pos.x - lanes.min.x) } else { KfHit::Seek(t_of(pos.x)) };
 
     // ---- Interaction ----
     let mut out = None;
@@ -233,7 +250,13 @@ pub fn controller(ui: &mut Ui, rect: Rect, st: &mut KfState, name: &str, keys: &
         let enabled = k == 0 || act.is_some();
         let b = ui.interact(r, ui.id().with(("kf_btn", k)), if enabled { Sense::click() } else { Sense::hover() }).on_hover_text(tip);
         use super::widgets::Chrome;
-        let state = if k == 0 && st.sync { Chrome::Active } else if enabled && b.hovered() { Chrome::Hover } else { Chrome::Raised };
+        let state = if k == 0 && st.sync {
+            Chrome::Active
+        } else if enabled && b.hovered() {
+            Chrome::Hover
+        } else {
+            Chrome::Raised
+        };
         super::widgets::chrome_button(&p, r, state, &t.metal);
         glyph(&p, r, k, if enabled { t.icon } else { t.text_disabled });
         if b.clicked() {
@@ -259,7 +282,11 @@ pub fn controller(ui: &mut Ui, rect: Rect, st: &mut KfState, name: &str, keys: &
     let mut y = lanes.min.y;
     let mut alt = false;
     while y < lanes.max.y {
-        p.rect_filled(Rect::from_x_y_ranges(lanes.x_range(), Rangef::new(y, (y + LANE_H).min(lanes.max.y))), 0.0, if alt { t.kf_lane_alt } else { t.kf_lane });
+        p.rect_filled(
+            Rect::from_x_y_ranges(lanes.x_range(), Rangef::new(y, (y + LANE_H).min(lanes.max.y))),
+            0.0,
+            if alt { t.kf_lane_alt } else { t.kf_lane },
+        );
         (y, alt) = (y + LANE_H, !alt);
     }
     // The checker past the end (of the event, or of the project for Track Motion).
@@ -277,7 +304,10 @@ pub fn controller(ui: &mut Ui, rect: Rect, st: &mut KfState, name: &str, keys: &
     }
     // Ruler: a labelled tick at least 100 px apart.
     let pps = lanes.width() as f64 / view;
-    let step = [1.0 / fps.max(1.0), 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0].into_iter().find(|s| s * pps >= 100.0).unwrap_or(7200.0);
+    let step = [1.0 / fps.max(1.0), 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0]
+        .into_iter()
+        .find(|s| s * pps >= 100.0)
+        .unwrap_or(7200.0);
     let mut k = 0.0;
     while k <= view {
         let x = x_of(k).round() + 0.5;
@@ -294,12 +324,20 @@ pub fn controller(ui: &mut Ui, rect: Rect, st: &mut KfState, name: &str, keys: &
         if lanes.x_range().contains(c.x) {
             let fill = if st.sel == Some(i) { t.text_bright } else { ink.text_secondary };
             let d = 4.5;
-            p.add(Shape::convex_polygon(vec![c + vec2(0.0, -d), c + vec2(d, 0.0), c + vec2(0.0, d), c + vec2(-d, 0.0)], fill, Stroke::new(1.0_f32, t.kf_lane)));
+            p.add(Shape::convex_polygon(
+                vec![c + vec2(0.0, -d), c + vec2(d, 0.0), c + vec2(0.0, d), c + vec2(-d, 0.0)],
+                fill,
+                Stroke::new(1.0_f32, t.kf_lane),
+            ));
         }
     }
     let cx = x_of(at.clamp(0.0, view)).round() + 0.5;
     p.vline(cx, Rangef::new(ruler.min.y, lanes.max.y), Stroke::new(1.0_f32, t.text_bright));
-    p.add(Shape::convex_polygon(vec![pos2(cx, ruler.min.y), pos2(cx + 6.0, ruler.min.y + 4.0), pos2(cx, ruler.min.y + 8.0)], t.text_bright, Stroke::NONE));
+    p.add(Shape::convex_polygon(
+        vec![pos2(cx, ruler.min.y), pos2(cx + 6.0, ruler.min.y + 4.0), pos2(cx, ruler.min.y + 8.0)],
+        t.text_bright,
+        Stroke::NONE,
+    ));
     out
 }
 
@@ -328,7 +366,11 @@ pub fn passive_lanes(ui: &Ui, rect: Rect, span: f64, fps: f64, lanes: &[(&str, &
             let c = pos2(area.min.x + (kt / view) as f32 * area.width(), label.center().y);
             if area.x_range().contains(c.x) {
                 let d = 3.5;
-                p.add(Shape::convex_polygon(vec![c + vec2(0.0, -d), c + vec2(d, 0.0), c + vec2(0.0, d), c + vec2(-d, 0.0)], ink.text_dim, Stroke::NONE));
+                p.add(Shape::convex_polygon(
+                    vec![c + vec2(0.0, -d), c + vec2(d, 0.0), c + vec2(0.0, d), c + vec2(-d, 0.0)],
+                    ink.text_dim,
+                    Stroke::NONE,
+                ));
             }
         }
     }
@@ -339,8 +381,11 @@ pub fn passive_lanes(ui: &Ui, rect: Rect, span: f64, fps: f64, lanes: &[(&str, &
 fn glyph(p: &Painter, r: Rect, k: usize, ink: Color32) {
     let c = r.center();
     let s = Stroke::new(1.5_f32, ink);
-    let tri = |dir: f32, x: f32| Shape::convex_polygon(vec![pos2(x + 4.0 * dir, c.y - 5.0), pos2(x + 4.0 * dir, c.y + 5.0), pos2(x - 4.0 * dir, c.y)], ink, Stroke::NONE);
-    let diamond = |o: Pos2| Shape::convex_polygon(vec![o + vec2(0.0, -5.0), o + vec2(5.0, 0.0), o + vec2(0.0, 5.0), o + vec2(-5.0, 0.0)], ink, Stroke::NONE);
+    let tri = |dir: f32, x: f32| {
+        Shape::convex_polygon(vec![pos2(x + 4.0 * dir, c.y - 5.0), pos2(x + 4.0 * dir, c.y + 5.0), pos2(x - 4.0 * dir, c.y)], ink, Stroke::NONE)
+    };
+    let diamond =
+        |o: Pos2| Shape::convex_polygon(vec![o + vec2(0.0, -5.0), o + vec2(5.0, 0.0), o + vec2(0.0, 5.0), o + vec2(-5.0, 0.0)], ink, Stroke::NONE);
     match k {
         0 => {
             p.rect_filled(Rect::from_center_size(c + vec2(0.0, 2.5), vec2(10.0, 7.0)), 1.0, ink);

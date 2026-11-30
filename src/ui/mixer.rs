@@ -57,7 +57,14 @@ pub const MAXCH: usize = crate::engine::surround::MAX;
 
 impl Default for MeterView {
     fn default() -> Self {
-        Self { level: [-f32::INFINITY; MAXCH], hold: [(-f32::INFINITY, 0.0); MAXCH], max: [-f32::INFINITY; MAXCH], clip: [false; MAXCH], vu: [0.0; MAXCH], ch: 2 }
+        Self {
+            level: [-f32::INFINITY; MAXCH],
+            hold: [(-f32::INFINITY, 0.0); MAXCH],
+            max: [-f32::INFINITY; MAXCH],
+            clip: [false; MAXCH],
+            vu: [0.0; MAXCH],
+            ch: 2,
+        }
     }
 }
 
@@ -523,7 +530,13 @@ pub(super) fn gain_text(g: f32) -> String {
 
 pub(super) fn pan_text(pan: f32) -> String {
     let p = (pan * 100.0).round();
-    if p == 0.0 { "Center".into() } else if p < 0.0 { format!("{:.0}% L", -p) } else { format!("{p:.0}% R") }
+    if p == 0.0 {
+        "Center".into()
+    } else if p < 0.0 {
+        format!("{:.0}% L", -p)
+    } else {
+        format!("{p:.0}% R")
+    }
 }
 
 /// A strip toggle (Mute, Solo, Arm...): lit like the track header's. True when clicked.
@@ -531,7 +544,13 @@ pub(super) fn toggle(ui: &Ui, p: &Painter, r: Rect, id: Id, icon: Option<Icon>, 
     let t = theme::get();
     let resp = ui.interact(r, id, Sense::click()).on_hover_text(tip);
     // A chrome button, pressed in while on (the track header's M / S buttons).
-    let state = if on { Chrome::Active } else if resp.hovered() { Chrome::Hover } else { Chrome::Raised };
+    let state = if on {
+        Chrome::Active
+    } else if resp.hovered() {
+        Chrome::Hover
+    } else {
+        Chrome::Raised
+    };
     super::widgets::chrome_button(p, r, state, &t.metal);
     // An unarmed Arm button is grey (its icon is red).
     let tint = if !on && icon == Some(Icon::Record) { Some(t.text_dim) } else { None };
@@ -616,7 +635,11 @@ pub fn mixing_console(ui: &mut Ui, view: &mut ConsoleView, prefs: &ConsolePrefs,
             for (s, name, _) in &all {
                 let mut on = !view.hidden.contains(s.key());
                 if widgets::checkbox(ui, &mut on, RichText::new(name).color(t.text)).changed() {
-                    if on { view.hidden.remove(s.key()) } else { view.hidden.insert(s.key().to_string()) };
+                    if on {
+                        view.hidden.remove(s.key())
+                    } else {
+                        view.hidden.insert(s.key().to_string())
+                    };
                 }
             }
         });
@@ -643,7 +666,20 @@ pub fn mixing_console(ui: &mut Ui, view: &mut ConsoleView, prefs: &ConsolePrefs,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &mut History, sel: &mut Selection, s: &Strip, name: &str, color: Color32, targets: &[(String, String)], regs: [Option<Rect>; 6], label: Rect, fader_meter: bool) {
+fn strip(
+    ui: &mut Ui,
+    view: &mut ConsoleView,
+    project: &mut Project,
+    history: &mut History,
+    sel: &mut Selection,
+    s: &Strip,
+    name: &str,
+    color: Color32,
+    targets: &[(String, String)],
+    regs: [Option<Rect>; 6],
+    label: Rect,
+    fader_meter: bool,
+) {
     let t = theme::get();
     let Some(c) = ctl(project, s) else { return };
     let id = ui.id().with(("strip", s.key()));
@@ -677,7 +713,13 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
         paint_icon(&pc, Rect::from_min_size(r.min + vec2(3.0, 3.0), vec2(14.0, 14.0)), Icon::TrackFx, None);
         for (k, f) in c.fx.iter().take(3).enumerate() {
             let n = crate::engine::plugins::find(&f.plugin).map_or(f.plugin.clone(), |i| i.name.to_string());
-            pc.text(pos2(r.min.x + 4.0, r.min.y + 20.0 + 14.0 * k as f32), Align2::LEFT_TOP, n, small.clone(), if f.enabled { t.text } else { t.text_dim });
+            pc.text(
+                pos2(r.min.x + 4.0, r.min.y + 20.0 + 14.0 * k as f32),
+                Align2::LEFT_TOP,
+                n,
+                small.clone(),
+                if f.enabled { t.text } else { t.text_dim },
+            );
         }
         if c.fx.len() > 3 {
             pc.text(pos2(r.max.x - 4.0, r.min.y + 4.0), Align2::RIGHT_TOP, format!("+{}", c.fx.len() - 3), small.clone(), t.text_dim);
@@ -741,8 +783,16 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
                 let mon = project.timeline.audio_tracks.iter().find(|x| x.id == *tid).map_or(Monitor::Off, |x| x.monitor);
                 field(&p, inb, &t);
                 let text = ["Monitor Off", "Monitor On", "Monitor Auto"][mon as usize];
-                p.with_clip_rect(inb).text(inb.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, text, small.clone(), if mon == Monitor::Off { t.text_dim } else { t.text });
-                let resp = ui.interact(inb, id.with("in"), Sense::click()).on_hover_text("Record Input: input monitoring of the armed track (the recording device is chosen in Preferences › Audio Device)");
+                p.with_clip_rect(inb).text(
+                    inb.left_center() + vec2(4.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    text,
+                    small.clone(),
+                    if mon == Monitor::Off { t.text_dim } else { t.text },
+                );
+                let resp = ui.interact(inb, id.with("in"), Sense::click()).on_hover_text(
+                    "Record Input: input monitoring of the armed track (the recording device is chosen in Preferences › Audio Device)",
+                );
                 let pid = id.with("in_popup");
                 if resp.clicked() {
                     ui.memory_mut(|m| m.toggle_popup(pid));
@@ -781,7 +831,13 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
             Some(Out::Master) => "Master".to_string(),
             Some(Out::Bus(o)) => a.bus(o).map_or("Master".into(), |x| x.name.clone()),
         };
-        p.with_clip_rect(b).text(b.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, text, small.clone(), if c.out.is_some() { t.text } else { t.text_dim });
+        p.with_clip_rect(b).text(
+            b.left_center() + vec2(4.0, 0.0),
+            Align2::LEFT_CENTER,
+            text,
+            small.clone(),
+            if c.out.is_some() { t.text } else { t.text_dim },
+        );
         if let Some(out) = &c.out {
             let resp = ui.interact(b, id.with("out"), Sense::click()).on_hover_text("Output");
             let pid = id.with("out_popup");
@@ -828,7 +884,13 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
         if r.width() > 70.0 {
             let to_y = |v: f32| well.max.y - well.height() * ((v - VU_RANGE.0) / (VU_RANGE.1 - VU_RANGE.0));
             for v in [3.0, 0.0, -3.0, -7.0, -10.0, -20.0] {
-                p.text(pos2(well.min.x - 3.0, to_y(v)), Align2::RIGHT_CENTER, format!("{v:+.0}").replace("+0", "0"), t.font(t.font.meter), t.meter_label);
+                p.text(
+                    pos2(well.min.x - 3.0, to_y(v)),
+                    Align2::RIGHT_CENTER,
+                    format!("{v:+.0}").replace("+0", "0"),
+                    t.font(t.font.meter),
+                    t.meter_label,
+                );
             }
         }
         ui.interact(well, id.with("vu"), Sense::hover()).on_hover_text("VU (0 VU = -20 dBFS)");
@@ -846,7 +908,13 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
         } else {
             for ch in 0..2 {
                 let at = if ch == 0 { read.left_center() + vec2(2.0, 0.0) } else { read.right_center() - vec2(2.0, 0.0) };
-                p.text(at, if ch == 0 { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER }, lv.readout(ch), font.clone(), if lv.clip[ch] { t.warning_text } else { t.text });
+                p.text(
+                    at,
+                    if ch == 0 { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
+                    lv.readout(ch),
+                    font.clone(),
+                    if lv.clip[ch] { t.warning_text } else { t.text },
+                );
             }
         }
         let half_w = if n > 2 { (n as f32 * 8.0 - 1.0) * 0.5 } else { 9.0 };
@@ -894,7 +962,11 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
                         (sel.tracks, sel.list_focus, sel.env) = (vec![tid.clone()], true, None);
                         send(ui.ctx(), Command::Arm);
                     }
-                    for (k, (icon, text, on, tip)) in [(Some(Icon::Mute), "", muted, "Mute"), (Some(Icon::Solo), "", solo, "Solo"), (None, "Ø", invert, "Invert Track Phase")].into_iter().enumerate() {
+                    for (k, (icon, text, on, tip)) in
+                        [(Some(Icon::Mute), "", muted, "Mute"), (Some(Icon::Solo), "", solo, "Solo"), (None, "Ø", invert, "Invert Track Phase")]
+                            .into_iter()
+                            .enumerate()
+                    {
                         if toggle(ui, &p, btn(18.0), id.with(("tbtn", k)), icon, text, on, tip) {
                             history.push(project.clone());
                             if let Some(tr) = track_mut(project, tid) {
@@ -953,7 +1025,20 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
             let resp = ui.interact(hit, id.with("pan"), Sense::click_and_drag()).on_hover_text(format!("Pan: {}", pan_text(c.pan)));
             let span = groove.span().max(1.0);
             if let Some((aid, mode)) = auto {
-                super::automation::slider(ui, &resp, project, history, aid, EnvKind::Pan, mode, pos, 0.5, |q| (q.x - groove.min) / span, |d| d.x / span, |np| np * 2.0 - 1.0);
+                super::automation::slider(
+                    ui,
+                    &resp,
+                    project,
+                    history,
+                    aid,
+                    EnvKind::Pan,
+                    mode,
+                    pos,
+                    0.5,
+                    |q| (q.x - groove.min) / span,
+                    |d| d.x / span,
+                    |np| np * 2.0 - 1.0,
+                );
             } else if let Some((undo, np)) = slider(ui, &resp, pos, 0.5, |q| (q.x - groove.min) / span, |d| d.x / span) {
                 if undo {
                     history.push(project.clone());
@@ -982,7 +1067,20 @@ fn strip(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &m
             let span = (y1 - y0).max(1.0);
             if let Some((aid, mode)) = auto {
                 let to_v = |np: f32| super::automation::db_of(fader_gain(np));
-                super::automation::slider(ui, &resp, project, history, aid, EnvKind::Volume, mode, pos, fader_pos(1.0), |q| (y1 - q.y) / span, |d| -d.y / span, to_v);
+                super::automation::slider(
+                    ui,
+                    &resp,
+                    project,
+                    history,
+                    aid,
+                    EnvKind::Volume,
+                    mode,
+                    pos,
+                    fader_pos(1.0),
+                    |q| (y1 - q.y) / span,
+                    |d| -d.y / span,
+                    to_v,
+                );
             } else if let Some((undo, np)) = slider(ui, &resp, pos, fader_pos(1.0), |q| (y1 - q.y) / span, |d| -d.y / span) {
                 if undo {
                     history.push(project.clone());

@@ -8,7 +8,11 @@ use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}, fence};
+use std::sync::atomic::{
+    AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize,
+    Ordering::{Acquire, Relaxed, Release},
+    fence,
+};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -160,7 +164,15 @@ impl Ring {
     /// A ring of `ch`-channel frames.
     pub fn new(ch: usize) -> Self {
         let ch = ch.clamp(1, crate::surround::MAX);
-        Self { buf: (0..ch * RING).map(|_| AtomicU32::new(0)).collect(), head: AtomicUsize::new(0), tail: AtomicUsize::new(0), rate: AtomicU32::new(0), latency_us: AtomicU32::new(0), ch, width: AtomicU32::new(ch as u32) }
+        Self {
+            buf: (0..ch * RING).map(|_| AtomicU32::new(0)).collect(),
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+            rate: AtomicU32::new(0),
+            latency_us: AtomicU32::new(0),
+            ch,
+            width: AtomicU32::new(ch as u32),
+        }
     }
 
     /// Channels per frame.
@@ -299,7 +311,11 @@ impl MonPlan {
     /// The same paths with the same plug-ins: only values changed, so the running chains keep their state.
     fn same_chains(&self, o: &Self) -> bool {
         self.paths.len() == o.paths.len()
-            && self.paths.iter().zip(&o.paths).all(|(a, b)| a.id == b.id && a.fx.len() == b.fx.len() && a.fx.iter().zip(&b.fx).all(|(x, y)| x.id == y.id && x.plugin == y.plugin))
+            && self
+                .paths
+                .iter()
+                .zip(&o.paths)
+                .all(|(a, b)| a.id == b.id && a.fx.len() == b.fx.len() && a.fx.iter().zip(&b.fx).all(|(x, y)| x.id == y.id && x.plugin == y.plugin))
     }
 }
 
@@ -536,7 +552,16 @@ struct Out {
 
 impl Out {
     #[allow(clippy::too_many_arguments)]
-    fn new(feeds: Receiver<Feed>, mons: Receiver<MonMsg>, bin: SyncSender<Trash>, master: Arc<Master>, shared: Arc<Shared>, ring: Arc<Ring>, loud: Arc<Ring>, mon: Box<MonState>) -> Self {
+    fn new(
+        feeds: Receiver<Feed>,
+        mons: Receiver<MonMsg>,
+        bin: SyncSender<Trash>,
+        master: Arc<Master>,
+        shared: Arc<Shared>,
+        ring: Arc<Ring>,
+        loud: Arc<Ring>,
+        mon: Box<MonState>,
+    ) -> Self {
         let gain = [master.gain(0), master.gain(1)];
         let mut o = Self {
             feed: None,
@@ -1065,7 +1090,18 @@ impl Player {
             .expect("spawn milan-mix");
         let hash = (crate::content_hash(project), self.bypass_fx, self.quickfade, self.standby, self.metronome);
         let calls = self.calls();
-        self.session = Some(Session { watch: (calls, Instant::now()), stop, slot, hash, rate, serial: self.serial, layout, from: start, reached: false, last: start });
+        self.session = Some(Session {
+            watch: (calls, Instant::now()),
+            stop,
+            slot,
+            hash,
+            rate,
+            serial: self.serial,
+            layout,
+            from: start,
+            reached: false,
+            last: start,
+        });
     }
 
     fn calls(&self) -> u64 {
@@ -1089,11 +1125,17 @@ impl Player {
 
     /// The plan, with a meter for each of its tracks and busses (the ones they had kept, so a reader holds on).
     fn plan(&mut self, project: &Project) -> AudioPlan {
-        let mut plan = AudioPlan { bypass_fx: self.bypass_fx, quickfade: if self.quickfade { QUICKFADE } else { 0.0 }, standby: self.standby, ..compile_audio(project) };
+        let mut plan = AudioPlan {
+            bypass_fx: self.bypass_fx,
+            quickfade: if self.quickfade { QUICKFADE } else { 0.0 },
+            standby: self.standby,
+            ..compile_audio(project)
+        };
         plan.metronome = self.metronome.then(|| mix::Metronome::of(&project.settings));
         // R10a: a surround project's master is metered by the mix thread (`mix::MASTER_METER`), and its loudness tapped there.
         let surround = plan.layout.surround();
-        let ids = plan.tracks.iter().map(|t| t.id.as_str()).chain(plan.buses.iter().map(|b| b.id.as_str())).chain(surround.then_some(mix::MASTER_METER));
+        let ids =
+            plan.tracks.iter().map(|t| t.id.as_str()).chain(plan.buses.iter().map(|b| b.id.as_str())).chain(surround.then_some(mix::MASTER_METER));
         self.meters = Arc::new(ids.map(|id| (id.to_string(), self.meters.get(id).cloned().unwrap_or_default())).collect());
         plan.meters = Some(self.meters.clone());
         if surround {
@@ -1501,7 +1543,9 @@ mod tests {
     fn session(r: &Rig, serial: u64) -> (SyncSender<Block>, Arc<AtomicI64>, Arc<AtomicBool>) {
         let (tx, rx) = mpsc::sync_channel(8);
         let (clock, stop) = (Arc::new(AtomicI64::new(0)), Arc::new(AtomicBool::new(false)));
-        r.feeds.send(Feed { rx, buf: Vec::new(), pos: 0, f0: 0, rate: 1.0, clock: clock.clone(), stop: stop.clone(), serial, surround: false }).unwrap();
+        r.feeds
+            .send(Feed { rx, buf: Vec::new(), pos: 0, f0: 0, rate: 1.0, clock: clock.clone(), stop: stop.clone(), serial, surround: false })
+            .unwrap();
         (tx, clock, stop)
     }
 
@@ -1742,10 +1786,22 @@ mod tests {
     #[test]
     fn waveform_decode_retries_once() {
         let mut calls = 0;
-        assert!(retry_empty(|| { calls += 1; Vec::new() }).is_empty());
+        assert!(
+            retry_empty(|| {
+                calls += 1;
+                Vec::new()
+            })
+            .is_empty()
+        );
         assert_eq!(calls, 2);
         let mut calls = 0;
-        assert_eq!(retry_empty(|| { calls += 1; vec![vec![0.5]] }), [vec![0.5]]);
+        assert_eq!(
+            retry_empty(|| {
+                calls += 1;
+                vec![vec![0.5]]
+            }),
+            [vec![0.5]]
+        );
         assert_eq!(calls, 1);
     }
 }

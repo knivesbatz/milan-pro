@@ -145,7 +145,9 @@ pub fn current(ctx: &Context) -> Option<Rect> {
 mod win {
     use super::*;
     use windows_sys::Win32::Foundation::{BOOL, LPARAM, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MonitorFromPoint};
+    use windows_sys::Win32::Graphics::Gdi::{
+        DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
+    };
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LBUTTON};
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -193,7 +195,14 @@ mod win {
                     if EnumDisplayDevicesW(dev.as_ptr(), 0, &mut dd, 0) != 0 { text(&dd.DeviceString) } else { String::new() }
                 };
                 let m = &mi.monitorInfo;
-                Some(Monitor { name, model, rect: rect(m.rcMonitor), work: rect(m.rcWork), primary: m.dwFlags & 1 != 0, scale: dx.max(1) as f32 / 96.0 })
+                Some(Monitor {
+                    name,
+                    model,
+                    rect: rect(m.rcMonitor),
+                    work: rect(m.rcWork),
+                    primary: m.dwFlags & 1 != 0,
+                    scale: dx.max(1) as f32 / 96.0,
+                })
             })
             .collect();
         out.sort_by_key(Monitor::number);

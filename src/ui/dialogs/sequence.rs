@@ -38,7 +38,11 @@ impl SequenceAsk {
         let n = self.seqs.len();
         let (hit, close) = super::modal(ctx, "still_sequence", "Open Still Image Sequence", vec2(440.0, 150.0 + 16.0 * n.min(4) as f32), |ui| {
             let d = crate::ui::theme::get().dialog();
-            ui.label(if n == 1 { "The picked image is part of a numbered sequence:".to_string() } else { format!("{n} of the picked images belong to numbered sequences:") });
+            ui.label(if n == 1 {
+                "The picked image is part of a numbered sequence:".to_string()
+            } else {
+                format!("{n} of the picked images belong to numbered sequences:")
+            });
             for s in self.seqs.iter().take(4) {
                 ui.label(RichText::new(Self::describe(&s.1)).color(d.text));
             }
@@ -47,7 +51,14 @@ impl SequenceAsk {
             }
             ui.add_space(6.0);
             widgets::checkbox(ui, &mut self.open_as_sequence, "Open still image sequence");
-            ui.label(RichText::new(format!("One event per sequence, playing at the project rate ({:.3} fps). Unchecked, only the picked files open, as stills.", self.fps)).color(d.text_disabled).size(11.0));
+            ui.label(
+                RichText::new(format!(
+                    "One event per sequence, playing at the project rate ({:.3} fps). Unchecked, only the picked files open, as stills.",
+                    self.fps
+                ))
+                .color(d.text_disabled)
+                .size(11.0),
+            );
             ui.add_space(10.0);
             super::button_row(ui, &[("OK", true), ("Cancel", true)])
         });
@@ -90,7 +101,10 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].0.clone(), r[0].1.sequence, r[1].0.clone(), r[1].1.sequence), (p("a_0003.png"), Some(25.0), p("clip.mp4"), None));
         ask.open_as_sequence = false;
-        assert_eq!(ask.resolve().iter().map(|r| (r.0.clone(), r.1.sequence)).collect::<Vec<_>>(), [(p("a_0003.png"), None), (p("clip.mp4"), None), (p("a_0001.png"), None)]);
+        assert_eq!(
+            ask.resolve().iter().map(|r| (r.0.clone(), r.1.sequence)).collect::<Vec<_>>(),
+            [(p("a_0003.png"), None), (p("clip.mp4"), None), (p("a_0001.png"), None)]
+        );
         assert_eq!(SequenceAsk::describe(&(p("a_%04d.png"), 1, 12)), "a_0001.png ... a_0012.png (12 frames)");
     }
 }

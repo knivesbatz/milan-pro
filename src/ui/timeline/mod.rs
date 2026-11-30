@@ -299,10 +299,15 @@ pub fn draw_timeline(
     let avail = rect.height() - band_h - t.m.hscroll_h;
     let cap = (avail * 0.5).max(bus::BUS_H).min((avail - 40.0).max(0.0));
     // Whole rows only.
-    let bus_h = bus_rows.iter().map(bus::row_h).scan(0.0, |h, r| {
-        *h += r;
-        (*h <= cap).then_some(*h)
-    }).last().unwrap_or(0.0);
+    let bus_h = bus_rows
+        .iter()
+        .map(bus::row_h)
+        .scan(0.0, |h, r| {
+            *h += r;
+            (*h <= cap).then_some(*h)
+        })
+        .last()
+        .unwrap_or(0.0);
     let make_geo = |project: &Project| {
         let tl = &project.timeline;
         let clips_left = rect.min.x + header_w + gap;
@@ -475,7 +480,18 @@ pub fn draw_timeline(
                 sel.env = Some(EnvSel { track: h.owner.clone(), kind: e.kind, keys: keys.clone() });
             }
             let (track, kind) = (h.owner, e.kind);
-            *env_drag = Some(EnvDrag { track, kind, keys, grab: h.seg, segment: h.point.is_none(), orig: e, press_t: g.to_time(p.x), press_y: p.y, before: project.clone(), changed: false });
+            *env_drag = Some(EnvDrag {
+                track,
+                kind,
+                keys,
+                grab: h.seg,
+                segment: h.point.is_none(),
+                orig: e,
+                press_t: g.to_time(p.x),
+                press_y: p.y,
+                before: project.clone(),
+                changed: false,
+            });
         } else if let Some(p) = press {
             st.env_span = Some(p);
         }
@@ -534,7 +550,9 @@ pub fn draw_timeline(
                         }
                         v
                     }
-                    _ if !grouping || matches!(mode, DragMode::Move | DragMode::Slip | DragMode::Level | DragMode::FadeIn | DragMode::FadeOut) => Vec::new(),
+                    _ if !grouping || matches!(mode, DragMode::Move | DragMode::Slip | DragMode::Level | DragMode::FadeIn | DragMode::FadeOut) => {
+                        Vec::new()
+                    }
                     _ => edit::edge_mates(project, &clip.id, !right, frame),
                 };
                 let others: Vec<(Clip, Option<f64>)> = mates
@@ -542,13 +560,18 @@ pub fn draw_timeline(
                     .filter_map(|id| project.find_clip(id).filter(|r| !is_locked(project, r)).and(project.clip(id)))
                     .map(|c| (c.clone(), edit::media_limit(project, c)))
                     .collect();
-                let ids = if mode == DragMode::Move { sel.clips.clone() } else { std::iter::once(clip.id.clone()).chain(others.iter().map(|o| o.0.id.clone())).collect() };
+                let ids = if mode == DragMode::Move {
+                    sel.clips.clone()
+                } else {
+                    std::iter::once(clip.id.clone()).chain(others.iter().map(|o| o.0.id.clone())).collect()
+                };
                 let moving: Vec<&str> = ids.iter().map(String::as_str).collect();
                 let refs = project.find_clips(&ids);
                 let mut tracks: Vec<String> = refs.iter().map(|r| project.timeline.tracks(r.is_video)[r.track_idx].id.clone()).collect();
                 tracks.sort();
                 tracks.dedup();
-                let from = refs.iter().map(|r| project.timeline.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].position).fold(f64::INFINITY, f64::min);
+                let from =
+                    refs.iter().map(|r| project.timeline.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].position).fold(f64::INFINITY, f64::min);
                 *drag_state = Some(DragState {
                     id: clip.id.clone(),
                     mode,
@@ -604,7 +627,8 @@ pub fn draw_timeline(
                 // Every selected event gets the grabbed one's delta.
                 let dt = span_start() - o.position;
                 let from = ds.before.find_clip(&ds.id);
-                let dtrack = row_at(p.y).zip(from).filter(|(r, f)| r.is_video == f.is_video).map_or(0, |(r, f)| r.idx as isize - f.track_idx as isize);
+                let dtrack =
+                    row_at(p.y).zip(from).filter(|(r, f)| r.is_video == f.is_video).map_or(0, |(r, f)| r.idx as isize - f.track_idx as isize);
                 // A hop onto a missing or locked track still moves in time.
                 // Lock Envelopes to Events: points go with the events (a ripple already moves them along their tracks).
                 let lock = opts.lock_envelopes;
@@ -637,7 +661,8 @@ pub fn draw_timeline(
                     // Each edit point (the grabbed one, then its group mates'): the left event and the right one,
                     // each with its media limit. The incoming event starts at the dragged edge (a right edge only
                     // meets its neighbour, so there is no crossfade to keep).
-                    let all: Vec<(&Clip, Option<f64>)> = std::iter::once((&ds.original, ds.limit)).chain(ds.others.iter().map(|(c, l)| (c, *l))).collect();
+                    let all: Vec<(&Clip, Option<f64>)> =
+                        std::iter::once((&ds.original, ds.limit)).chain(ds.others.iter().map(|(c, l)| (c, *l))).collect();
                     for pair in all.chunks_exact(2) {
                         let ((oa, la), (ob, lb)) = if mode == RollRight { (pair[0], pair[1]) } else { (pair[1], pair[0]) };
                         let (mut a, mut b) = (oa.clone(), ob.clone());
@@ -832,18 +857,29 @@ pub fn draw_timeline(
             let track = row.map(|r| project.timeline.video_tracks[r.idx].id.clone());
             let (target, refused) = match d.kind {
                 PluginKind::VideoFx => {
-                    let ev = hit_clip(project, p).filter(|(cr, _)| cr.is_video).map(|(cr, _)| edit::FxTarget::Event(project.timeline.video_tracks[cr.track_idx].clips[cr.clip_idx].id.clone()));
+                    let ev = hit_clip(project, p)
+                        .filter(|(cr, _)| cr.is_video)
+                        .map(|(cr, _)| edit::FxTarget::Event(project.timeline.video_tracks[cr.track_idx].clips[cr.clip_idx].id.clone()));
                     (ev.filter(|t| d.add_to(project, t)), "Drop video FX on an unlocked video event, a video track header or the Video Preview.")
                 }
                 PluginKind::Transition => {
                     let tr = edit::transition_of(&d.fx);
-                    let done = track.as_ref().is_some_and(|t| edit::set_transition(project, t, g.to_time(p.x).max(0.0), tr.clone(), opts.cut_overlap, opts.auto_crossfade));
+                    let done = track.as_ref().is_some_and(|t| {
+                        edit::set_transition(project, t, g.to_time(p.x).max(0.0), tr.clone(), opts.cut_overlap, opts.auto_crossfade)
+                    });
                     // The event that took it: the last one whose transition is now this one and that changed.
                     let tl = &project.timeline;
                     let changed = |c: &&Clip| before.clip(&c.id) != Some(*c);
                     let clips = row.filter(|_| done).map_or(&[][..], |r| &tl.video_tracks[r.idx].clips[..]);
                     let into = clips.iter().rev().filter(changed).find(|c| c.transition.as_ref() == Some(&tr)).map(|c| c.id.clone());
-                    let out = || clips.iter().rev().filter(changed).find(|c| c.transition_out.as_ref() == Some(&tr)).map(|c| format!("{}{}", c.id, edit::TRANSITION_OUT));
+                    let out = || {
+                        clips
+                            .iter()
+                            .rev()
+                            .filter(changed)
+                            .find(|c| c.transition_out.as_ref() == Some(&tr))
+                            .map(|c| format!("{}{}", c.id, edit::TRANSITION_OUT))
+                    };
                     let why = "A transition goes on an event's start or end, a cut (with Automatic Crossfades on) or a crossfade on an unlocked video track.";
                     (into.or_else(out).map(edit::FxTarget::Transition), why)
                 }
@@ -980,12 +1016,15 @@ pub fn draw_timeline(
                     let (x0, x1) = (g.to_x(c.position).round(), g.to_x(c.position + c.duration).round());
                     let r = Rect::from_min_max(pos2(x0, row.top + 1.0), pos2(x1.max(x0 + 1.0), row.top + row.h - 2.0));
                     let generated = generated_media(project, c);
-                    let win = events::buttons(&t, r, cr.is_video, generated.is_some()).into_iter().find(|(_, b)| b.contains(pos)).and_then(|(icon, _)| match icon {
-                        Icon::PanCrop => Some(super::ToolWin::PanCrop(c.id.clone())),
-                        Icon::TrackFx => Some(super::ToolWin::Fx(edit::FxTarget::Event(c.id.clone()))),
-                        Icon::GeneratedMedia => generated.map(|m| super::ToolWin::Fx(edit::FxTarget::Media(m))),
-                        _ => None,
-                    });
+                    let win =
+                        events::buttons(&t, r, cr.is_video, generated.is_some()).into_iter().find(|(_, b)| b.contains(pos)).and_then(|(icon, _)| {
+                            match icon {
+                                Icon::PanCrop => Some(super::ToolWin::PanCrop(c.id.clone())),
+                                Icon::TrackFx => Some(super::ToolWin::Fx(edit::FxTarget::Event(c.id.clone()))),
+                                Icon::GeneratedMedia => generated.map(|m| super::ToolWin::Fx(edit::FxTarget::Media(m))),
+                                _ => None,
+                            }
+                        });
                     if let Some(w) = win {
                         super::open_tool(ui.ctx(), w);
                     }
@@ -1003,7 +1042,21 @@ pub fn draw_timeline(
     // 1–9, 0 jump to marker N through the keymap (§7).
 
     // Right-click menus for every part of the timeline (§6.8–6.10).
-    ctx::menu(ui, &response, &g, &rows, &heads, project, history, sel, &mut st, env_on.then_some(opts.hidden_envs), (opts.cut_overlap, opts.auto_crossfade), drop_menu, drops);
+    ctx::menu(
+        ui,
+        &response,
+        &g,
+        &rows,
+        &heads,
+        project,
+        history,
+        sel,
+        &mut st,
+        env_on.then_some(opts.hidden_envs),
+        (opts.cut_overlap, opts.auto_crossfade),
+        drop_menu,
+        drops,
+    );
 
     let (mut rows, mut heads, content) = rows_of(project, &g, scroll_y);
     // A drop that adds video tracks: the audio rows move down to show where they will go.
@@ -1099,7 +1152,12 @@ pub fn draw_timeline(
         let tip = tip.or_else(|| hovered_env.as_ref().and_then(|h| point(&h.owner, h.kind, h.point?)));
         if let Some((v, i, kind, kt, kv, owner)) = tip {
             if let Some(row) = rows.iter().find(|r| r.is_video == v && r.idx == i) {
-                paint_fade_tag(&pl, &t, pos2(g.to_x(kt) + 6.0, envelopes::y_of(row, kind, kv) - 18.0), envelopes::value_label(project, &owner, kind, kv));
+                paint_fade_tag(
+                    &pl,
+                    &t,
+                    pos2(g.to_x(kt) + 6.0, envelopes::y_of(row, kind, kv) - 18.0),
+                    envelopes::value_label(project, &owner, kind, kv),
+                );
             }
         }
     }
@@ -1343,9 +1401,10 @@ fn rename_box(ui: &mut Ui, g: &Geo, rows: &[Row], heads: &[Head], project: &mut 
             let x = g.rect.min.x + t.m.color_strip_w + 4.0;
             Rect::from_min_size(pos2(x, r.top + 2.0), vec2((g.header_w - t.m.color_strip_w - 80.0).max(60.0), 18.0))
         }),
-        Rename::Group(id) => heads.iter().find(|h| project.timeline.track_groups[h.group].id == *id).map(|h| {
-            Rect::from_min_size(pos2(g.rect.min.x + 20.0, h.top + 1.0), vec2((g.header_w - 80.0).max(60.0), 18.0))
-        }),
+        Rename::Group(id) => heads
+            .iter()
+            .find(|h| project.timeline.track_groups[h.group].id == *id)
+            .map(|h| Rect::from_min_size(pos2(g.rect.min.x + 20.0, h.top + 1.0), vec2((g.header_w - 80.0).max(60.0), 18.0))),
         &Rename::Marker(i) => project.timeline.markers.get(i).map(|m| {
             let (_, marker_r, _) = ruler::band_rows(g.band);
             Rect::from_min_size(pos2(g.to_x(m.position) + 14.0, marker_r.min.y - 2.0), vec2(160.0, 18.0))
@@ -1426,7 +1485,9 @@ fn breadcrumb(ui: &Ui, r: Rect, crumbs: &[String]) {
         x += g.size().x;
         p.galley(at.min, g, t.text);
         if !last {
-            let resp = ui.interact(at.intersect(r), ui.id().with(("nested_crumb", k)), Sense::click()).on_hover_text(format!("Open {name} (Open Parent Timeline)"));
+            let resp = ui
+                .interact(at.intersect(r), ui.id().with(("nested_crumb", k)), Sense::click())
+                .on_hover_text(format!("Open {name} (Open Parent Timeline)"));
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
@@ -1477,7 +1538,23 @@ mod tests {
             let drops = crate::ui::FileDrag { still_len: 5.0, ..Default::default() };
             let opts = EditOpts { auto_crossfade: true, ..Default::default() };
             // Track list 249 + 6 px gap: the lanes start at x 255, as the coordinates below have them.
-            Rig { ctx, project, sel: Selection::default(), drag: None, env_drag: None, scroll_y: 0.0, history: History::default(), waves, thumbs, track_w: 249.0, quantize: false, drops, cursor: CursorIcon::Default, opts, released: None }
+            Rig {
+                ctx,
+                project,
+                sel: Selection::default(),
+                drag: None,
+                env_drag: None,
+                scroll_y: 0.0,
+                history: History::default(),
+                waves,
+                thumbs,
+                track_w: 249.0,
+                quantize: false,
+                drops,
+                cursor: CursorIcon::Default,
+                opts,
+                released: None,
+            }
         }
         fn frame(&mut self, events: Vec<Event>) {
             self.frame_mod(events, Modifiers::NONE);
@@ -1502,8 +1579,20 @@ mod tests {
                     let r = &mut *self;
                     let opts = EditOpts { snapping: true, quantize: r.quantize, ..r.opts };
                     r.released = draw_timeline(
-                        &mut child, &mut r.project, &mut r.sel, &mut r.drag, &mut r.env_drag, &mut r.scroll_y, &mut r.history, opts,
-                        &mut r.waves, &mut r.thumbs, false, &mut r.track_w, &mut r.drops, &[],
+                        &mut child,
+                        &mut r.project,
+                        &mut r.sel,
+                        &mut r.drag,
+                        &mut r.env_drag,
+                        &mut r.scroll_y,
+                        &mut r.history,
+                        opts,
+                        &mut r.waves,
+                        &mut r.thumbs,
+                        false,
+                        &mut r.track_w,
+                        &mut r.drops,
+                        &[],
                     )
                     .or(r.released.take());
                 });
@@ -1696,7 +1785,19 @@ mod tests {
         p.timeline.video_tracks[0].clips.push(Clip::new("v", 2.0, 4.0)); // x 20..60, row y 0..50
         p.timeline.audio_tracks[0].clips.push(Clip::new("a", 2.0, 4.0)); // row y 50..100
         let lanes = Rect::from_min_max(Pos2::ZERO, pos2(1000.0, 300.0));
-        let g = Geo { rect: lanes, header_w: 0.0, list: Rect::ZERO, band: Rect::ZERO, lanes, vscroll: Rect::ZERO, hscroll: Rect::ZERO, pps: 10.0, scroll_x: 0.0, grid: (1.0, 0.0), grid_snap: false };
+        let g = Geo {
+            rect: lanes,
+            header_w: 0.0,
+            list: Rect::ZERO,
+            band: Rect::ZERO,
+            lanes,
+            vscroll: Rect::ZERO,
+            hscroll: Rect::ZERO,
+            pps: 10.0,
+            scroll_x: 0.0,
+            grid: (1.0, 0.0),
+            grid_snap: false,
+        };
         let rows = [Row { is_video: true, idx: 0, num: 0, top: 0.0, h: 50.0 }, Row { is_video: false, idx: 0, num: 1, top: 50.0, h: 50.0 }];
         let v = p.timeline.video_tracks[0].clips[0].id.clone();
         // Partly inside on the video row; the audio row below is not touched.
@@ -1971,7 +2072,15 @@ mod tests {
 
     /// Video with audio (2 s) and a still.
     fn pool() -> Vec<MediaItem> {
-        let m = |id: &str, media_type, sample_rate| MediaItem { id: id.into(), path: id.into(), name: id.into(), media_type, duration: 2.0, sample_rate, ..Default::default() };
+        let m = |id: &str, media_type, sample_rate| MediaItem {
+            id: id.into(),
+            path: id.into(),
+            name: id.into(),
+            media_type,
+            duration: 2.0,
+            sample_rate,
+            ..Default::default()
+        };
         vec![m("v.mp4", MediaType::Video, Some(48_000)), m("s.png", MediaType::Image, None)]
     }
 
@@ -2025,7 +2134,6 @@ mod tests {
         r.frame(vec![]);
         assert!(r.ctx.is_context_menu_open() && r.drops.dropped_at.is_none(), "drop menu for files");
     }
-
 
     /// Take › Rename Active opens a rename box on the event; typing a name and Enter renames it in one undo step.
     #[test]

@@ -1,9 +1,9 @@
 //! Modal dialogs (UI_SPEC.md §5 Dialogs, §8.3): the shared frame (slate caption with ? and ×, chrome tabs, section
 //! title tabs, 75×23 push buttons) and the dialogs themselves.
 mod about;
-pub mod button_set;
 mod archive;
 mod audio_transition;
+pub mod button_set;
 pub mod command_props;
 mod customize_keys;
 mod customize_toolbar;
@@ -159,7 +159,8 @@ pub fn modal<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnO
     let size = fit(ctx, size);
     with_style(ctx, || {
         let (area, frame) = (area(ctx, id, size, UiKind::Modal), dialog_frame());
-        let resp = Modal::new(Id::new(id)).area(area).frame(frame).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| framed(ui, id, title, size, body));
+        let resp =
+            Modal::new(Id::new(id)).area(area).frame(frame).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| framed(ui, id, title, size, body));
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         let (r, close) = resp.inner;
         (r, close || esc)
@@ -169,7 +170,9 @@ pub fn modal<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnO
 /// `modal` without the modality: the app stays usable behind it, and Esc does not close it.
 pub fn window<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let size = fit(ctx, size);
-    with_style(ctx, || area(ctx, id, size, UiKind::Window).show(ctx, |ui| dialog_frame().show(ui, |ui| framed(ui, id, title, size, body)).inner).inner)
+    with_style(ctx, || {
+        area(ctx, id, size, UiKind::Window).show(ctx, |ui| dialog_frame().show(ui, |ui| framed(ui, id, title, size, body)).inner).inner
+    })
 }
 
 /// A modeless tool window (Pan/Crop, Track Motion): the title row of `window`, with the body on the panel colour.
@@ -261,12 +264,22 @@ pub fn classic_caption(ui: &mut Ui, win: Rect, title: &str, id: &str, help: bool
     };
     ridge(room.min, tx - 8.0);
     ridge(tx + tw + 8.0, room.max);
-    p.with_clip_rect(Rect::from_x_y_ranges(room, cap.y_range()).intersect(p.clip_rect())).galley(pos2(tx, (cy - g.size().y * 0.5).round()), g, d.caption_text);
+    p.with_clip_rect(Rect::from_x_y_ranges(room, cap.y_range()).intersect(p.clip_rect())).galley(
+        pos2(tx, (cy - g.size().y * 0.5).round()),
+        g,
+        d.caption_text,
+    );
     for (k, (glyph, is_close)) in buttons.iter().enumerate() {
         let r = Rect::from_min_size(pos2(first_button + 18.0 * k as f32, cap.min.y + 3.0), vec2(16.0, 14.0));
         let hit = ui.interact(r, Id::new(id).with(("cap", k)), Sense::click());
         let pressed = hit.is_pointer_button_down_on();
-        let state = if pressed { widgets::Chrome::Pressed } else if hit.hovered() { widgets::Chrome::Hover } else { widgets::Chrome::Raised };
+        let state = if pressed {
+            widgets::Chrome::Pressed
+        } else if hit.hovered() {
+            widgets::Chrome::Hover
+        } else {
+            widgets::Chrome::Raised
+        };
         widgets::chrome(&p, r, t.m.r_small as f32, state);
         let c = r.center() + if pressed { vec2(1.0, 1.0) } else { Vec2::ZERO };
         if *is_close {
@@ -373,11 +386,15 @@ pub fn page<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
         }
         ui.set_min_height(room);
         ui.set_max_height(room);
-        ScrollArea::vertical().id_salt("dialog_page").max_height(room).auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_height(height);
-            add(ui)
-        })
-        .inner
+        ScrollArea::vertical()
+            .id_salt("dialog_page")
+            .max_height(room)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_height(height);
+                add(ui)
+            })
+            .inner
     });
     // The page is a panel (an `s6` outline, the `s0` lip inside its top and left) that the selected tab joins: the
     // outline is opened under that tab.
@@ -387,7 +404,10 @@ pub fn page<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     p.rect_filled(Rect::from_min_max(pos2(r.min.x + 1.0, r.min.y + 1.0), pos2(r.max.x - rad, r.min.y + 2.0)), 0.0, t.silver.s0);
     p.rect_filled(Rect::from_min_max(pos2(r.min.x + 1.0, r.min.y + 1.0), pos2(r.min.x + 2.0, r.max.y - rad)), 0.0, t.silver.s0);
     p.rect_stroke(r, CornerRadius { nw: 0, ne: t.m.r_ctl, sw: t.m.r_ctl, se: t.m.r_ctl }, Stroke::new(theme::one(), t.silver.s6), StrokeKind::Inside);
-    if let Some(tab) = ui.data(|dd| dd.get_temp::<Rect>(Id::new("milan_dialog_tab_sel"))).filter(|tab| (tab.max.y - r.min.y).abs() <= 3.0 && tab.min.x >= r.min.x - 1.0) {
+    if let Some(tab) = ui
+        .data(|dd| dd.get_temp::<Rect>(Id::new("milan_dialog_tab_sel")))
+        .filter(|tab| (tab.max.y - r.min.y).abs() <= 3.0 && tab.min.x >= r.min.x - 1.0)
+    {
         p.rect_filled(Rect::from_min_max(pos2(tab.min.x + 1.0, r.min.y), pos2(tab.max.x - 1.0, r.min.y + 2.0)), 0.0, t.silver.s2);
     }
     out.inner

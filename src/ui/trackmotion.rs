@@ -106,7 +106,14 @@ fn halo_set(h: &mut Halo2D, at: f64, v: Halo, fps: f64) {
 impl TrackMotionWin {
     /// For video track `id`; None when it is gone or an audio track.
     pub fn open(project: &Project, id: &str) -> Option<Self> {
-        matches!(project.find_track(id), Some((true, _))).then(|| Self { track: id.to_string(), parent: false, ws: Workspace::new(), kf: KfState::default(), gesture: false, row: Row::Position })
+        matches!(project.find_track(id), Some((true, _))).then(|| Self {
+            track: id.to_string(),
+            parent: false,
+            ws: Workspace::new(),
+            kf: KfState::default(),
+            gesture: false,
+            row: Row::Position,
+        })
     }
 
     /// Parent Motion of compositing parent `id`.
@@ -179,12 +186,17 @@ impl TrackMotionWin {
                 }
                 typed |= workspace::prop(&mut g, if three_d { "Z angle" } else { "Angle" }, &mut a, 0.1, 1, editable);
                 if typed {
-                    let nb = BoxPx { c: pos2(x + frame.x * 0.5, frame.y * 0.5 - y), size: vec2(w.max(1.0).copysign(b.size.x), h.max(1.0).copysign(b.size.y)), rot: a };
+                    let nb = BoxPx {
+                        c: pos2(x + frame.x * 0.5, frame.y * 0.5 - y),
+                        size: vec2(w.max(1.0).copysign(b.size.x), h.max(1.0).copysign(b.size.y)),
+                        rot: a,
+                    };
                     (v, edited) = (Motion { z: z / frame.x, rx, ry, ..Motion::from_box(&nb, frame) }, true);
                 }
             } else {
                 // 2D Shadow / Glow: offset in frame pixels, blur and intensity in percent, colour.
-                let (name, h, d) = if self.row == Row::Shadow { ("2D Shadow", &mut shadow, Halo::default()) } else { ("2D Glow", &mut glow, Halo::glow()) };
+                let (name, h, d) =
+                    if self.row == Row::Shadow { ("2D Shadow", &mut shadow, Halo::default()) } else { ("2D Glow", &mut glow, Halo::glow()) };
                 let cur = if h.keys.is_empty() { d } else { h.keys.at(at) };
                 let (mut x, mut y, mut blur, mut int) = (cur.x * frame.x, -cur.y * frame.y, cur.blur * 100.0, cur.intensity * 100.0);
                 workspace::category(&mut g, name);
@@ -203,7 +215,13 @@ impl TrackMotionWin {
                 });
                 if typed || picked.inner {
                     let color = [c.r(), c.g(), c.b()].map(|v| v as f32 / 255.0);
-                    let nv = Halo { x: x / frame.x, y: -y / frame.y, blur: (blur / 100.0).clamp(0.0, 1.0), intensity: (int / 100.0).clamp(0.0, 1.0), color };
+                    let nv = Halo {
+                        x: x / frame.x,
+                        y: -y / frame.y,
+                        blur: (blur / 100.0).clamp(0.0, 1.0),
+                        intensity: (int / 100.0).clamp(0.0, 1.0),
+                        color,
+                    };
                     if h.keys.is_empty() {
                         h.keys.keys.push(crate::project::Keyframe { t: 0.0, v: d, curve: crate::project::Curve::Smooth });
                     }
@@ -233,7 +251,11 @@ impl TrackMotionWin {
             }
 
             // The controller's rows: the selected one is live, the others drawn under it (a click selects one).
-            let rows: &[(Row, &str)] = if self.parent { &[(Row::Position, "Position")] } else { &[(Row::Position, "Position"), (Row::Shadow, "2D Shadow"), (Row::Glow, "2D Glow")] };
+            let rows: &[(Row, &str)] = if self.parent {
+                &[(Row::Position, "Position")]
+            } else {
+                &[(Row::Position, "Position"), (Row::Shadow, "2D Shadow"), (Row::Glow, "2D Glow")]
+            };
             let times = |r: Row| -> Vec<f64> {
                 match r {
                     Row::Position => keys.times(),

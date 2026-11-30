@@ -12,7 +12,10 @@ use crate::nested::{self, NestedMix};
 use crate::{generate, lut};
 use crate::plugins::{self, FxEval, PluginKind};
 use crate::raster::MaskPlan;
-use crate::project::{AudioSettings, AutoMode, BlurType, Bus, ChannelMap, Clip, Composite, Curve, EnvKind, Envelope, Fx, Halo, Keyframes, MaskMode, MediaItem, MediaType, Motion, Out, PanCrop, PanType, Project, Resample, BusMode, AudioLayout, SurroundPan};
+use crate::project::{
+    AudioSettings, AutoMode, BlurType, Bus, ChannelMap, Clip, Composite, Curve, EnvKind, Envelope, Fx, Halo, Keyframes, MaskMode, MediaItem,
+    MediaType, Motion, Out, PanCrop, PanType, Project, Resample, BusMode, AudioLayout, SurroundPan,
+};
 
 /// A picture source as the decoders need it.
 #[derive(Debug, Clone)]
@@ -188,7 +191,12 @@ pub enum Item {
     Event(EventPlan),
     /// A transition from `a` into `b` at progress `p` (None = transparent: a lone fade-in, or a fade-out to nothing);
     /// `kind` None (an unknown plug-in) dissolves.
-    Mix { a: Option<EventPlan>, b: Option<EventPlan>, p: f32, kind: Option<FxEval> },
+    Mix {
+        a: Option<EventPlan>,
+        b: Option<EventPlan>,
+        p: f32,
+        kind: Option<FxEval>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -307,7 +315,12 @@ pub fn preroll(path: &Path) -> f64 {
 /// R38: the input options of `m` (`MediaRef::input`), and the path ffmpeg reads (a sequence's pattern).
 pub fn source_input(m: &MediaItem) -> (Vec<String>, PathBuf) {
     match &m.sequence {
-        Some(seq) => (["-f", "image2", "-pattern_type", "sequence", "-start_number", &seq.start.to_string(), "-framerate", &crate::render::fps_str(seq.fps)].map(String::from).to_vec(), seq.input_path(&m.path)),
+        Some(seq) => (
+            ["-f", "image2", "-pattern_type", "sequence", "-start_number", &seq.start.to_string(), "-framerate", &crate::render::fps_str(seq.fps)]
+                .map(String::from)
+                .to_vec(),
+            seq.input_path(&m.path),
+        ),
         None => (Vec::new(), m.path.clone()),
     }
 }
@@ -355,7 +368,8 @@ fn media_ref(m: &MediaItem, project: (u32, u32), s: &crate::project::ProjectSett
         Some(wk) => {
             let (input, pre_w, matrix_w) = wk.source(m, &pre, matrix8);
             let same = input.depth == crate::wide::Depth::B8 && pre_w == pre && matrix_w == matrix8;
-            let id: Arc<str> = if same { m.id.as_str().into() } else { format!("{}@{:?}{}", m.id, input.depth, if wk.hdr_in { "a" } else { "" }).into() };
+            let id: Arc<str> =
+                if same { m.id.as_str().into() } else { format!("{}@{:?}{}", m.id, input.depth, if wk.hdr_in { "a" } else { "" }).into() };
             // A proxy is SDR as the 8-bit transform made it: not for a source that comes in as HDR scene light.
             if wk.hdr_in && m.hdr().is_some() {
                 proxy = None;
@@ -398,15 +412,24 @@ fn event_source(m: &Arc<MediaRef>, item: &MediaItem, c: &Clip, mode: Resample, f
     // A 60p source at normal speed in a 30p project lands on whole source frames: there is nothing between to blend.
     let ratio = m.fps / fps;
     let aligned = !off_speed && ratio >= 1.0 - 1e-6 && (ratio - ratio.round()).abs() < 1e-6;
-    let blend = !flow && moving && !aligned && match mode {
-        Resample::Force => true,
-        Resample::Smart => off_rate,
-        _ => false,
-    };
+    let blend = !flow
+        && moving
+        && !aligned
+        && match mode {
+            Resample::Force => true,
+            Resample::Smart => off_rate,
+            _ => false,
+        };
     // Off normal speed, a source with more frames than the project is read on its own frame grid, as is a blended one;
     // Optical Flow makes the frames slow motion shows (the project rate over the playback rate).
     let fine = moving && m.fps > fps * 1.001 && off_speed;
-    let grid = if flow { if off_speed { fps / c.rate } else { 0.0 } } else if blend || fine { m.fps } else { 0.0 };
+    let grid = if flow {
+        if off_speed { fps / c.rate } else { 0.0 }
+    } else if blend || fine {
+        m.fps
+    } else {
+        0.0
+    };
     // A stream or Optical Flow is another picture of the file: its own id keeps its decoders and cached frames apart.
     let stream = if m.still { 0 } else { c.stream.min(item.streams(true) - 1) };
     let m = if grid == m.grid && stream == 0 && !flow {
@@ -461,7 +484,8 @@ pub fn compile_in(p: &Project, stack: &[PathBuf]) -> VideoPlan {
                     let nested = kids.get(item.id.as_str()).map(|k| k.1.as_ref().map(|c| c.video.clone()).map_err(|e| e.as_str().into()));
                     // shortcut: a nested timeline shows its own frames, never blended or flowed to another rate; resample
                     // it like footage if mixed-rate nesting asks for it.
-                    let (m, blend) = if nested.is_some() { (m.clone(), false) } else { event_source(m, item, c, c.resample.unwrap_or(s.resample), fps) };
+                    let (m, blend) =
+                        if nested.is_some() { (m.clone(), false) } else { event_source(m, item, c, c.resample.unwrap_or(s.resample), fps) };
                     Some(VEvent { m, blend, generator: item.generator.clone(), looped: crate::edit::loop_len(c, item), c: c.clone(), nested })
                 })
                 .collect();
@@ -685,7 +709,8 @@ pub fn frame_plan_at(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                     st = st.clamp(0.0, (e.m.duration - 0.5 / p.fps).max(0.0));
                 }
                 let ft = st + e.m.offset;
-                let sf = (!e.m.still && e.nested.is_none()).then(|| if e.m.grid > 0.0 { (ft * e.m.grid + 1e-6).floor() as i64 } else { (ft * p.fps).round() as i64 });
+                let sf = (!e.m.still && e.nested.is_none())
+                    .then(|| if e.m.grid > 0.0 { (ft * e.m.grid + 1e-6).floor() as i64 } else { (ft * p.fps).round() as i64 });
                 // Resampled: the frame after `sf` too, weighted by how far between the two this frame's time falls.
                 let next = sf.filter(|_| e.blend).map(|n| (n + 1, (ft * e.m.grid - n as f64).clamp(0.0, 1.0) as f32)).filter(|n| n.1 >= 1.0 / 512.0);
                 // A generator is evaluated at its media time; one that does not animate always at 0.
@@ -744,7 +769,9 @@ pub fn frame_plan_at(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                         };
                         items.push(Item::Mix { a, b: Some(plan(alpha)), p: progress(tr, local / len.max(1e-9)), kind: kind(tr) });
                     }
-                    (Some(tr), _) if local < c.fade_in => items.push(Item::Mix { a: None, b: Some(plan(alpha)), p: progress(tr, local / c.fade_in), kind: kind(tr) }),
+                    (Some(tr), _) if local < c.fade_in => {
+                        items.push(Item::Mix { a: None, b: Some(plan(alpha)), p: progress(tr, local / c.fade_in), kind: kind(tr) })
+                    }
                     // A transition on a fade-out with nothing after it: the event goes out to transparent through it.
                     (_, Some(tr)) if last && c.fade_out > 0.0 && local >= out_from => {
                         items.push(Item::Mix { a: Some(plan(level)), b: None, p: progress(tr, (local - out_from) / c.fade_out), kind: kind(tr) });
@@ -807,7 +834,11 @@ fn nested_at(e: &VEvent, ft: f64) -> Option<Box<Nested>> {
         Ok(v) => {
             let n = frame_at(ft, v.fps);
             let fp = frame_plan(v, n);
-            Nested::Frame(if fp.samples.is_empty() { vec![(fp, 1.0)] } else { fp.samples.iter().map(|&(dt, w)| (frame_plan_at(v, n, dt), w)).collect() })
+            Nested::Frame(if fp.samples.is_empty() {
+                vec![(fp, 1.0)]
+            } else {
+                fp.samples.iter().map(|&(dt, w)| (frame_plan_at(v, n, dt), w)).collect()
+            })
         }
         Err(why) => Nested::Offline(why.clone()),
     }))
@@ -820,7 +851,8 @@ fn fade_to(env: Option<&Envelope>, colors: [[u8; 3]; 2], t: f64) -> Option<([u8;
 
 /// First frames of events that start in (n0, n1], for decoder pre-warming.
 pub fn upcoming(p: &VideoPlan, n0: i64, n1: i64) -> Vec<i64> {
-    let mut v: Vec<i64> = p.tracks.iter().flat_map(|t| &t.events).map(|e| (e.c.position * p.fps - 1e-6).ceil() as i64).filter(|&s| s > n0 && s <= n1).collect();
+    let mut v: Vec<i64> =
+        p.tracks.iter().flat_map(|t| &t.events).map(|e| (e.c.position * p.fps - 1e-6).ceil() as i64).filter(|&s| s > n0 && s <= n1).collect();
     v.sort();
     v.dedup();
     v
@@ -886,12 +918,34 @@ pub fn needs_work(fp: &FramePlan) -> bool {
     }
     let l = &fp.layers[0];
     let identity = |m: &Affine| (m.a, m.b, m.c, m.d, m.tx, m.ty) == (1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-    if l.mode != Composite::SourceAlpha || l.opacity < 1.0 || !identity(&l.motion) || l.persp.is_some() || !l.fx.is_empty() || l.fade.is_some() || l.compositor.is_some() || l.child || l.parent.is_some() || l.shadow.is_some() || l.glow.is_some() || !l.adjust.is_empty() || l.items.len() != 1 {
+    if l.mode != Composite::SourceAlpha
+        || l.opacity < 1.0
+        || !identity(&l.motion)
+        || l.persp.is_some()
+        || !l.fx.is_empty()
+        || l.fade.is_some()
+        || l.compositor.is_some()
+        || l.child
+        || l.parent.is_some()
+        || l.shadow.is_some()
+        || l.glow.is_some()
+        || !l.adjust.is_empty()
+        || l.items.len() != 1
+    {
         return true;
     }
     match &l.items[0] {
         Item::Mix { .. } => true,
-        Item::Event(e) => e.alpha < 1.0 || !e.fx.is_empty() || e.next.is_some() || e.flicker || !e.masks.is_empty() || e.src.generator.is_some() || e.src.nested.is_some() || e.src.m.flow,
+        Item::Event(e) => {
+            e.alpha < 1.0
+                || !e.fx.is_empty()
+                || e.next.is_some()
+                || e.flicker
+                || !e.masks.is_empty()
+                || e.src.generator.is_some()
+                || e.src.nested.is_some()
+                || e.src.m.flow
+        }
     }
 }
 
@@ -1205,7 +1259,19 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                     let stream = c.stream.min(m.streams(false) - 1);
                     let pitch = c.pitch_cents;
                     let nested = kids.get(m.id.as_str()).map(nested_mix);
-                    let src = |pos, dur, in_point| ASrc { path: m.path.clone(), pos, dur, in_point: m.file_time(in_point), rate: c.rate, reverse: c.reverse, stream, pitch, nested: nested.clone(), pair: pair(c), ch };
+                    let src = |pos, dur, in_point| ASrc {
+                        path: m.path.clone(),
+                        pos,
+                        dur,
+                        in_point: m.file_time(in_point),
+                        rate: c.rate,
+                        reverse: c.reverse,
+                        stream,
+                        pitch,
+                        nested: nested.clone(),
+                        pair: pair(c),
+                        ch,
+                    };
                     let vel = crate::velocity::of(c).map(|_| Varispeed {
                         clip: Clip { fx: Vec::new(), takes: Vec::new(), pan_crop: Default::default(), ..c.clone() },
                         looped: crate::edit::loop_len(c, m),
@@ -1215,7 +1281,10 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                     Some(AEvent {
                         id: c.id.clone(),
                         fx: c.fx.clone(),
-                        passes: crate::edit::loop_passes(c, crate::edit::loop_len(c, m)).into_iter().map(|(pos, dur, in_point)| src(pos, dur, in_point)).collect(),
+                        passes: crate::edit::loop_passes(c, crate::edit::loop_len(c, m))
+                            .into_iter()
+                            .map(|(pos, dur, in_point)| src(pos, dur, in_point))
+                            .collect(),
                         vel,
                         src: src(c.position, c.duration, c.in_point),
                         gain: crate::keyframes::db_to_gain(c.gain_db + crate::edit::normalize_gain(c)),
@@ -1232,7 +1301,19 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                             .takes
                             .iter()
                             .filter_map(|t| media.get(t.media_id.as_str()).filter(|m| !m.nested).map(|m| (m, t)))
-                            .map(|(m, t)| ASrc { path: m.path.clone(), pos: c.position, dur: c.duration, in_point: m.file_time(t.in_point), rate: c.rate, reverse: c.reverse, stream: c.stream.min(m.streams(false) - 1), pitch: c.pitch_cents, nested: None, pair: pair(c), ch })
+                            .map(|(m, t)| ASrc {
+                                path: m.path.clone(),
+                                pos: c.position,
+                                dur: c.duration,
+                                in_point: m.file_time(t.in_point),
+                                rate: c.rate,
+                                reverse: c.reverse,
+                                stream: c.stream.min(m.streams(false) - 1),
+                                pitch: c.pitch_cents,
+                                nested: None,
+                                pair: pair(c),
+                                ch,
+                            })
                             .collect(),
                     })
                 })
@@ -1322,7 +1403,22 @@ pub fn norm_source(p: &Project, c: &Clip) -> Option<(ASrc, f64)> {
     };
     let stream = c.stream.min(m.streams(false) - 1);
     let nested = kid.as_ref().map(nested_mix);
-    Some((ASrc { path: m.path.clone(), pos: 0.0, dur: len, in_point: m.file_time(from), rate: 1.0, reverse: false, stream, pitch: 0.0, nested, pair: c.pair, ch: 2 }, len))
+    Some((
+        ASrc {
+            path: m.path.clone(),
+            pos: 0.0,
+            dur: len,
+            in_point: m.file_time(from),
+            rate: 1.0,
+            reverse: false,
+            stream,
+            pitch: 0.0,
+            nested,
+            pair: c.pair,
+            ch: 2,
+        },
+        len,
+    ))
 }
 
 #[cfg(test)]
@@ -1375,7 +1471,7 @@ mod tests {
         p.settings.frame_rate = 30.0;
         // Source frames as decoded, unblended (the resample tests turn it on).
         p.settings.resample = Resample::Disable;
-        let (a, b, img) =(media("a", MediaType::Video), media("b", MediaType::Video), media("i", MediaType::Image));
+        let (a, b, img) = (media("a", MediaType::Video), media("b", MediaType::Video), media("i", MediaType::Image));
         p.timeline.video_tracks[0].clips.push(clip(&a, 10.0, 5.0, 2.0));
         p.timeline.video_tracks.push(Track::new("Video 2", TrackKind::Video));
         p.timeline.video_tracks[1].clips.push(clip(&b, 0.0, 20.0, 0.0));
@@ -1655,8 +1751,13 @@ mod tests {
         let vq = compile(&p);
         assert!([390, 420, 449].iter().all(|&n| mix_p(&vq, n).0 == 0.25));
         // 0 -> 100% -> 0 over the overlap: back to the outgoing picture at the end.
-        p.timeline.video_tracks[0].clips[1].transition.as_mut().unwrap().progress =
-            Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Linear }, Keyframe { t: 0.5, v: 1.0, curve: Curve::Linear }, Keyframe { t: 1.0, v: 0.0, curve: Curve::Linear }] };
+        p.timeline.video_tracks[0].clips[1].transition.as_mut().unwrap().progress = Keyframes {
+            keys: vec![
+                Keyframe { t: 0.0, v: 0.0, curve: Curve::Linear },
+                Keyframe { t: 0.5, v: 1.0, curve: Curve::Linear },
+                Keyframe { t: 1.0, v: 0.0, curve: Curve::Linear },
+            ],
+        };
         let vq = compile(&p);
         assert!((mix_p(&vq, 420).0 - 1.0).abs() < 1e-6 && mix_p(&vq, 449).0 < 0.05);
         p.timeline.video_tracks[0].clips[1].transition.as_mut().unwrap().progress = Keyframes::default();
@@ -1670,7 +1771,9 @@ mod tests {
         let vp = compile(&p);
         assert!(matches!(&frame_plan(&vp, 450).layers[0].items[..], [Item::Event(e)] if e.alpha == 1.0)); // 15 s: before the fade
         match &frame_plan(&vp, 510).layers[0].items[..] {
-            [Item::Mix { a: Some(a), b: None, p, kind: Some(k) }] => assert!(k.id == "milan.tr.linear_wipe" && (*p - 0.5).abs() < 1e-6 && a.alpha == 1.0),
+            [Item::Mix { a: Some(a), b: None, p, kind: Some(k) }] => {
+                assert!(k.id == "milan.tr.linear_wipe" && (*p - 0.5).abs() < 1e-6 && a.alpha == 1.0)
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -1687,14 +1790,19 @@ mod tests {
         let t = &mut p.timeline.video_tracks[0];
         t.envelopes.clear();
         t.fade_colors = [[255, 0, 0], [0, 0, 255]];
-        t.envelopes.push(Envelope { kind: EnvKind::FadeToColor, points: Keyframes { keys: vec![key(10.0, 0.0, Curve::Linear), key(12.0, -1.0, Curve::Linear), key(14.0, 0.5, Curve::Linear)] } });
+        t.envelopes.push(Envelope {
+            kind: EnvKind::FadeToColor,
+            points: Keyframes { keys: vec![key(10.0, 0.0, Curve::Linear), key(12.0, -1.0, Curve::Linear), key(14.0, 0.5, Curve::Linear)] },
+        });
         let fade = |p: &Project, s: f64| frame_plan(&compile(p), frame_at(s, 30.0)).layers[0].fade;
         assert_eq!((fade(&p, 10.0), fade(&p, 12.0), fade(&p, 14.0)), (None, Some(([0, 0, 255], 1.0)), Some(([255, 0, 0], 0.5))));
         p.timeline.video_tracks[0].envelopes.clear();
         // Velocity 200%: source frame 60 + 2 x 30 a second after the start; Smart resampling now blends (off speed).
         p.settings.resample = Resample::Smart;
         assert_eq!(event_at(&p, 11.0).src.m.grid, 0.0, "30p at normal speed: nothing to blend");
-        p.timeline.video_tracks[0].clips[0].envelopes.push(Envelope { kind: EnvKind::Velocity, points: Keyframes { keys: vec![key(0.0, 2.0, Curve::Linear)] } });
+        p.timeline.video_tracks[0].clips[0]
+            .envelopes
+            .push(Envelope { kind: EnvKind::Velocity, points: Keyframes { keys: vec![key(0.0, 2.0, Curve::Linear)] } });
         assert_eq!(drawn(&p, 11.0)[0].1, Some(120));
         assert_eq!(event_at(&p, 11.0).src.m.grid, 30.0);
     }
@@ -1709,7 +1817,8 @@ mod tests {
         assert!((drawn(&p, 10.5)[0].2 - 0.125).abs() < 1e-6); // 0.25 linear fade x 0.5 opacity
         let t = &mut p.timeline.video_tracks[0];
         t.volume = 0.5;
-        t.envelopes.push(Envelope { kind: EnvKind::CompositeLevel, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.5, curve: Curve::Linear }] } });
+        t.envelopes
+            .push(Envelope { kind: EnvKind::CompositeLevel, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.5, curve: Curve::Linear }] } });
         let vp = compile(&p);
         assert_eq!(frame_plan(&vp, 330).layers[0].opacity, 0.25);
     }
@@ -1721,7 +1830,9 @@ mod tests {
         let mut p = project(); // track 0 (a: 10..15 s) over track 1 (b: 0..20 s)
         p.timeline.video_tracks[1].child = true;
         p.timeline.video_tracks[0].parent_mode = Composite::Add;
-        let flags = |p: &Project, t: f64| frame_plan(&compile(p), frame_at(t, 30.0)).layers.iter().map(|l| (l.child, l.parent.map(|x| x.0), l.items.len())).collect::<Vec<_>>();
+        let flags = |p: &Project, t: f64| {
+            frame_plan(&compile(p), frame_at(t, 30.0)).layers.iter().map(|l| (l.child, l.parent.map(|x| x.0), l.items.len())).collect::<Vec<_>>()
+        };
         assert_eq!(flags(&p, 11.0), [(true, None, 1), (false, Some(Composite::Add), 1)]);
         assert_eq!(flags(&p, 5.0), [(true, None, 1), (false, Some(Composite::Add), 0)], "the parent stays without its event");
         p.timeline.video_tracks[0].muted = true;
@@ -1755,7 +1866,12 @@ mod tests {
         assert!(s.len() == 4 && s.iter().all(|x| x.0.abs() < 0.5 / 30.0), "{s:?}");
         // Track Motion keyed across the second: sub-frames move it; the source frame stays.
         let t = &mut p.timeline.video_tracks[0];
-        t.motion = Keyframes { keys: vec![Keyframe { t: 10.0, v: Motion::default(), curve: Curve::Linear }, Keyframe { t: 12.0, v: Motion { x: 1.0, ..Default::default() }, curve: Curve::Linear }] };
+        t.motion = Keyframes {
+            keys: vec![
+                Keyframe { t: 10.0, v: Motion::default(), curve: Curve::Linear },
+                Keyframe { t: 12.0, v: Motion { x: 1.0, ..Default::default() }, curve: Curve::Linear },
+            ],
+        };
         let vp = compile(&p);
         let (a, b) = (frame_plan_at(&vp, 330, 0.0), frame_plan_at(&vp, 330, 0.5));
         assert!((b.layers[1].motion.tx - a.layers[1].motion.tx - 0.25).abs() < 1e-9);
@@ -1780,8 +1896,14 @@ mod tests {
         let mut p = project();
         p.timeline.video_tracks[1].visible = false;
         let path = vec![[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0, 0.0, 0.0]];
-        let m = |mode| Mask { path: Keyframes { keys: vec![Keyframe { t: 0.0, v: path.clone(), curve: Curve::Linear }] }, mode, opacity: 0.5, feather: 0.1 };
-        p.timeline.video_tracks[0].clips[0].masks = vec![m(MaskMode::Negative), m(MaskMode::Disabled), Mask { path: Keyframes::default(), ..m(MaskMode::Positive) }];
+        let m = |mode| Mask {
+            path: Keyframes { keys: vec![Keyframe { t: 0.0, v: path.clone(), curve: Curve::Linear }] },
+            mode,
+            opacity: 0.5,
+            feather: 0.1,
+        };
+        p.timeline.video_tracks[0].clips[0].masks =
+            vec![m(MaskMode::Negative), m(MaskMode::Disabled), Mask { path: Keyframes::default(), ..m(MaskMode::Positive) }];
         let e = event_at(&p, 11.0);
         assert_eq!(e.masks, vec![MaskPlan { path, negative: true, opacity: 0.5, feather: 0.1 }]);
     }
@@ -1797,8 +1919,14 @@ mod tests {
             &|p| p.timeline.video_tracks[0].clips[0].fade_in = 3.0,
             &|p| p.timeline.video_tracks[0].volume = 0.9,
             &|p| p.timeline.video_tracks[0].composite = Composite::Screen,
-            &|p| p.timeline.video_tracks[0].clips[0].pan_crop = Keyframes { keys: vec![Keyframe { t: 0.0, v: PanCrop { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Linear }] },
-            &|p| p.timeline.video_tracks[0].motion = Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { x: 0.1, ..Default::default() }, curve: Curve::Linear }] },
+            &|p| {
+                p.timeline.video_tracks[0].clips[0].pan_crop =
+                    Keyframes { keys: vec![Keyframe { t: 0.0, v: PanCrop { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Linear }] }
+            },
+            &|p| {
+                p.timeline.video_tracks[0].motion =
+                    Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { x: 0.1, ..Default::default() }, curve: Curve::Linear }] }
+            },
         ];
         for (i, edit) in edits.iter().enumerate() {
             let mut q = p.clone();
@@ -1878,7 +2006,13 @@ mod tests {
         assert_eq!((fp.layers[0].fx[0].id, fp.out_fx[0].id), ("milan.fx.sepia", "milan.fx.vignette"));
 
         // Generated media draws at the project size; one whose generator is unknown draws nothing.
-        let mut g = MediaItem { id: "g".into(), media_type: MediaType::Image, duration: 86400.0, generator: Some(fx("milan.gen.solid", true)), ..Default::default() };
+        let mut g = MediaItem {
+            id: "g".into(),
+            media_type: MediaType::Image,
+            duration: 86400.0,
+            generator: Some(fx("milan.gen.solid", true)),
+            ..Default::default()
+        };
         p.media_pool.push(g.clone());
         p.timeline.video_tracks[0].clips.push(clip(&g, 20.0, 5.0, 0.0));
         (g.id, g.generator) = ("u".into(), Some(Fx { plugin: "milan.gen.future".into(), ..fx("milan.gen.solid", true) }));

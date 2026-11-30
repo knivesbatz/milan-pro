@@ -190,7 +190,9 @@ impl CustomizeKeys {
         let stem: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
         let Some(dir) = self.dir.clone().filter(|_| !stem.trim().is_empty()) else { return Err("Type a name for the keyboard map.".into()) };
         let file = dir.join(format!("{}.ini", stem.trim()));
-        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, write_map(name, &self.keys))).map_err(|e| format!("Could not save {}: {e}", file.display()))?;
+        std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(&file, write_map(name, &self.keys)))
+            .map_err(|e| format!("Could not save {}: {e}", file.display()))?;
         self.maps = list_maps(Some(&dir));
         self.map = Some(name.to_string());
         Ok(())
@@ -441,6 +443,9 @@ mod tests {
         let m = read_map("junk\n[Keys]\nSplit=F5\n=x\n[Other]\nUndo=F6\n").1;
         assert!(m["Split"] == ["F5"] && !m.contains_key("Undo"), "{m:?}");
         let old = "[Milan Pro Keyboard Map]\r\nName=Old\r\n[vp16]\r\nSave=F4\r\n[vp23]\r\nSplit=Ctrl+K\r\nUndo=\r\n";
-        assert_eq!(read_map(old), (Some("Old".to_string()), Overrides::from([("Split".to_string(), vec!["Ctrl+K".to_string()]), ("Undo".to_string(), vec![])])));
+        assert_eq!(
+            read_map(old),
+            (Some("Old".to_string()), Overrides::from([("Split".to_string(), vec!["Ctrl+K".to_string()]), ("Undo".to_string(), vec![])]))
+        );
     }
 }

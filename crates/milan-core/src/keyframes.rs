@@ -152,7 +152,13 @@ impl EnvKind {
     /// The value of an envelope with no points.
     pub fn neutral(self) -> f32 {
         match self {
-            EnvKind::Volume | EnvKind::Pan | EnvKind::FadeToColor | EnvKind::TransitionProgress | EnvKind::MotionBlur | EnvKind::Supersampling | EnvKind::SurroundX => 0.0,
+            EnvKind::Volume
+            | EnvKind::Pan
+            | EnvKind::FadeToColor
+            | EnvKind::TransitionProgress
+            | EnvKind::MotionBlur
+            | EnvKind::Supersampling
+            | EnvKind::SurroundX => 0.0,
             // R10a: the front of the room.
             EnvKind::SurroundY => 1.0,
             EnvKind::Mute | EnvKind::CompositeLevel | EnvKind::Opacity | EnvKind::Velocity | EnvKind::Unknown => 1.0,
@@ -228,7 +234,12 @@ mod tests {
         assert_eq!((k.at(0.0), k.at(1.0), k.at(9.0), k.at(f64::NAN)), (2.0, 2.0, 0.0, 2.0));
         assert_eq!(k.at(2.0), 4.0); // linear midpoint
         assert!((k.at(4.0) - 3.0).abs() < 1e-6); // smooth midpoint
-        let m = Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion::default(), curve: Curve::Linear }, Keyframe { t: 1.0, v: Motion { x: 1.0, ..Motion::default() }, curve: Curve::Linear }] };
+        let m = Keyframes {
+            keys: vec![
+                Keyframe { t: 0.0, v: Motion::default(), curve: Curve::Linear },
+                Keyframe { t: 1.0, v: Motion { x: 1.0, ..Motion::default() }, curve: Curve::Linear },
+            ],
+        };
         assert_eq!(m.at(0.5).x, 0.5);
     }
 

@@ -99,7 +99,9 @@ fn event_page(ui: &mut Ui, d: &mut Clip, is_video: bool, track_locked: bool, fps
     } else {
         super::row(ui, "Gain:", W, on, |ui| num_edit(ui, &mut d.gain_db, -120.0..=0.0, 0.1, 1, " dB"));
     }
-    for (label, len, curve, id) in [("Fade in:", &mut d.fade_in, &mut d.fade_in_curve, "ev_fi"), ("Fade out:", &mut d.fade_out, &mut d.fade_out_curve, "ev_fo")] {
+    for (label, len, curve, id) in
+        [("Fade in:", &mut d.fade_in, &mut d.fade_in_curve, "ev_fi"), ("Fade out:", &mut d.fade_out, &mut d.fade_out_curve, "ev_fo")]
+    {
         super::row(ui, label, W, on, |ui| {
             tc_edit(ui, id, len, fps);
             curve_combo(ui, id, curve);
@@ -124,15 +126,17 @@ fn event_page(ui: &mut Ui, d: &mut Clip, is_video: bool, track_locked: bool, fps
     });
     if is_video {
         // Undersample rate: the event plays at this share of the project frame rate.
-        ui.add_enabled_ui(on, |ui| ui.horizontal(|ui| {
-            let mut under = d.undersample.is_some();
-            if widgets::checkbox(ui, &mut under, "Undersample rate").changed() {
-                d.undersample = under.then_some(0.5);
-            }
-            if let Some(r) = &mut d.undersample {
-                widgets::spin(ui, r, 0.01, |d| d.range(0.05..=0.99).speed(0.01).fixed_decimals(2));
-            }
-        }));
+        ui.add_enabled_ui(on, |ui| {
+            ui.horizontal(|ui| {
+                let mut under = d.undersample.is_some();
+                if widgets::checkbox(ui, &mut under, "Undersample rate").changed() {
+                    d.undersample = under.then_some(0.5);
+                }
+                if let Some(r) = &mut d.undersample {
+                    widgets::spin(ui, r, 0.01, |d| d.range(0.05..=0.99).speed(0.01).fixed_decimals(2));
+                }
+            })
+        });
     } else {
         super::row(ui, "Normalize gain:", W, on && (d.normalize || d.auto_normalize), |ui| {
             ui.label(match &d.normalized {
@@ -156,7 +160,8 @@ fn event_page(ui: &mut Ui, d: &mut Clip, is_video: bool, track_locked: bool, fps
 }
 
 fn curve_combo(ui: &mut Ui, id: &str, c: &mut Curve) {
-    const CURVES: [(&str, Curve); 5] = [("Linear", Curve::Linear), ("Fast", Curve::Fast), ("Slow", Curve::Slow), ("Smooth", Curve::Smooth), ("Sharp", Curve::Sharp)];
+    const CURVES: [(&str, Curve); 5] =
+        [("Linear", Curve::Linear), ("Fast", Curve::Fast), ("Slow", Curve::Slow), ("Smooth", Curve::Smooth), ("Sharp", Curve::Sharp)];
     let name = CURVES.iter().find(|k| k.1 == *c).map_or("Hold", |k| k.0);
     widgets::combo(ui, (id, "curve"), 90.0, name, |ui| {
         for (n, k) in CURVES {
@@ -167,7 +172,14 @@ fn curve_combo(ui: &mut Ui, id: &str, c: &mut Curve) {
 
 /// A number field (DragValue): true when `v` changed by more than the `decimals` shown, so clicking in and out of
 /// the field keeps the exact value.
-fn num_edit<T: emath::Numeric + std::fmt::Display>(ui: &mut Ui, v: &mut T, range: std::ops::RangeInclusive<T>, speed: f64, decimals: usize, suffix: &str) -> bool {
+fn num_edit<T: emath::Numeric + std::fmt::Display>(
+    ui: &mut Ui,
+    v: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    speed: f64,
+    decimals: usize,
+    suffix: &str,
+) -> bool {
     let mut x = *v;
     let changed = widgets::spin(ui, &mut x, speed, |d| d.range(range).speed(speed).fixed_decimals(decimals).suffix(suffix)).changed();
     let edited = changed && format!("{x:.decimals$}") != format!("{:.decimals$}", *v);
@@ -201,14 +213,17 @@ fn media_page(ui: &mut Ui, m: Option<&MediaItem>, fps: f64) {
         // R10b: the audio streams (Event › Stream picks one) and the first one's channels (Event › Channels picks a
         // pair of a multichannel stream).
         ("Audio streams:", if m.audio_streams > 0 { m.audio_streams.to_string() } else { "-".into() }),
-        ("Channels:", match m.channels {
-            0 => "-".into(),
-            1 => "1 (mono)".into(),
-            2 => "2 (stereo)".into(),
-            6 => "6 (5.1: L, R, C, LFE, Ls, Rs)".into(),
-            8 => "8 (7.1: L, R, C, LFE, Lb, Rb, Ls, Rs)".into(),
-            n => n.to_string(),
-        }),
+        (
+            "Channels:",
+            match m.channels {
+                0 => "-".into(),
+                1 => "1 (mono)".into(),
+                2 => "2 (stereo)".into(),
+                6 => "6 (5.1: L, R, C, LFE, Ls, Rs)".into(),
+                8 => "8 (7.1: L, R, C, LFE, Lb, Rb, Ls, Rs)".into(),
+                n => n.to_string(),
+            },
+        ),
         ("Codec:", opt(m.codec.clone())),
         ("Rotation:", format!("{} degrees", m.rotation)),
         ("Alpha channel:", yes(m.has_alpha)),
@@ -223,4 +238,3 @@ fn media_page(ui: &mut Ui, m: Option<&MediaItem>, fps: f64) {
         }
     });
 }
-

@@ -33,7 +33,13 @@ pub struct Rel {
 impl Rel {
     /// A modal of this module is open (keys go to it, not the timeline).
     pub fn modal(&self) -> bool {
-        self.save_version.is_some() || self.corrupt.is_some() || self.open_notes.is_some() || self.recover.is_some() || self.crash_offer.is_some() || self.diagnostics.is_some() || self.rollback.is_some()
+        self.save_version.is_some()
+            || self.corrupt.is_some()
+            || self.open_notes.is_some()
+            || self.recover.is_some()
+            || self.crash_offer.is_some()
+            || self.diagnostics.is_some()
+            || self.rollback.is_some()
     }
 }
 

@@ -40,7 +40,11 @@ impl Editor {
                 ui.label("Template:");
                 widgets::edit(ui, TextEdit::singleline(&mut d.name).desired_width(300.0));
                 let why = if builtin { "A built-in template keeps its name: type a new one to save." } else { "Save Template" };
-                if widgets::push_button_enabled(ui, !builtin && !d.name.trim().is_empty() && err.is_none(), "Save").on_hover_text(why).on_disabled_hover_text(why).clicked() {
+                if widgets::push_button_enabled(ui, !builtin && !d.name.trim().is_empty() && err.is_none(), "Save")
+                    .on_hover_text(why)
+                    .on_disabled_hover_text(why)
+                    .clicked()
+                {
                     d.name = d.name.trim().to_string();
                     match user.iter_mut().find(|u| u.name == d.name) {
                         Some(u) => *u = d.clone(),
@@ -63,7 +67,13 @@ impl Editor {
             super::row(ui, "Format:", 80.0, true, |ui| {
                 widgets::combo(ui, "tpl_container", 260.0, container(&d.container).map_or(d.container.as_str(), |c| c.label).to_owned(), |ui| {
                     for c in &CONTAINERS {
-                        if ui.selectable_label(d.container == c.id, format!("{} (.{})", c.label, if c.ext.is_empty() { "png, tif, exr, dpx" } else { c.ext })).clicked() {
+                        if ui
+                            .selectable_label(
+                                d.container == c.id,
+                                format!("{} (.{})", c.label, if c.ext.is_empty() { "png, tif, exr, dpx" } else { c.ext }),
+                            )
+                            .clicked()
+                        {
                             set_container(d, c.id);
                         }
                     }
@@ -98,14 +108,20 @@ fn set_container(d: &mut Template, id: &str) {
     let Some(c) = container(id) else { return };
     d.container = id.into();
     match (&mut d.video, c.video.first()) {
-        (Some(v), Some(first)) if !c.video.contains(&v.codec.as_str()) => *v = VideoEnc { codec: first.to_string(), ..VideoEnc::default() }.with_codec_defaults(),
+        (Some(v), Some(first)) if !c.video.contains(&v.codec.as_str()) => {
+            *v = VideoEnc { codec: first.to_string(), ..VideoEnc::default() }.with_codec_defaults()
+        }
         (None, Some(first)) => d.video = Some(VideoEnc { codec: first.to_string(), ..VideoEnc::default() }.with_codec_defaults()),
         (_, None) => d.video = None,
         _ => {}
     }
     match (&mut d.audio, c.audio.first()) {
-        (Some(a), Some(first)) if !c.audio.contains(&a.codec.as_str()) => *a = AudioEnc { codec: first.to_string(), ..AudioEnc::default() }.with_codec_defaults(),
-        (None, Some(first)) if !c.video.is_empty() || d.video.is_none() => d.audio = Some(AudioEnc { codec: first.to_string(), ..AudioEnc::default() }.with_codec_defaults()),
+        (Some(a), Some(first)) if !c.audio.contains(&a.codec.as_str()) => {
+            *a = AudioEnc { codec: first.to_string(), ..AudioEnc::default() }.with_codec_defaults()
+        }
+        (None, Some(first)) if !c.video.is_empty() || d.video.is_none() => {
+            d.audio = Some(AudioEnc { codec: first.to_string(), ..AudioEnc::default() }.with_codec_defaults())
+        }
         (_, None) => d.audio = None,
         _ => {}
     }
@@ -159,10 +175,12 @@ fn video_page(ui: &mut Ui, d: &mut Template, s: &ProjectSettings) {
             // R22: a device's own encoder is listed once it passed the capability test; the "(hardware)" placeholders
             // always (they fall back to software with a note).
             let current = v.codec.clone();
-            let offered = move |k: &&crate::render::VCodec| k.hw.is_empty() || k.hw == "auto" || current == k.enc || crate::engine::hw::encoder_ok(k.enc);
+            let offered =
+                move |k: &&crate::render::VCodec| k.hw.is_empty() || k.hw == "auto" || current == k.enc || crate::engine::hw::encoder_ok(k.enc);
             for k in VCODECS.iter().filter(|k| c.video.contains(&k.enc) && offered(k)) {
                 if ui.selectable_label(v.codec == k.enc, k.label).clicked() && v.codec != k.enc {
-                    *v = VideoEnc { codec: k.enc.into(), size: v.size, fps: v.fps, field: v.field, par: v.par, ..VideoEnc::default() }.with_codec_defaults();
+                    *v = VideoEnc { codec: k.enc.into(), size: v.size, fps: v.fps, field: v.field, par: v.par, ..VideoEnc::default() }
+                        .with_codec_defaults();
                 }
             }
         });
@@ -203,7 +221,11 @@ fn video_page(ui: &mut Ui, d: &mut Template, s: &ProjectSettings) {
         });
     });
     super::row(ui, "Pixel aspect ratio:", 120.0, true, |ui| {
-        let label = |p: Option<f64>| p.map_or(format!("Project ({:.4})", s.par), |p| PARS.iter().find(|x| (x.0 - p).abs() < 1e-4).map_or(format!("{p:.4}"), |x| x.1.to_string()));
+        let label = |p: Option<f64>| {
+            p.map_or(format!("Project ({:.4})", s.par), |p| {
+                PARS.iter().find(|x| (x.0 - p).abs() < 1e-4).map_or(format!("{p:.4}"), |x| x.1.to_string())
+            })
+        };
         widgets::combo(ui, "tpl_par", 220.0, label(v.par), |ui| {
             ui.selectable_value(&mut v.par, None, label(None));
             for (p, _) in PARS {
@@ -274,7 +296,9 @@ fn rate_controls(ui: &mut Ui, v: &mut VideoEnc, k: &crate::render::VCodec) {
     super::row(ui, "Rate control:", 120.0, choices.len() > 1, |ui| {
         widgets::combo(ui, "tpl_rate", 220.0, names(&v.rate), |ui| {
             for c in choices {
-                if ui.selectable_label(std::mem::discriminant(&v.rate) == std::mem::discriminant(&c), names(&c)).clicked() && std::mem::discriminant(&v.rate) != std::mem::discriminant(&c) {
+                if ui.selectable_label(std::mem::discriminant(&v.rate) == std::mem::discriminant(&c), names(&c)).clicked()
+                    && std::mem::discriminant(&v.rate) != std::mem::discriminant(&c)
+                {
                     v.rate = c;
                 }
             }

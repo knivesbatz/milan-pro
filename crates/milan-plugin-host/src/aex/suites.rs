@@ -214,7 +214,8 @@ fn drop_world(wp: *mut World) -> Err {
 
 /// Pixel (x, y) of `w`, if inside it.
 unsafe fn px(w: &World, x: i32, y: i32) -> Option<*mut Pixel> {
-    (x >= 0 && y >= 0 && x < w.width && y < w.height && !w.data.is_null()).then(|| unsafe { w.data.add(y as usize * w.rowbytes as usize + x as usize * 4) as *mut Pixel })
+    (x >= 0 && y >= 0 && x < w.width && y < w.height && !w.data.is_null())
+        .then(|| unsafe { w.data.add(y as usize * w.rowbytes as usize + x as usize * 4) as *mut Pixel })
 }
 
 fn whole(w: &World) -> Rect {
@@ -307,7 +308,8 @@ pub unsafe extern "C" fn premultiply_color(_e: ProgPtr, src: *mut World, color: 
             unsafe {
                 let p = *px(s, x, y).expect("inside");
                 let a = p.alpha;
-                let f = |c: u8, b: u8| if forward != 0 { mul(c, a).saturating_add(mul(b, 255 - a)) } else { div(c.saturating_sub(mul(b, 255 - a)), a) };
+                let f =
+                    |c: u8, b: u8| if forward != 0 { mul(c, a).saturating_add(mul(b, 255 - a)) } else { div(c.saturating_sub(mul(b, 255 - a)), a) };
                 *px(d, x, y).expect("inside") = Pixel { alpha: a, red: f(p.red, bg.red), green: f(p.green, bg.green), blue: f(p.blue, bg.blue) };
             }
         }
@@ -324,7 +326,8 @@ pub unsafe extern "C" fn blend(_e: ProgPtr, a: *const World, b: *const World, ra
         for x in 0..d.width.min(a.width).min(b.width) {
             unsafe {
                 let (p, q) = (*px(a, x, y).expect("inside"), *px(b, x, y).expect("inside"));
-                *px(d, x, y).expect("inside") = Pixel { alpha: m(p.alpha, q.alpha), red: m(p.red, q.red), green: m(p.green, q.green), blue: m(p.blue, q.blue) };
+                *px(d, x, y).expect("inside") =
+                    Pixel { alpha: m(p.alpha, q.alpha), red: m(p.red, q.red), green: m(p.green, q.green), blue: m(p.blue, q.blue) };
             }
         }
     }
@@ -351,16 +354,46 @@ unsafe fn iterate_any(src: *mut World, area: *const Rect, origin: Point, refcon:
     err::NONE
 }
 
-pub unsafe extern "C" fn iterate(_i: *mut InData, _b: i32, _f: i32, src: *mut World, area: *const Rect, refcon: *mut c_void, f: Option<PixelFn8>, dst: *mut World) -> Err {
+pub unsafe extern "C" fn iterate(
+    _i: *mut InData,
+    _b: i32,
+    _f: i32,
+    src: *mut World,
+    area: *const Rect,
+    refcon: *mut c_void,
+    f: Option<PixelFn8>,
+    dst: *mut World,
+) -> Err {
     unsafe { iterate_any(src, area, Point::default(), refcon, f, dst) }
 }
 
-pub unsafe extern "C" fn iterate_origin(_i: *mut InData, _b: i32, _f: i32, src: *mut World, area: *const Rect, origin: *const Point, refcon: *mut c_void, f: Option<PixelFn8>, dst: *mut World) -> Err {
+pub unsafe extern "C" fn iterate_origin(
+    _i: *mut InData,
+    _b: i32,
+    _f: i32,
+    src: *mut World,
+    area: *const Rect,
+    origin: *const Point,
+    refcon: *mut c_void,
+    f: Option<PixelFn8>,
+    dst: *mut World,
+) -> Err {
     let o = unsafe { origin.as_ref() }.copied().unwrap_or_default();
     unsafe { iterate_any(src, area, o, refcon, f, dst) }
 }
 
-pub unsafe extern "C" fn iterate_lut(_i: *mut InData, _b: i32, _f: i32, src: *mut World, area: *const Rect, a: *mut u8, r: *mut u8, g: *mut u8, b: *mut u8, dst: *mut World) -> Err {
+pub unsafe extern "C" fn iterate_lut(
+    _i: *mut InData,
+    _b: i32,
+    _f: i32,
+    src: *mut World,
+    area: *const Rect,
+    a: *mut u8,
+    r: *mut u8,
+    g: *mut u8,
+    b: *mut u8,
+    dst: *mut World,
+) -> Err {
     let (Some(s), Some(d)) = (unsafe { src.as_ref() }, unsafe { dst.as_ref() }) else { return err::BAD_CALLBACK_PARAM };
     let rect = clip(unsafe { area.as_ref() }.copied().unwrap_or_else(|| whole(d)), d);
     let look = |lut: *mut u8, v: u8| if lut.is_null() { v } else { unsafe { *lut.add(v as usize) } };
@@ -369,7 +402,8 @@ pub unsafe extern "C" fn iterate_lut(_i: *mut InData, _b: i32, _f: i32, src: *mu
             unsafe {
                 let Some(sp) = px(s, x, y) else { continue };
                 let p = *sp;
-                *px(d, x, y).expect("clipped") = Pixel { alpha: look(a, p.alpha), red: look(r, p.red), green: look(g, p.green), blue: look(b, p.blue) };
+                *px(d, x, y).expect("clipped") =
+                    Pixel { alpha: look(a, p.alpha), red: look(r, p.red), green: look(g, p.green), blue: look(b, p.blue) };
             }
         }
     }
@@ -440,7 +474,9 @@ type Sprintf = unsafe extern "C" fn(*mut c_char, *const c_char, ...) -> i32;
 fn sprintf_ptr() -> Sprintf {
     // SAFETY: on Win64 a variadic call passes the same 8-byte slots a fixed-argument callee reads (the OFX host relies
     // on the same, `main.rs`).
-    unsafe { std::mem::transmute::<unsafe extern "C" fn(*mut c_char, *const c_char, u64, u64, u64, u64, u64, u64, u64, u64) -> i32, Sprintf>(c_sprintf) }
+    unsafe {
+        std::mem::transmute::<unsafe extern "C" fn(*mut c_char, *const c_char, u64, u64, u64, u64, u64, u64, u64, u64) -> i32, Sprintf>(c_sprintf)
+    }
 }
 
 // ---------------------------------------------------------------- stubs
@@ -667,7 +703,9 @@ unsafe extern "C" fn wt_copy(e: ProgPtr, s: *mut World, d: *mut World, sr: *cons
 unsafe extern "C" fn color_param(_e: ProgPtr, def: *const ParamDef, out: *mut PixelFloat) -> Err {
     let (Some(d), false) = (unsafe { def.as_ref() }, out.is_null()) else { return err::BAD_CALLBACK_PARAM };
     let c = unsafe { d.u.cd.value };
-    unsafe { *out = PixelFloat { alpha: c.alpha as f32 / 255.0, red: c.red as f32 / 255.0, green: c.green as f32 / 255.0, blue: c.blue as f32 / 255.0 } };
+    unsafe {
+        *out = PixelFloat { alpha: c.alpha as f32 / 255.0, red: c.red as f32 / 255.0, green: c.green as f32 / 255.0, blue: c.blue as f32 / 255.0 }
+    };
     err::NONE
 }
 
@@ -711,14 +749,73 @@ fn table(name: &CStr, version: i32) -> Option<*const c_void> {
     static T: std::sync::OnceLock<Vec<(&'static CStr, i32, usize)>> = std::sync::OnceLock::new();
     let t = T.get_or_init(|| {
         vec![
-            (suite::HANDLE.0, suite::HANDLE.1, leak(HandleSuite1 { new_handle: host_new_handle, lock_handle: host_lock_handle, unlock_handle: host_unlock_handle, dispose_handle: host_dispose_handle, get_handle_size: host_get_handle_size, resize_handle: host_resize_handle })),
-            (suite::ITERATE8.0, suite::ITERATE8.1, leak(Iterate8Suite1 { iterate, iterate_origin, iterate_lut, iterate_origin_non_clip_src: iterate_origin, iterate_generic })),
+            (
+                suite::HANDLE.0,
+                suite::HANDLE.1,
+                leak(HandleSuite1 {
+                    new_handle: host_new_handle,
+                    lock_handle: host_lock_handle,
+                    unlock_handle: host_unlock_handle,
+                    dispose_handle: host_dispose_handle,
+                    get_handle_size: host_get_handle_size,
+                    resize_handle: host_resize_handle,
+                }),
+            ),
+            (
+                suite::ITERATE8.0,
+                suite::ITERATE8.1,
+                leak(Iterate8Suite1 { iterate, iterate_origin, iterate_lut, iterate_origin_non_clip_src: iterate_origin, iterate_generic }),
+            ),
             (suite::WORLD.0, suite::WORLD.1, leak(WorldSuite2 { new_world: new_world2, dispose_world, get_pixel_format })),
-            (suite::FILL_MATTE.0, suite::FILL_MATTE.1, leak(FillMatteSuite2 { fill: fm_fill, fill16: s_fill16, fill_float: s_fill16, premultiply, premultiply_color, premultiply_color16: s_premul16, premultiply_color_float: s_premul16 })),
-            (suite::WORLD_TRANSFORM.0, suite::WORLD_TRANSFORM.1, leak(WorldTransformSuite1 { composite_rect: s_wt_composite, blend, convolve: s_wt_convolve, copy: wt_copy, copy_hq: wt_copy, transfer_rect: s_wt_transfer, transform_world: s_wt_transform })),
+            (
+                suite::FILL_MATTE.0,
+                suite::FILL_MATTE.1,
+                leak(FillMatteSuite2 {
+                    fill: fm_fill,
+                    fill16: s_fill16,
+                    fill_float: s_fill16,
+                    premultiply,
+                    premultiply_color,
+                    premultiply_color16: s_premul16,
+                    premultiply_color_float: s_premul16,
+                }),
+            ),
+            (
+                suite::WORLD_TRANSFORM.0,
+                suite::WORLD_TRANSFORM.1,
+                leak(WorldTransformSuite1 {
+                    composite_rect: s_wt_composite,
+                    blend,
+                    convolve: s_wt_convolve,
+                    copy: wt_copy,
+                    copy_hq: wt_copy,
+                    transfer_rect: s_wt_transfer,
+                    transform_world: s_wt_transform,
+                }),
+            ),
             (suite::ANSI.0, suite::ANSI.1, {
                 let a = ansi_callbacks();
-                leak(AnsiSuite1 { acos: a.acos, asin: a.asin, atan: a.atan, atan2: a.atan2, ceil: a.ceil, cos: a.cos, exp: a.exp, fabs: a.fabs, floor: a.floor, fmod: a.fmod, hypot: a.hypot, log: a.log, log10: a.log10, pow: a.pow, sin: a.sin, sqrt: a.sqrt, tan: a.tan, sprintf: a.sprintf, strcpy: a.strcpy })
+                leak(AnsiSuite1 {
+                    acos: a.acos,
+                    asin: a.asin,
+                    atan: a.atan,
+                    atan2: a.atan2,
+                    ceil: a.ceil,
+                    cos: a.cos,
+                    exp: a.exp,
+                    fabs: a.fabs,
+                    floor: a.floor,
+                    fmod: a.fmod,
+                    hypot: a.hypot,
+                    log: a.log,
+                    log10: a.log10,
+                    pow: a.pow,
+                    sin: a.sin,
+                    sqrt: a.sqrt,
+                    tan: a.tan,
+                    sprintf: a.sprintf,
+                    strcpy: a.strcpy,
+                })
             }),
             (suite::COLOR_PARAM.0, suite::COLOR_PARAM.1, leak(ColorParamSuite1 { get_float_color: color_param })),
             (suite::POINT_PARAM.0, suite::POINT_PARAM.1, leak(PointParamSuite1 { get_float_point: point_param })),
@@ -726,7 +823,17 @@ fn table(name: &CStr, version: i32) -> Option<*const c_void> {
             (
                 suite::PARAM_UTILS.0,
                 suite::PARAM_UTILS.1,
-                leak(ParamUtilsSuite3 { update_param_ui, get_current_state: s_pu, are_states_identical: s_pu, is_identical_checkout: s_pu, find_keyframe_time: s_pu, get_keyframe_count: keyframe_count, checkout_keyframe: s_pu, checkin_keyframe: s_pu, key_index_to_time: s_pu }),
+                leak(ParamUtilsSuite3 {
+                    update_param_ui,
+                    get_current_state: s_pu,
+                    are_states_identical: s_pu,
+                    is_identical_checkout: s_pu,
+                    find_keyframe_time: s_pu,
+                    get_keyframe_count: keyframe_count,
+                    checkout_keyframe: s_pu,
+                    checkin_keyframe: s_pu,
+                    key_index_to_time: s_pu,
+                }),
             ),
         ]
     });
@@ -816,7 +923,8 @@ unsafe extern "C" fn undefined() -> i32 {
 /// The suite broker every command gets (made once).
 pub fn basic() -> *mut BasicSuite {
     static B: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *B.get_or_init(|| leak(BasicSuite { acquire_suite, release_suite, is_equal, allocate_block, free_block, reallocate_block, undefined })) as *mut BasicSuite
+    *B.get_or_init(|| leak(BasicSuite { acquire_suite, release_suite, is_equal, allocate_block, free_block, reallocate_block, undefined }))
+        as *mut BasicSuite
 }
 
 #[cfg(test)]
@@ -909,7 +1017,10 @@ mod tests {
         let (_a, mut w) = test_world(6, 4, |_, _| Pixel::default());
         let r = Rect { left: 1, top: 1, right: 3, bottom: 9 };
         unsafe { fill(std::ptr::null_mut(), &red, &r, &mut w) };
-        assert_eq!((at(&w, 1, 1), at(&w, 2, 3), at(&w, 0, 1), at(&w, 3, 1), at(&w, 1, 0)), (red, red, Pixel::default(), Pixel::default(), Pixel::default()));
+        assert_eq!(
+            (at(&w, 1, 1), at(&w, 2, 3), at(&w, 0, 1), at(&w, 3, 1), at(&w, 1, 0)),
+            (red, red, Pixel::default(), Pixel::default(), Pixel::default())
+        );
         let (_b, mut src) = test_world(6, 4, |x, y| Pixel { alpha: 255, red: x as u8, green: y as u8, blue: 9 });
         let (_c, mut dst) = test_world(6, 4, |_, _| Pixel::default());
         let (sr, dr) = (Rect { left: 0, top: 0, right: 2, bottom: 2 }, Rect { left: 4, top: 2, right: 6, bottom: 4 });

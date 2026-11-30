@@ -70,10 +70,13 @@ fn hex(s: &str) -> Option<[f32; 4]> {
 
 /// Gradient stops "pos:#rrggbbaa;..." sorted by position; black to white when none parse.
 fn stops(s: &str) -> Vec<(f32, [f32; 4])> {
-    let mut v: Vec<(f32, [f32; 4])> = s.split(';').filter_map(|p| {
-        let (pos, c) = p.split_once(':')?;
-        Some((pos.trim().parse::<f32>().ok()?.clamp(0.0, 1.0), hex(c)?))
-    }).collect();
+    let mut v: Vec<(f32, [f32; 4])> = s
+        .split(';')
+        .filter_map(|p| {
+            let (pos, c) = p.split_once(':')?;
+            Some((pos.trim().parse::<f32>().ok()?.clamp(0.0, 1.0), hex(c)?))
+        })
+        .collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     if v.is_empty() { vec![(0.0, [0.0, 0.0, 0.0, 1.0]), (1.0, [1.0; 4])] } else { v }
 }
@@ -118,7 +121,10 @@ fn gradient(e: &FxEval, w: usize, h: usize) -> Rgba8Image {
 }
 
 fn hash3(x: i32, y: i32, z: i32, seed: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f) ^ seed.wrapping_mul(0x9e37_79b9);
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x9e37_79b9);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
     h ^= h >> 15;
@@ -385,7 +391,12 @@ mod tests {
         let s = render(&ev("milan.gen.solid", &[("color", Val::C(red))]), 33, 17, 0.0);
         assert!(s.size == [33, 17] && s.pixels.iter().all(|p| *p == Rgba8::RED));
         for (kind, ends) in [(0.0, [(0, 5), (48, 5)]), (2.0, [(24, 5), (0, 0)])] {
-            let g = render(&ev("milan.gen.gradient", &[("type", Val::F(kind)), ("stops", Val::T("0:#102030ff;0.5:#808080;1:#ff0000ff".into()))]), 49, 11, 0.0);
+            let g = render(
+                &ev("milan.gen.gradient", &[("type", Val::F(kind)), ("stops", Val::T("0:#102030ff;0.5:#808080;1:#ff0000ff".into()))]),
+                49,
+                11,
+                0.0,
+            );
             assert_eq!(g.pixels[ends[0].1 * 49 + ends[0].0], Rgba8::from_rgb(0x10, 0x20, 0x30), "type {kind}");
             assert_eq!(g.pixels[ends[1].1 * 49 + ends[1].0], Rgba8::RED, "type {kind}");
         }
@@ -415,7 +426,11 @@ mod tests {
     /// (min x, max x, min y, max y) of pixels with any alpha.
     fn bbox(img: &Rgba8Image) -> (usize, usize, usize, usize) {
         let w = img.size[0];
-        img.pixels.iter().enumerate().filter(|(_, p)| p.a() > 0).fold((usize::MAX, 0, usize::MAX, 0), |b, (i, _)| (b.0.min(i % w), b.1.max(i % w), b.2.min(i / w), b.3.max(i / w)))
+        img.pixels
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.a() > 0)
+            .fold((usize::MAX, 0, usize::MAX, 0), |b, (i, _)| (b.0.min(i % w), b.1.max(i % w), b.2.min(i / w), b.3.max(i / w)))
     }
 
     fn centroid(img: &Rgba8Image) -> (f64, f64) {
@@ -435,7 +450,20 @@ mod tests {
         let (x0, x1, y0, y1) = bbox(&a);
         assert!(x0 > 180 && x1 < 220 && y0 > 85 && y1 < 115, "{:?}", bbox(&a));
         for (align, want) in [(0.0, 100.0), (1.0, 200.0), (2.0, 300.0)] {
-            let img = txt(&[("text", Val::T("HHH".into())), ("x", Val::F(if align == 0.0 { 0.25 } else if align == 1.0 { 0.5 } else { 0.75 })), ("align", Val::F(align))]);
+            let img = txt(&[
+                ("text", Val::T("HHH".into())),
+                (
+                    "x",
+                    Val::F(if align == 0.0 {
+                        0.25
+                    } else if align == 1.0 {
+                        0.5
+                    } else {
+                        0.75
+                    }),
+                ),
+                ("align", Val::F(align)),
+            ]);
             let (x0, x1, ..) = bbox(&img);
             let got = [x0 as f64, (x0 + x1) as f64 / 2.0, x1 as f64][align as usize];
             assert!((got - want).abs() <= 4.0, "align {align}: {got}");
@@ -444,7 +472,8 @@ mod tests {
         assert!(txt(&[("outline", Val::F(0.01))]).pixels != txt(&[]).pixels);
         // The shadow alone is the fill moved by its offset.
         let fill = txt(&[]);
-        let shadow = txt(&[("color", Val::C([1.0, 1.0, 1.0, 0.0])), ("shadow", Val::F(1.0)), ("shadow_x", Val::F(0.05)), ("shadow_y", Val::F(-0.03))]);
+        let shadow =
+            txt(&[("color", Val::C([1.0, 1.0, 1.0, 0.0])), ("shadow", Val::F(1.0)), ("shadow_x", Val::F(0.05)), ("shadow_y", Val::F(-0.03))]);
         let (f, s) = (centroid(&fill), centroid(&shadow));
         assert!((s.0 - f.0 - 10.0).abs() <= 1.0 && (s.1 - f.1 + 6.0).abs() <= 1.0, "{f:?} {s:?}");
         // Two lines are two bands of rows with a gap between.
@@ -479,9 +508,17 @@ mod tests {
     /// at the end (scrolling down the other way round); the rendered line follows.
     #[test]
     fn credit_roll_scroll_position_at_t() {
-        assert_eq!((credit_top(100.0, 50.0, 0.0, 10.0, true), credit_top(100.0, 50.0, 5.0, 10.0, true), credit_top(100.0, 50.0, 10.0, 10.0, true)), (100.0, 25.0, -50.0));
+        assert_eq!(
+            (credit_top(100.0, 50.0, 0.0, 10.0, true), credit_top(100.0, 50.0, 5.0, 10.0, true), credit_top(100.0, 50.0, 10.0, 10.0, true)),
+            (100.0, 25.0, -50.0)
+        );
         assert_eq!((credit_top(100.0, 50.0, 0.0, 10.0, false), credit_top(100.0, 50.0, 2.5, 0.0, true)), (-50.0, 25.0));
-        let cr = |text: &str| ev(CREDITS, &[("text", Val::T(text.into())), ("font", Val::T("no such font".into())), ("item_size", Val::F(0.2)), ("header_size", Val::F(0.3))]);
+        let cr = |text: &str| {
+            ev(
+                CREDITS,
+                &[("text", Val::T(text.into())), ("font", Val::T("no such font".into())), ("item_size", Val::F(0.2)), ("header_size", Val::F(0.3))],
+            )
+        };
         let mut e = cr("HHHH");
         assert!(animated(&e));
         e.vals.push((LENGTH, Val::F(10.0)));
@@ -513,7 +550,11 @@ mod tests {
             let got = dilate(&m, r);
             for y in 0..h {
                 for x in 0..w {
-                    let want = (y.saturating_sub(r)..=(y + r).min(h - 1)).flat_map(|j| (x.saturating_sub(r)..=(x + r).min(w - 1)).map(move |i| (i, j))).map(|(i, j)| m.pixels[j * w + i].a()).max().unwrap();
+                    let want = (y.saturating_sub(r)..=(y + r).min(h - 1))
+                        .flat_map(|j| (x.saturating_sub(r)..=(x + r).min(w - 1)).map(move |i| (i, j)))
+                        .map(|(i, j)| m.pixels[j * w + i].a())
+                        .max()
+                        .unwrap();
                     assert_eq!(got.pixels[y * w + x], Rgba8::from_rgba_premultiplied(want, want, want, want), "r {r} at {x},{y}");
                 }
             }

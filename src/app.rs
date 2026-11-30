@@ -1,12 +1,12 @@
+mod audio_editor;
 mod commands;
 mod drop;
 mod library;
-mod audio_editor;
-mod reliability;
 mod multicam;
 mod nested;
-mod sync;
 mod prefs_io;
+mod reliability;
+mod sync;
 
 use eframe::egui;
 use crate::audio::{Player, Waveforms};
@@ -422,7 +422,12 @@ impl MeridianApp {
         let mut updater = crate::updater::Updater::from_env();
         if updater.auto || (prefs.auto_update && !launch.demo && launch.screenshot.is_none()) {
             // Off the startup path: the check waits a few seconds on its own thread.
-            updater.check(&crate::repaint(&cc.egui_ctx), false, std::time::Duration::from_secs(if updater.auto { 0 } else { 5 }), prefs.update_channel);
+            updater.check(
+                &crate::repaint(&cc.egui_ctx),
+                false,
+                std::time::Duration::from_secs(if updater.auto { 0 } else { 5 }),
+                prefs.update_channel,
+            );
         }
         let (mut project, mut sel, mut message) = (Project::new("Untitled"), Selection::default(), None);
         // R49: Project Properties › "Start all new projects with these settings".
@@ -432,7 +437,14 @@ impl MeridianApp {
         if launch.demo {
             match crate::demo::project(&theme::get()) {
                 Ok((p, cr)) => {
-                    sel.clips = p.timeline.tracks(cr.is_video).get(cr.track_idx).and_then(|t| t.clips.get(cr.clip_idx)).map(|c| c.id.clone()).into_iter().collect();
+                    sel.clips = p
+                        .timeline
+                        .tracks(cr.is_video)
+                        .get(cr.track_idx)
+                        .and_then(|t| t.clips.get(cr.clip_idx))
+                        .map(|c| c.id.clone())
+                        .into_iter()
+                        .collect();
                     project = p;
                 }
                 Err(e) => message = Some(format!("Demo media failed: {e}")),
@@ -470,7 +482,11 @@ impl MeridianApp {
             // A1: MILAN_AEX_DIR is the only AE-format folder the harness searches, and turns that feature on for the run.
             let aex_dir = std::env::var_os("MILAN_AEX_DIR").filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
             prefs.ofx.aex.enabled |= aex_dir.is_some();
-            ui::PluginManager::new(None, Some(["MILAN_OFX_DIR", "MILAN_AUDIO_PLUGIN_DIR"].iter().filter_map(|k| std::env::var_os(k).map(std::path::PathBuf::from)).collect())).with_aex(Some(aex_dir.into_iter().collect()))
+            ui::PluginManager::new(
+                None,
+                Some(["MILAN_OFX_DIR", "MILAN_AUDIO_PLUGIN_DIR"].iter().filter_map(|k| std::env::var_os(k).map(std::path::PathBuf::from)).collect()),
+            )
+            .with_aex(Some(aex_dir.into_iter().collect()))
         } else {
             ui::PluginManager::new(crate::engine::ofx::scan::cache_path(), None)
         };
@@ -657,12 +673,15 @@ impl MeridianApp {
         if !self.sel.clips.is_empty() {
             // One sweep, not a find_clip per id: this runs every frame, and Select All on a long project is big.
             let tl = &p.timeline;
-            let all: std::collections::HashSet<&str> = tl.video_tracks.iter().chain(&tl.audio_tracks).flat_map(|t| &t.clips).map(|c| c.id.as_str()).collect();
+            let all: std::collections::HashSet<&str> =
+                tl.video_tracks.iter().chain(&tl.audio_tracks).flat_map(|t| &t.clips).map(|c| c.id.as_str()).collect();
             self.sel.clips.retain(|id| all.contains(id.as_str()));
         }
         self.sel.tracks.retain(|id| p.find_track(id).is_some());
         // Envelope points: the envelope must still be there (an undo, a removed envelope) and so must the points.
-        let env_len = |s: &ui::EnvSel| p.find_track(&s.track).and_then(|(v, i)| p.timeline.tracks(v)[i].envelopes.iter().find(|e| e.kind == s.kind)).map(|e| e.points.keys.len());
+        let env_len = |s: &ui::EnvSel| {
+            p.find_track(&s.track).and_then(|(v, i)| p.timeline.tracks(v)[i].envelopes.iter().find(|e| e.kind == s.kind)).map(|e| e.points.keys.len())
+        };
         if let Some(n) = self.sel.env.as_ref().map(env_len) {
             let keep = self.sel.env.take().filter(|_| n.is_some()).map(|mut s| {
                 s.keys.retain(|k| *k < n.unwrap_or(0));
@@ -725,7 +744,12 @@ impl MeridianApp {
     /// off-screen run opens it off every monitor, small, and never full screen.
     fn show_external(&mut self, ctx: &egui::Context) {
         let Some((m, placing)) = &mut self.external else { return };
-        let b = egui::ViewportBuilder::default().with_title("Video Preview (External Monitor)").with_decorations(false).with_active(false).with_taskbar(false).with_icon(crate::icon());
+        let b = egui::ViewportBuilder::default()
+            .with_title("Video Preview (External Monitor)")
+            .with_decorations(false)
+            .with_active(false)
+            .with_taskbar(false)
+            .with_icon(crate::icon());
         let b = if self.offscreen {
             crate::offscreen(b).with_inner_size([640.0, 360.0])
         } else {
@@ -740,9 +764,12 @@ impl MeridianApp {
             // The harness: eframe cannot shoot an immediate viewport, so the picture is drawn in the main window
             // (640×360 at the lower right) for the screenshot.
             let r = egui::Rect::from_min_size(ctx.screen_rect().right_bottom() - egui::vec2(700.0, 460.0), egui::vec2(640.0, 360.0));
-            egui::Window::new("Video Preview (External Monitor)").id(egui::Id::new(id)).title_bar(false).frame(egui::Frame::NONE).fixed_rect(r).show(ctx, |ui| {
-                ui::draw_external(ui, project, preview, fit, rotate, mute);
-            });
+            egui::Window::new("Video Preview (External Monitor)").id(egui::Id::new(id)).title_bar(false).frame(egui::Frame::NONE).fixed_rect(r).show(
+                ctx,
+                |ui| {
+                    ui::draw_external(ui, project, preview, fit, rotate, mute);
+                },
+            );
             self.preview.visible = true;
             return;
         }
@@ -784,14 +811,26 @@ impl MeridianApp {
 
     /// Probe `items` (each with its options) in the background: a drop reuses its hover probes and is placed when
     /// they are done; an import adds what is new to Project Media.
-    pub(crate) fn import_resolved(&mut self, ctx: &egui::Context, items: Vec<(std::path::PathBuf, crate::media::ImportOpts)>, drop: Option<Option<drop::Place>>) {
+    pub(crate) fn import_resolved(
+        &mut self,
+        ctx: &egui::Context,
+        items: Vec<(std::path::PathBuf, crate::media::ImportOpts)>,
+        drop: Option<Option<drop::Place>>,
+    ) {
         match drop {
             Some(place) => self.file_drop.drop_with(ctx, items, place),
             None => {
-                let new: Vec<_> = items.into_iter().filter(|(p, o)| o.sequence.is_some() || !crate::media::in_pool(&self.project.media_pool, p)).collect();
+                let new: Vec<_> =
+                    items.into_iter().filter(|(p, o)| o.sequence.is_some() || !crate::media::in_pool(&self.project.media_pool, p)).collect();
                 if !new.is_empty() {
                     // R45b: compared with the pool by content on the worker (duplicates under another name or folder).
-                    let known = self.project.media_pool.iter().filter(|m| m.generator.is_none() && m.subclip.is_none() && !m.missing).map(|m| crate::library::Known { id: m.id.clone(), name: m.name.clone(), path: m.path.clone() }).collect();
+                    let known = self
+                        .project
+                        .media_pool
+                        .iter()
+                        .filter(|m| m.generator.is_none() && m.subclip.is_none() && !m.missing)
+                        .map(|m| crate::library::Known { id: m.id.clone(), name: m.name.clone(), path: m.path.clone() })
+                        .collect();
                     self.importer.import_checked(&crate::repaint(ctx), new, known);
                 }
             }
@@ -802,7 +841,8 @@ impl MeridianApp {
 /// R34b: the audio track or bus whose chain (or whose event's chain) holds FX instance `fx`, for its automation mode.
 fn aplug_owner(p: &crate::project::Project, fx: &str) -> Option<String> {
     let tl = &p.timeline;
-    let track = tl.audio_tracks.iter().find(|t| t.fx.iter().chain(t.clips.iter().flat_map(|c| c.fx.iter())).any(|f| f.id == fx)).map(|t| t.id.clone());
+    let track =
+        tl.audio_tracks.iter().find(|t| t.fx.iter().chain(t.clips.iter().flat_map(|c| c.fx.iter())).any(|f| f.id == fx)).map(|t| t.id.clone());
     track.or_else(|| tl.audio.buses.iter().chain(tl.audio.fx.iter()).find(|b| b.fx.iter().any(|f| f.id == fx)).map(|b| b.id.clone()))
 }
 
@@ -875,10 +915,18 @@ impl eframe::App for MeridianApp {
         let mut menu_action = None;
 
         // Title: "Untitled - Milan Pro" (in the OS title bar).
-        let title = format!("{}{}{} - Milan Pro", self.project.name, if self.project.read_only { " (read-only)" } else { "" }, if self.project.modified { " *" } else { "" });
+        let title = format!(
+            "{}{}{} - Milan Pro",
+            self.project.name,
+            if self.project.read_only { " (read-only)" } else { "" },
+            if self.project.modified { " *" } else { "" }
+        );
         // R44: what a crash report says about the project (paths only when the privacy option is off).
         let summary = self.project.summary();
-        crate::logger::set_project(format!("{} ({}): {summary}", self.project.name, self.project.path.as_ref().map_or("unsaved".to_string(), |p| p.display().to_string())), summary.clone());
+        crate::logger::set_project(
+            format!("{} ({}): {summary}", self.project.name, self.project.path.as_ref().map_or("unsaved".to_string(), |p| p.display().to_string())),
+            summary.clone(),
+        );
         // R48: only when it changes; a viewport command asks for another frame, so sending it every frame repainted
         // the idle window at the display's refresh rate (144 frames a second on a 144 Hz display).
         if ctx.data(|d| d.get_temp::<String>(egui::Id::new("milan_title"))).as_deref() != Some(title.as_str()) {
@@ -935,111 +983,132 @@ impl eframe::App for MeridianApp {
                     }
                 }
                 match panel {
-                Panel::ProjectMedia => {
-                    ui::draw_media_toolbar(
-                        bar,
-                        &mut self.project,
-                        &mut self.history,
-                        &mut self.media_view,
-                        &mut self.selected_media,
-                        &mut self.sel.clips,
-                        &mut actions,
-                    );
-                    ui::draw_media_browser(
-                        body,
-                        &mut self.project,
-                        &mut self.media_view,
-                        &mut self.selected_media,
-                        &mut self.sel.clips,
-                        &mut self.history,
-                        &mut self.thumbs,
-                        &mut actions,
-                        self.prefs.still_len,
-                        self.prefs.auto_crossfade,
-                    );
-                }
-                Panel::Explorer => {
-                    ui::draw_explorer_toolbar(bar, &mut self.explorer);
-                    ui::draw_explorer(body, &mut self.explorer, &mut actions);
-                }
-                Panel::Overlays => {
-                    ui::draw_overlays_toolbar(bar, &mut self.overlays);
-                    ui::draw_overlays(body, &mut self.overlays, &mut self.project, &mut self.history, &mut self.sel, &mut self.thumbs, &mut actions, self.prefs.still_len);
-                }
-                Panel::Transitions | Panel::VideoFx | Panel::MediaGenerators | Panel::Compositors => {
-                    let k = match panel {
-                        Panel::Transitions => 0,
-                        Panel::VideoFx => 1,
-                        Panel::MediaGenerators => 2,
-                        _ => 3,
-                    };
-                    ui::draw_chooser_toolbar(bar, &mut self.choosers[k]);
-                    let out = ui::draw_chooser(body, &mut self.choosers[k], &self.user_presets, &mut self.prefs.fx_favorites);
-                    if out.apply.is_some() {
-                        plugin_apply = out.apply;
+                    Panel::ProjectMedia => {
+                        ui::draw_media_toolbar(
+                            bar,
+                            &mut self.project,
+                            &mut self.history,
+                            &mut self.media_view,
+                            &mut self.selected_media,
+                            &mut self.sel.clips,
+                            &mut actions,
+                        );
+                        ui::draw_media_browser(
+                            body,
+                            &mut self.project,
+                            &mut self.media_view,
+                            &mut self.selected_media,
+                            &mut self.sel.clips,
+                            &mut self.history,
+                            &mut self.thumbs,
+                            &mut actions,
+                            self.prefs.still_len,
+                            self.prefs.auto_crossfade,
+                        );
                     }
-                    favorites_changed |= out.favorites;
-                }
-                Panel::VideoPreview => {
-                    self.preview.visible = true;
-                    preview_msg = ui::draw_preview_toolbar(bar, &mut self.preview, &mut self.preview_view, &mut dock_action);
-                    let mut pb = Playback { playing: &mut self.playing, looping: &mut self.looping, play_start: self.play_start };
-                    ui::draw_preview(body, &mut self.project, &mut self.history, &mut self.preview, &mut self.preview_view, &mut pb);
-                }
-                Panel::ColorGrading => {
-                    ui::color_grading_toolbar(bar, &mut self.grading, &self.project, &self.sel);
-                    if let Some(m) = ui::draw_color_grading(body, &mut self.grading, &mut self.project, &mut self.history, &self.sel) {
-                        preview_msg = Some(m);
+                    Panel::Explorer => {
+                        ui::draw_explorer_toolbar(bar, &mut self.explorer);
+                        ui::draw_explorer(body, &mut self.explorer, &mut actions);
                     }
-                }
-                Panel::Trimmer => {
-                    ui::draw_trimmer_toolbar(bar, &mut self.trimmer);
-                    let (still, xfade) = (self.prefs.still_len, self.prefs.auto_crossfade);
-                    ui::draw_trimmer(body, &mut self.trimmer, &mut self.project, &mut self.history, &mut self.waves, &mut self.thumbs, still, xfade, edit_point.clone());
-                }
-                Panel::Properties => {
-                    egui::Frame::NONE.inner_margin(6).show(body, |ui| {
-                        ui::draw_properties(ui, &self.project, &self.selected_clip, &self.selected_media);
-                    });
-                }
-                Panel::MasterBus => {
-                    ui::master_bus_toolbar(bar, &self.audio.master, console_open);
-                    // The faders edit the project's master gain (saved with it, used by the render).
-                    self.master_view.gain = self.project.timeline.master.gain;
-                    let fx = !self.project.timeline.master.audio_fx.is_empty();
-                    // R10c: an automation fader writes the master's Volume envelope, never the gain.
-                    if !ui::master_bus(body, &mut self.master_view, fx, &mut self.project, &mut self.history) {
-                        let down = body.input(|i| i.pointer.any_down());
-                        set_master_gain(&mut self.project, &mut self.history, &mut self.master_gesture, self.master_view.gain, down);
+                    Panel::Overlays => {
+                        ui::draw_overlays_toolbar(bar, &mut self.overlays);
+                        ui::draw_overlays(
+                            body,
+                            &mut self.overlays,
+                            &mut self.project,
+                            &mut self.history,
+                            &mut self.sel,
+                            &mut self.thumbs,
+                            &mut actions,
+                            self.prefs.still_len,
+                        );
                     }
-                }
-                Panel::MixingConsole => {
-                    console_prefs |= ui::mixer_toolbar(bar, &mut self.prefs.console, &self.audio.master);
-                    ui::mixing_console(body, &mut self.console, &self.prefs.console, &mut self.project, &mut self.history, &mut self.sel);
-                }
-                Panel::EditDetails => {
-                    ui::edit_details_toolbar(bar, &mut self.edit_details);
-                    if let Some(ops) = ui::edit_details(body, &mut self.edit_details, &mut self.project, &mut self.history, &mut self.sel, &details_opts) {
-                        details_edit = Some(ops);
+                    Panel::Transitions | Panel::VideoFx | Panel::MediaGenerators | Panel::Compositors => {
+                        let k = match panel {
+                            Panel::Transitions => 0,
+                            Panel::VideoFx => 1,
+                            Panel::MediaGenerators => 2,
+                            _ => 3,
+                        };
+                        ui::draw_chooser_toolbar(bar, &mut self.choosers[k]);
+                        let out = ui::draw_chooser(body, &mut self.choosers[k], &self.user_presets, &mut self.prefs.fx_favorites);
+                        if out.apply.is_some() {
+                            plugin_apply = out.apply;
+                        }
+                        favorites_changed |= out.favorites;
                     }
-                }
-                Panel::ProjectNotes => ui::project_notes(body, &mut self.project),
-                Panel::VideoScopes => {
-                    // The scopes measure the Video Preview's frame: the engine makes frames while they need them.
-                    self.preview.visible |= !self.playing || self.prefs.scopes.while_playing;
-                    scopes_prefs |= ui::scopes_toolbar(bar, &mut self.scopes, &mut self.prefs.scopes);
-                    let split = self.preview_view.split_snapshot();
-                    // R21c: the scopes read the frame's pixels (a frame the GPU composed is read back once).
-                    let frame = self.preview.image.as_ref().map(|p| p.image());
-                    scopes_prefs |= ui::draw_scopes(body, &mut self.scopes, &mut self.prefs.scopes, frame.as_ref(), split, self.playing);
-                }
-                Panel::LoudnessMeters => ui::loudness_meters(body, &mut self.loudness, &self.audio.loud, &self.prefs.loudness),
-                Panel::PluginManager => {
-                    let a = ui::plugin_manager_toolbar(bar, &mut self.plugin_mgr, &mut self.prefs.ofx);
-                    let b = ui::plugin_manager(body, &mut self.plugin_mgr, &mut self.prefs.ofx);
-                    plugin_rescan |= a.rescan || b.rescan;
-                    ofx_changed |= a.prefs_changed || b.prefs_changed;
-                }
+                    Panel::VideoPreview => {
+                        self.preview.visible = true;
+                        preview_msg = ui::draw_preview_toolbar(bar, &mut self.preview, &mut self.preview_view, &mut dock_action);
+                        let mut pb = Playback { playing: &mut self.playing, looping: &mut self.looping, play_start: self.play_start };
+                        ui::draw_preview(body, &mut self.project, &mut self.history, &mut self.preview, &mut self.preview_view, &mut pb);
+                    }
+                    Panel::ColorGrading => {
+                        ui::color_grading_toolbar(bar, &mut self.grading, &self.project, &self.sel);
+                        if let Some(m) = ui::draw_color_grading(body, &mut self.grading, &mut self.project, &mut self.history, &self.sel) {
+                            preview_msg = Some(m);
+                        }
+                    }
+                    Panel::Trimmer => {
+                        ui::draw_trimmer_toolbar(bar, &mut self.trimmer);
+                        let (still, xfade) = (self.prefs.still_len, self.prefs.auto_crossfade);
+                        ui::draw_trimmer(
+                            body,
+                            &mut self.trimmer,
+                            &mut self.project,
+                            &mut self.history,
+                            &mut self.waves,
+                            &mut self.thumbs,
+                            still,
+                            xfade,
+                            edit_point.clone(),
+                        );
+                    }
+                    Panel::Properties => {
+                        egui::Frame::NONE.inner_margin(6).show(body, |ui| {
+                            ui::draw_properties(ui, &self.project, &self.selected_clip, &self.selected_media);
+                        });
+                    }
+                    Panel::MasterBus => {
+                        ui::master_bus_toolbar(bar, &self.audio.master, console_open);
+                        // The faders edit the project's master gain (saved with it, used by the render).
+                        self.master_view.gain = self.project.timeline.master.gain;
+                        let fx = !self.project.timeline.master.audio_fx.is_empty();
+                        // R10c: an automation fader writes the master's Volume envelope, never the gain.
+                        if !ui::master_bus(body, &mut self.master_view, fx, &mut self.project, &mut self.history) {
+                            let down = body.input(|i| i.pointer.any_down());
+                            set_master_gain(&mut self.project, &mut self.history, &mut self.master_gesture, self.master_view.gain, down);
+                        }
+                    }
+                    Panel::MixingConsole => {
+                        console_prefs |= ui::mixer_toolbar(bar, &mut self.prefs.console, &self.audio.master);
+                        ui::mixing_console(body, &mut self.console, &self.prefs.console, &mut self.project, &mut self.history, &mut self.sel);
+                    }
+                    Panel::EditDetails => {
+                        ui::edit_details_toolbar(bar, &mut self.edit_details);
+                        if let Some(ops) =
+                            ui::edit_details(body, &mut self.edit_details, &mut self.project, &mut self.history, &mut self.sel, &details_opts)
+                        {
+                            details_edit = Some(ops);
+                        }
+                    }
+                    Panel::ProjectNotes => ui::project_notes(body, &mut self.project),
+                    Panel::VideoScopes => {
+                        // The scopes measure the Video Preview's frame: the engine makes frames while they need them.
+                        self.preview.visible |= !self.playing || self.prefs.scopes.while_playing;
+                        scopes_prefs |= ui::scopes_toolbar(bar, &mut self.scopes, &mut self.prefs.scopes);
+                        let split = self.preview_view.split_snapshot();
+                        // R21c: the scopes read the frame's pixels (a frame the GPU composed is read back once).
+                        let frame = self.preview.image.as_ref().map(|p| p.image());
+                        scopes_prefs |= ui::draw_scopes(body, &mut self.scopes, &mut self.prefs.scopes, frame.as_ref(), split, self.playing);
+                    }
+                    Panel::LoudnessMeters => ui::loudness_meters(body, &mut self.loudness, &self.audio.loud, &self.prefs.loudness),
+                    Panel::PluginManager => {
+                        let a = ui::plugin_manager_toolbar(bar, &mut self.plugin_mgr, &mut self.prefs.ofx);
+                        let b = ui::plugin_manager(body, &mut self.plugin_mgr, &mut self.prefs.ofx);
+                        plugin_rescan |= a.rescan || b.rescan;
+                        ofx_changed |= a.prefs_changed || b.prefs_changed;
+                    }
                 }
             };
             self.dock.show(ui, a.dock, &mut content);
@@ -1155,7 +1224,13 @@ impl eframe::App for MeridianApp {
                 },
             );
             // Last, so hovered-command hints from every bar this frame are shown.
-            let msg = self.message.clone().or_else(crate::engine::ram_status_text).or_else(|| self.audio.status()).or_else(|| self.preview.error.clone()).or_else(|| self.autosave.error());
+            let msg = self
+                .message
+                .clone()
+                .or_else(crate::engine::ram_status_text)
+                .or_else(|| self.audio.status())
+                .or_else(|| self.preview.error.clone())
+                .or_else(|| self.autosave.error());
             // A render's progress first, then the video proxies'.
             let (rendering, proxies) = (self.queue.status(), self.proxies.status());
             let syncing = self.syncing.as_ref().map(|s| format!("Synchronizing audio: {:.0}%", s.job.progress() * 100.0));
@@ -1251,7 +1326,14 @@ impl eframe::App for MeridianApp {
                 self.history.push(before);
             }
             // R10b: a placed audio event whose media has more than one audio stream says so, and how to add the rest.
-            let streams = placed.ids.iter().filter_map(|id| self.project.timeline.audio_tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == *id)).filter_map(|c| crate::edit::media_of(&self.project, c)).map(|m| m.audio_streams).max().unwrap_or(0);
+            let streams = placed
+                .ids
+                .iter()
+                .filter_map(|id| self.project.timeline.audio_tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == *id))
+                .filter_map(|c| crate::edit::media_of(&self.project, c))
+                .map(|m| m.audio_streams)
+                .max()
+                .unwrap_or(0);
             if !placed.ids.is_empty() {
                 (self.sel.clips, self.sel.list_focus) = (placed.ids, false);
             }
@@ -1260,7 +1342,9 @@ impl eframe::App for MeridianApp {
             } else if placed.refused {
                 Some("Drop refused: the track is locked".to_string())
             } else {
-                (streams > 1).then(|| format!("The media has {streams} audio streams: Event › Stream › Add All Streams as Tracks puts each one on a track of its own"))
+                (streams > 1).then(|| {
+                    format!("The media has {streams} audio streams: Event › Stream › Add All Streams as Tracks puts each one on a track of its own")
+                })
             };
         }
         // Not during a drag either: its undo step was cloned at its start, without this media (it waits queued).
@@ -1309,7 +1393,13 @@ impl eframe::App for MeridianApp {
         }
         if self.rel.autosave {
             let parents: Vec<&Project> = self.parents.iter().map(|p| &p.project).collect();
-            if let Some(after) = self.autosave.tick(ctx.input(|i| i.time), &self.project, &parents, self.prefs.autosave_minutes(), self.prefs.autosave_keep.clamp(1, 20)) {
+            if let Some(after) = self.autosave.tick(
+                ctx.input(|i| i.time),
+                &self.project,
+                &parents,
+                self.prefs.autosave_minutes(),
+                self.prefs.autosave_keep.clamp(1, 20),
+            ) {
                 ctx.request_repaint_after(after);
             }
         }

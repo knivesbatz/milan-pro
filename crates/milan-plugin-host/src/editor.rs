@@ -40,7 +40,24 @@ struct Win {
     shared: Arc<Mutex<Shared>>,
 }
 
-const CLASS: &[u16] = &[b'M' as u16, b'i' as u16, b'l' as u16, b'a' as u16, b'n' as u16, b'P' as u16, b'l' as u16, b'u' as u16, b'g' as u16, b'E' as u16, b'd' as u16, b'i' as u16, b't' as u16, b'o' as u16, b'r' as u16, 0];
+const CLASS: &[u16] = &[
+    b'M' as u16,
+    b'i' as u16,
+    b'l' as u16,
+    b'a' as u16,
+    b'n' as u16,
+    b'P' as u16,
+    b'l' as u16,
+    b'u' as u16,
+    b'g' as u16,
+    b'E' as u16,
+    b'd' as u16,
+    b'i' as u16,
+    b't' as u16,
+    b'o' as u16,
+    b'r' as u16,
+    0,
+];
 /// Asked to close from the host's request thread.
 const WM_HOST_CLOSE: u32 = WM_APP + 1;
 
@@ -94,7 +111,16 @@ impl Editor {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(view: Box<dyn View>, title: &str, x: i32, y: i32, offscreen: bool, shared: Arc<Mutex<Shared>>, thread_id: Arc<AtomicU32>, ready: std::sync::mpsc::Sender<Result<(), String>>) {
+fn run(
+    view: Box<dyn View>,
+    title: &str,
+    x: i32,
+    y: i32,
+    offscreen: bool,
+    shared: Arc<Mutex<Shared>>,
+    thread_id: Arc<AtomicU32>,
+    ready: std::sync::mpsc::Sender<Result<(), String>>,
+) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     // SAFETY: plain Win32 calls on this thread; the window's user data points at a Box this function owns until the
@@ -102,13 +128,41 @@ fn run(view: Box<dyn View>, title: &str, x: i32, y: i32, offscreen: bool, shared
     unsafe {
         thread_id.store(GetCurrentThreadId(), Ordering::Release);
         let hinst = GetModuleHandleW(std::ptr::null());
-        let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), cbClsExtra: 0, cbWndExtra: 0, hInstance: hinst, hIcon: std::ptr::null_mut(), hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW), hbrBackground: (COLOR_WINDOW + 1) as usize as _, lpszMenuName: std::ptr::null(), lpszClassName: CLASS.as_ptr() };
+        let wc = WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: std::ptr::null_mut(),
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            hbrBackground: (COLOR_WINDOW + 1) as usize as _,
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: CLASS.as_ptr(),
+        };
         RegisterClassW(&wc); // fails harmlessly when registered already
         let mut win = Box::new(Win { view, shared: shared.clone() });
         let wtitle: Vec<u16> = title.encode_utf16().chain([0]).collect();
-        let (ex, style) = if offscreen { (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN) } else { (WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN) };
+        let (ex, style) = if offscreen {
+            (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN)
+        } else {
+            (WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN)
+        };
         let (px, py) = if offscreen { (-20000, -20000) } else { (x, y) };
-        let hwnd = CreateWindowExW(ex, CLASS.as_ptr(), wtitle.as_ptr(), style, px, py, 400, 300, std::ptr::null_mut(), std::ptr::null_mut(), hinst, std::ptr::null());
+        let hwnd = CreateWindowExW(
+            ex,
+            CLASS.as_ptr(),
+            wtitle.as_ptr(),
+            style,
+            px,
+            py,
+            400,
+            300,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        );
         if hwnd.is_null() {
             let _ = ready.send(Err(format!("cannot make the editor window: {}", std::io::Error::last_os_error())));
             return;

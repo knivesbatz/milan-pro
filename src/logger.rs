@@ -68,7 +68,16 @@ pub fn init(dir: Option<PathBuf>, level: LevelFilter) {
 
 pub fn init_with(dir: Option<PathBuf>, level: LevelFilter, max_bytes: u64, max_files: usize) {
     let logger = LOGGER.get_or_init(|| FileLogger {
-        inner: Mutex::new(Inner { dir: None, file: None, date: String::new(), written: 0, max_bytes, max_files, ring: VecDeque::with_capacity(RING), stderr: cfg!(debug_assertions) }),
+        inner: Mutex::new(Inner {
+            dir: None,
+            file: None,
+            date: String::new(),
+            written: 0,
+            max_bytes,
+            max_files,
+            ring: VecDeque::with_capacity(RING),
+            stderr: cfg!(debug_assertions),
+        }),
         level: AtomicUsize::new(0),
     });
     {
@@ -123,7 +132,13 @@ pub fn set_privacy(on: bool) {
 fn project_summary() -> String {
     let p = PROJECT.lock().unwrap_or_else(|e| e.into_inner());
     match &*p {
-        Some((full, bare)) => if PRIVACY.load(Ordering::Relaxed) != 0 { bare.clone() } else { full.clone() },
+        Some((full, bare)) => {
+            if PRIVACY.load(Ordering::Relaxed) != 0 {
+                bare.clone()
+            } else {
+                full.clone()
+            }
+        }
         None => "(no project)".into(),
     }
 }
@@ -319,7 +334,10 @@ unsafe extern "system" fn exception_filter(ep: *const windows_sys::Win32::System
     if let Some(dir) = CRASH_DIR.get().and_then(|d| d.clone()) {
         // SAFETY: as above.
         let dump = unsafe { write_minidump(&dir, ep) };
-        let what = format!("Unhandled exception 0x{code:08X} at 0x{at:016X}\nMinidump: {}", dump.as_deref().map_or("(not written)".to_string(), |p| p.display().to_string()));
+        let what = format!(
+            "Unhandled exception 0x{code:08X} at 0x{at:016X}\nMinidump: {}",
+            dump.as_deref().map_or("(not written)".to_string(), |p| p.display().to_string())
+        );
         let _ = write_crash_report(&dir, &what, "(see the minidump)");
     }
     1 // EXCEPTION_EXECUTE_HANDLER: the process ends
@@ -329,7 +347,9 @@ unsafe extern "system" fn exception_filter(ep: *const windows_sys::Win32::System
 #[cfg(windows)]
 unsafe fn write_minidump(dir: &Path, ep: *const windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> Option<PathBuf> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::System::Diagnostics::Debug::{MINIDUMP_EXCEPTION_INFORMATION, MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithThreadInfo, MiniDumpWriteDump};
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        MINIDUMP_EXCEPTION_INFORMATION, MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithThreadInfo, MiniDumpWriteDump,
+    };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId};
     std::fs::create_dir_all(dir).ok()?;
     let path = dir.join(format!("crash-{}.dmp", file_stamp(SystemTime::now())));
@@ -337,7 +357,15 @@ unsafe fn write_minidump(dir: &Path, ep: *const windows_sys::Win32::System::Diag
     // SAFETY: the handles are this process's own; `ep` is the live exception for this call.
     let ok = unsafe {
         let info = MINIDUMP_EXCEPTION_INFORMATION { ThreadId: GetCurrentThreadId(), ExceptionPointers: ep as *mut _, ClientPointers: 0 };
-        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file.as_raw_handle() as _, MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo, &info, std::ptr::null(), std::ptr::null()) != 0
+        MiniDumpWriteDump(
+            GetCurrentProcess(),
+            GetCurrentProcessId(),
+            file.as_raw_handle() as _,
+            MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo,
+            &info,
+            std::ptr::null(),
+            std::ptr::null(),
+        ) != 0
     };
     drop(file);
     if ok {
@@ -359,7 +387,8 @@ pub fn local_offset_minutes() -> i64 {
         let (mut local, mut utc): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
         GetSystemTime(&mut utc);
         GetLocalTime(&mut local);
-        let minutes = |t: &SYSTEMTIME| days_from_civil(t.wYear as i64, t.wMonth as u32, t.wDay as u32) * 1440 + i64::from(t.wHour) * 60 + i64::from(t.wMinute);
+        let minutes =
+            |t: &SYSTEMTIME| days_from_civil(t.wYear as i64, t.wMonth as u32, t.wDay as u32) * 1440 + i64::from(t.wHour) * 60 + i64::from(t.wMinute);
         minutes(&local) - minutes(&utc)
     }
     #[cfg(not(windows))]
@@ -483,7 +512,14 @@ mod tests {
         set_privacy(true);
         let p = write_crash_report(&dir, "Panic: boom", "bt").unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
-        assert!(text.contains(VERSION) && text.contains("Panic: boom") && text.contains("Project: 3 events") && !text.contains("C:/x") && text.contains("rotation-test line 599"), "{text}");
+        assert!(
+            text.contains(VERSION)
+                && text.contains("Panic: boom")
+                && text.contains("Project: 3 events")
+                && !text.contains("C:/x")
+                && text.contains("rotation-test line 599"),
+            "{text}"
+        );
         set_privacy(false);
         let p2 = write_crash_report(&dir, "Panic: again", "bt").unwrap();
         assert!(std::fs::read_to_string(&p2).unwrap().contains("Project: Show.mnle at C:/x"));
@@ -519,7 +555,14 @@ mod tests {
         let reports = crash_reports(&dir.join("crashes"));
         assert_eq!(reports.len(), 1, "{reports:?}\n{}", String::from_utf8_lossy(&out.stderr));
         let text = std::fs::read_to_string(&reports[0]).unwrap();
-        assert!(text.contains("crash test panic") && text.contains(VERSION) && text.contains("the line before the crash") && text.contains("Project: P") && text.contains("Backtrace"), "{text}");
+        assert!(
+            text.contains("crash test panic")
+                && text.contains(VERSION)
+                && text.contains("the line before the crash")
+                && text.contains("Project: P")
+                && text.contains("Backtrace"),
+            "{text}"
+        );
         assert!(!log_files(&dir.join("logs")).is_empty(), "the log file was written too");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -543,7 +586,8 @@ mod tests {
         walk(Path::new(env!("CARGO_MANIFEST_DIR")).join("crates").as_path(), &mut files);
         assert!(files.len() > 50);
         let needle = concat!("eprint", "ln!");
-        let hits: Vec<String> = files.iter().filter(|f| std::fs::read_to_string(f).unwrap_or_default().contains(needle)).map(|f| f.display().to_string()).collect();
+        let hits: Vec<String> =
+            files.iter().filter(|f| std::fs::read_to_string(f).unwrap_or_default().contains(needle)).map(|f| f.display().to_string()).collect();
         assert!(hits.is_empty(), "{needle} in {hits:?}");
     }
 }

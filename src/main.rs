@@ -84,11 +84,7 @@ fn main() -> eframe::Result<()> {
     {
         options.renderer = eframe::Renderer::Glow;
     }
-    eframe::run_native(
-        "Milan Pro",
-        options,
-        Box::new(|cc| Ok(Box::new(app::MeridianApp::new(cc, launch)))),
-    )
+    eframe::run_native("Milan Pro", options, Box::new(|cc| Ok(Box::new(app::MeridianApp::new(cc, launch)))))
 }
 
 /// R50: egui's repaint request as the `Repaint` the engine's threads call.

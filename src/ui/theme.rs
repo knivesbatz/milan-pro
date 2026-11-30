@@ -725,16 +725,7 @@ impl Theme {
             neutral_well: hex(0x1C1C1E),
 
             // Vegas 6 event pastels [I]: steel blue, rose, sage, sand, lavender, teal, clay, blue-grey.
-            track_colors: [
-                hex(0x6E8EC8),
-                hex(0xC86E6E),
-                hex(0x78B478),
-                hex(0xC8B46E),
-                hex(0x9678C8),
-                hex(0x6EB4B4),
-                hex(0xC8966E),
-                hex(0x8CA0B4),
-            ],
+            track_colors: [hex(0x6E8EC8), hex(0xC86E6E), hex(0x78B478), hex(0xC8B46E), hex(0x9678C8), hex(0x6EB4B4), hex(0xC8966E), hex(0x8CA0B4)],
             metal,
         }
     }
@@ -798,7 +789,12 @@ impl Theme {
         t.gloss_lit = Gloss { top: hex(0x2A609F), upper: hex(0x22568F), line: hex(0x1A477C), low: hex(0x163E6E), bounce: hex(0x1B4578) };
         t.gloss_pressed = Gloss { top: hex(0x222428), upper: hex(0x2A2D32), line: hex(0x33363C), low: hex(0x3E424A), bounce: hex(0x383C43) };
         t.gloss_knob = Gloss { top: hex(0xF0F2F5), upper: hex(0xCDD1D7), line: hex(0xA3A9B2), low: hex(0x7E848D), bounce: hex(0x8E949D) };
-        t.bevel = Bevel { lip: hex(0xFFFFFF).gamma_multiply(0.28), lip_soft: hex(0xFFFFFF).gamma_multiply(0.10), soften: hex(0x3A3E45), field_edge: hex(0x7A818C) };
+        t.bevel = Bevel {
+            lip: hex(0xFFFFFF).gamma_multiply(0.28),
+            lip_soft: hex(0xFFFFFF).gamma_multiply(0.10),
+            soften: hex(0x3A3E45),
+            field_edge: hex(0x7A818C),
+        };
         t.kind = ThemeKind::Dark;
         let metal = Metal {
             hi: silver.s1,

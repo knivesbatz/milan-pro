@@ -198,7 +198,10 @@ mod tests {
         x.close("d");
         x.close("a");
         let el = parse(&x.out).unwrap();
-        assert_eq!((el.name.as_str(), el.attr("k"), el.text_of("b"), el.child("c").and_then(|c| c.attr("n"))), ("a", Some("v&w"), Some("1 < 2"), Some("\"q\"")));
+        assert_eq!(
+            (el.name.as_str(), el.attr("k"), el.text_of("b"), el.child("c").and_then(|c| c.attr("n"))),
+            ("a", Some("v&w"), Some("1 < 2"), Some("\"q\""))
+        );
         assert_eq!(el.children.len(), 3);
         assert!(el.child("d").unwrap().children.is_empty());
         let nested = parse("<r><x><y>t</y></x><x/><![CDATA[raw <ok>]]></r>").unwrap();

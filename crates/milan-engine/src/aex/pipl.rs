@@ -87,7 +87,8 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn take(&mut self, n: usize) -> Result<&[u8], String> {
-        let end = self.at.checked_add(n).filter(|&e| e <= self.b.len()).ok_or_else(|| format!("the PiPL ends early (needs {n} bytes at {})", self.at))?;
+        let end =
+            self.at.checked_add(n).filter(|&e| e <= self.b.len()).ok_or_else(|| format!("the PiPL ends early (needs {n} bytes at {})", self.at))?;
         let s = &self.b[self.at..end];
         self.at = end;
         Ok(s)
@@ -139,7 +140,10 @@ pub fn parse(bytes: &[u8]) -> Result<Pipl, String> {
 /// A string property: a length-prefixed (Pascal) string when the data is one (length byte, the text, zero padding),
 /// else a NUL-terminated one. Lossy UTF-8; Windows-1252 text outside ASCII is rare in these names.
 fn text(data: &[u8]) -> String {
-    let pascal = data.first().map(|&n| n as usize).filter(|&n| n > 0 && n < data.len() && !data[1..1 + n].contains(&0) && data[1 + n..].iter().all(|&b| b == 0) && data.len() - 1 - n < 4);
+    let pascal = data
+        .first()
+        .map(|&n| n as usize)
+        .filter(|&n| n > 0 && n < data.len() && !data[1..1 + n].contains(&0) && data[1 + n..].iter().all(|&b| b == 0) && data.len() - 1 - n < 4);
     let s = match pascal {
         Some(n) => &data[1..1 + n],
         None => data.split(|&b| b == 0).next().unwrap_or_default(),
@@ -242,7 +246,9 @@ fn u16_at(b: &[u8], at: usize) -> Result<u16, String> {
 }
 
 fn u32_at(b: &[u8], at: usize) -> Result<u32, String> {
-    b.get(at..at.checked_add(4).ok_or("offset overflow")?).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).ok_or_else(|| format!("the file ends at {at}"))
+    b.get(at..at.checked_add(4).ok_or("offset overflow")?)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+        .ok_or_else(|| format!("the file ends at {at}"))
 }
 
 /// A PE file's machine type and its sections (virtual address, virtual size, file offset, file size), and the
@@ -364,7 +370,8 @@ pub fn resources(b: &[u8], type_name: &str) -> Result<Vec<(String, Vec<u8>)>, St
 /// The effects of a plug-in file: its machine type and each PiPL's effect (or why that PiPL could not be read).
 pub fn effects_of(bytes: &[u8]) -> Result<(u16, Vec<Result<Effect, String>>), String> {
     let m = machine(bytes)?;
-    let v = resources(bytes, "PIPL")?.into_iter().map(|(name, data)| parse(&data).map(|p| p.effect()).map_err(|e| format!("PiPL {name}: {e}"))).collect();
+    let v =
+        resources(bytes, "PIPL")?.into_iter().map(|(name, data)| parse(&data).map(|p| p.effect()).map_err(|e| format!("PiPL {name}: {e}"))).collect();
     Ok((m, v))
 }
 

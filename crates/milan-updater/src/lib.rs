@@ -192,10 +192,13 @@ pub fn parse_sha_file(s: &str) -> Option<String> {
 /// bytes of the `.sha256` file first; without one, the file is taken as it is.
 pub fn verified_hash(key: Option<&str>, sha_text: &str, sig: Option<&str>) -> Result<String, String> {
     if let Some(key) = key {
-        let pk = minisign_verify::PublicKey::from_base64(key).map_err(|e| format!("This build's update signing key is not valid ({e}); the update was refused."))?;
+        let pk = minisign_verify::PublicKey::from_base64(key)
+            .map_err(|e| format!("This build's update signing key is not valid ({e}); the update was refused."))?;
         let sig = sig.ok_or("The release has no minisign signature for its checksum, so the update was refused.")?;
-        let sig = minisign_verify::Signature::decode(sig).map_err(|e| format!("The release's minisign signature is not valid ({e}); the update was refused."))?;
-        pk.verify(sha_text.as_bytes(), &sig, false).map_err(|_| "The release's checksum does not match its minisign signature, so the update was refused.".to_string())?;
+        let sig = minisign_verify::Signature::decode(sig)
+            .map_err(|e| format!("The release's minisign signature is not valid ({e}); the update was refused."))?;
+        pk.verify(sha_text.as_bytes(), &sig, false)
+            .map_err(|_| "The release's checksum does not match its minisign signature, so the update was refused.".to_string())?;
     }
     parse_sha_file(sha_text).ok_or_else(|| "The update's .sha256 file is not valid.".into())
 }
@@ -389,7 +392,9 @@ fn expected_hash(rel: &Release, agent: &ureq::Agent, local: bool, key: Option<&s
     let fetch = |url: &str| get(agent, url, local, download_failed)?.body_mut().read_to_string().map_err(download_failed);
     if key.is_some() {
         let Some(sha_url) = &rel.sha_url else { return Err("The release has no .sha256 checksum file, so the update was refused.".into()) };
-        let Some(sig_url) = &rel.sig_url else { return Err("The release has no minisign signature for its checksum, so the update was refused.".into()) };
+        let Some(sig_url) = &rel.sig_url else {
+            return Err("The release has no minisign signature for its checksum, so the update was refused.".into());
+        };
         let (sha, sig) = (fetch(sha_url)?, fetch(sig_url)?);
         return verified_hash(key, &sha, Some(&sig));
     }
@@ -402,7 +407,14 @@ fn expected_hash(rel: &Release, agent: &ureq::Agent, local: bool, key: Option<&s
 
 /// Download and verify `rel`'s installer into `dir`; the file only gets its real name once its hash matches.
 /// Returns the installer and its verified hash.
-fn download(rel: &Release, dir: &Path, local: bool, cancel: &AtomicBool, progress: impl Fn(u64), key: Option<&str>) -> Result<(PathBuf, String), String> {
+fn download(
+    rel: &Release,
+    dir: &Path,
+    local: bool,
+    cancel: &AtomicBool,
+    progress: impl Fn(u64),
+    key: Option<&str>,
+) -> Result<(PathBuf, String), String> {
     let agent = agent(local);
     let expected = expected_hash(rel, &agent, local, key)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
@@ -469,7 +481,9 @@ fn keep_current(prev: &Path, api: &str, local: bool, key: Option<&str>, cancel: 
     }
     let agent = agent(local);
     let json = get(&agent, api, local, download_failed)?.body_mut().read_to_string().map_err(download_failed)?;
-    let rel = parse_releases(&json, "0.0.0", Channel::Preview)?.filter(|r| r.version == CURRENT).ok_or(format!("the release of Milan Pro {CURRENT} was not found"))?;
+    let rel = parse_releases(&json, "0.0.0", Channel::Preview)?
+        .filter(|r| r.version == CURRENT)
+        .ok_or(format!("the release of Milan Pro {CURRENT} was not found"))?;
     std::fs::create_dir_all(prev).map_err(|e| e.to_string())?;
     let (exe, sha) = download(&rel, prev, local, cancel, |_| {}, key)?;
     std::fs::write(prev.join(format!("{}.sha256", rel.name)), format!("{sha}  {}\n", rel.name)).map_err(|e| e.to_string())?;
@@ -661,10 +675,17 @@ impl Updater {
         self.spawn(ctx, move |tx| {
             let dir = update_dir();
             clean_downloads(&dir, CURRENT);
-            let r = download(&rel, &dir, local, &cancel, |n| {
-                let _ = tx.send(Msg::Progress(n));
-                repaint.request_repaint();
-            }, signing_key());
+            let r = download(
+                &rel,
+                &dir,
+                local,
+                &cancel,
+                |n| {
+                    let _ = tx.send(Msg::Progress(n));
+                    repaint.request_repaint();
+                },
+                signing_key(),
+            );
             if r.is_ok() {
                 if let Some(prev) = keep {
                     if let Err(e) = keep_current(&prev, &api, local, signing_key(), &cancel) {
@@ -802,7 +823,10 @@ mod tests {
         let stable = parse_releases(&list, "0.9.0", Channel::Stable).unwrap().unwrap();
         assert_eq!((stable.version.as_str(), stable.prerelease), ("0.10.0", false));
         let preview = parse_releases(&list, "0.9.0", Channel::Preview).unwrap().unwrap();
-        assert_eq!((preview.version.as_str(), preview.name.as_str(), preview.prerelease), ("0.11.0-beta.1", "MilanPro-0.11.0-beta.1-Setup.exe", true));
+        assert_eq!(
+            (preview.version.as_str(), preview.name.as_str(), preview.prerelease),
+            ("0.11.0-beta.1", "MilanPro-0.11.0-beta.1-Setup.exe", true)
+        );
         // On the beta already, Preview waits for something newer; Stable still offers nothing below it.
         assert_eq!(parse_releases(&list, "0.11.0-beta.1", Channel::Preview), Ok(None));
         assert_eq!(parse_releases(&list, "0.11.0-beta.1", Channel::Stable), Ok(None));
@@ -845,7 +869,17 @@ mod tests {
         assert!(verified_hash(Some(TEST_KEY), "tesT", Some(TEST_SIG)).unwrap_err().contains("does not match"));
         assert!(verified_hash(Some("not a key"), &sha, Some(TEST_SIG)).unwrap_err().contains("signing key is not valid"));
         // The release's assets must include the signature when a key is configured: refused before any download.
-        let rel = Release { version: "0.10.0".into(), notes: String::new(), name: "MilanPro-0.10.0-Setup.exe".into(), url: "https://github.com/a/b/x.exe".into(), size: 1, digest: Some(h.into()), sha_url: Some("https://github.com/a/b/x.sha256".into()), sig_url: None, prerelease: false };
+        let rel = Release {
+            version: "0.10.0".into(),
+            notes: String::new(),
+            name: "MilanPro-0.10.0-Setup.exe".into(),
+            url: "https://github.com/a/b/x.exe".into(),
+            size: 1,
+            digest: Some(h.into()),
+            sha_url: Some("https://github.com/a/b/x.sha256".into()),
+            sig_url: None,
+            prerelease: false,
+        };
         let dir = std::env::temp_dir().join(format!("milan-sig-test-{}", std::process::id()));
         let err = download(&rel, &dir, false, &AtomicBool::new(false), |_| {}, Some(TEST_KEY)).unwrap_err();
         assert!(err.contains("no minisign signature"), "{err}");
@@ -944,8 +978,21 @@ mod tests {
     fn clean_downloads_removes_old_installers_and_parts() {
         let dir = std::env::temp_dir().join(format!("milan-clean-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let removed = ["MilanPro-0.2.9-Setup.exe", "MilanPro-0.3.0-Setup.exe", "MilanPro-0.4.0-Setup.exe.12-34.part", "x.part", "MilanPro-0.3.0-rc.1-Setup.exe"];
-        let kept = ["MilanPro-0.3.1-Setup.exe", "MilanPro-1.0.0-Setup.exe", "MilanPro-0.1-Setup.exe", "notes.txt", "MilanPro-0.2.0-Setup.exe.sha256", "MilanPro-0.4.0-beta.1-Setup.exe"];
+        let removed = [
+            "MilanPro-0.2.9-Setup.exe",
+            "MilanPro-0.3.0-Setup.exe",
+            "MilanPro-0.4.0-Setup.exe.12-34.part",
+            "x.part",
+            "MilanPro-0.3.0-rc.1-Setup.exe",
+        ];
+        let kept = [
+            "MilanPro-0.3.1-Setup.exe",
+            "MilanPro-1.0.0-Setup.exe",
+            "MilanPro-0.1-Setup.exe",
+            "notes.txt",
+            "MilanPro-0.2.0-Setup.exe.sha256",
+            "MilanPro-0.4.0-beta.1-Setup.exe",
+        ];
         for n in removed.iter().chain(&kept) {
             std::fs::write(dir.join(n), b"x").unwrap();
         }

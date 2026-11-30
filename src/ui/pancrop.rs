@@ -101,10 +101,17 @@ fn hit_point(path: &[[f32; 6]], src: Vec2, p: Pos2, tol: f32) -> Option<(usize, 
 impl PanCropWin {
     /// For video event `id`; None when it is gone or an audio event.
     pub fn open(project: &Project, id: &str) -> Option<Self> {
-        project
-            .find_clip(id)
-            .filter(|r| r.is_video)
-            .map(|_| Self { clip: id.to_string(), ws: Workspace::new(), kf: KfState::default(), gesture: false, backdrop: None, mask: false, path: 0, drag: None, menu_at: None })
+        project.find_clip(id).filter(|r| r.is_video).map(|_| Self {
+            clip: id.to_string(),
+            ws: Workspace::new(),
+            kf: KfState::default(),
+            gesture: false,
+            backdrop: None,
+            mask: false,
+            path: 0,
+            drag: None,
+            menu_at: None,
+        })
     }
 
     /// Draw the window and apply its edits. False once it is closed (× or the event is gone).
@@ -247,7 +254,8 @@ impl PanCropWin {
                 let tol = 6.0 / self.ws.zoom();
                 let norm = |q: Pos2| [q.x / src.x, q.y / src.y];
                 // A click is seen on release, when there is no press origin any more.
-                let press = if resp.clicked() { resp.interact_pointer_pos() } else { ui.input(|i| i.pointer.press_origin()) }.and_then(|o| self.ws.to_px(ws_r, o));
+                let press = if resp.clicked() { resp.interact_pointer_pos() } else { ui.input(|i| i.pointer.press_origin()) }
+                    .and_then(|o| self.ws.to_px(ws_r, o));
                 let now = resp.interact_pointer_pos().and_then(|s| self.ws.to_px(ws_r, s));
                 let ctrl = ui.input(|i| i.modifiers.command);
                 if resp.drag_started_by(PointerButton::Primary) || resp.clicked() {

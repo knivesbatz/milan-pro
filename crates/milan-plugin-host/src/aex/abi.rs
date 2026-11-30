@@ -573,9 +573,11 @@ pub struct HandleSuite1 {
 #[repr(C)]
 pub struct Iterate8Suite1 {
     pub iterate: unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
-    pub iterate_origin: unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
+    pub iterate_origin:
+        unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
     pub iterate_lut: unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *mut u8, *mut u8, *mut u8, *mut u8, *mut World) -> Err,
-    pub iterate_origin_non_clip_src: unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
+    pub iterate_origin_non_clip_src:
+        unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
     pub iterate_generic: unsafe extern "C" fn(i32, *mut c_void, Option<GenericFn>) -> Err,
 }
 
@@ -694,7 +696,8 @@ pub struct UtilCallbacks {
     pub premultiply_color: unsafe extern "C" fn(ProgPtr, *mut World, *const Pixel, i32, *mut World) -> Err,
     pub new_world: unsafe extern "C" fn(ProgPtr, i32, i32, i32, *mut World) -> Err,
     pub dispose_world: unsafe extern "C" fn(ProgPtr, *mut World) -> Err,
-    pub iterate_origin: unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
+    pub iterate_origin:
+        unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
     pub iterate_lut: unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *mut u8, *mut u8, *mut u8, *mut u8, *mut World) -> Err,
     pub transfer_rect: *const c_void,
     pub transform_world: *const c_void,
@@ -709,7 +712,8 @@ pub struct UtilCallbacks {
     pub color_cb: [*const c_void; 8],
     pub get_platform_data: *const c_void,
     pub host_get_handle_size: unsafe extern "C" fn(Handle) -> u64,
-    pub iterate_origin_non_clip_src: unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
+    pub iterate_origin_non_clip_src:
+        unsafe extern "C" fn(*mut InData, i32, i32, *mut World, *const Rect, *const Point, *mut c_void, Option<PixelFn8>, *mut World) -> Err,
     pub iterate_generic: unsafe extern "C" fn(i32, *mut c_void, Option<GenericFn>) -> Err,
     pub host_resize_handle: unsafe extern "C" fn(u64, *mut Handle) -> Err,
     pub subpixel_sample16: *const c_void,

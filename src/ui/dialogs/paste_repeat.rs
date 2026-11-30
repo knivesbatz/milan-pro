@@ -26,7 +26,9 @@ impl PasteRepeat {
                 widgets::radio_value(ui, &mut self.even, true, "Even spacing");
             });
             let even = self.even;
-            super::row(ui, "Paste every:", 160.0, even, |ui| widgets::edit_enabled(ui, even, TextEdit::singleline(&mut self.every).desired_width(120.0)));
+            super::row(ui, "Paste every:", 160.0, even, |ui| {
+                widgets::edit_enabled(ui, even, TextEdit::singleline(&mut self.every).desired_width(120.0))
+            });
             ui.add_space(8.0);
             super::button_row(ui, &[("OK", !even || valid(&self.every)), ("Cancel", true)])
         });

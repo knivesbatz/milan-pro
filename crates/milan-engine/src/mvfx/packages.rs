@@ -11,7 +11,34 @@ use crate::project::Fx;
 
 /// Words no plug-in, preset or package name may carry: artists, directors, labels and trademarks.
 #[cfg(test)]
-pub const BANNED: &[&str] = &["vegas", "sony", "magix", "hype w", "meyers", "kanye", "missy", "chemical", "black parade", "fall out", "paramore", "panic!", "lil ", "crank that", "heartbreak", "flashing lights", "g-unit", "dipset", "helena", "movie maker", "windows", "pro-mist", "tiffen", "premiere", "after effects", "final cut"];
+pub const BANNED: &[&str] = &[
+    "vegas",
+    "sony",
+    "magix",
+    "hype w",
+    "meyers",
+    "kanye",
+    "missy",
+    "chemical",
+    "black parade",
+    "fall out",
+    "paramore",
+    "panic!",
+    "lil ",
+    "crank that",
+    "heartbreak",
+    "flashing lights",
+    "g-unit",
+    "dipset",
+    "helena",
+    "movie maker",
+    "windows",
+    "pro-mist",
+    "tiffen",
+    "premiere",
+    "after effects",
+    "final cut",
+];
 
 /// One FX of a package: a plug-in and its values (as a user preset holds them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,21 +69,95 @@ struct Builtin {
 }
 
 const BUILTIN: &[Builtin] = &[
-    Builtin { name: "Emo Bleach 2005", desc: "Bleach bypass, fine grain and a vignette: the desaturated, crushed look of mid-decade emo videos", fx: &[("milan.fx.bleach_bypass", "Emo 2005 Bleach"), ("milan.fx.film_grain", "Subtle"), ("milan.fx.vignette", "Default")] },
-    Builtin { name: "Scene Kid Sepia", desc: "Warm sepia through a diffusion filter with grain", fx: &[("milan.fx.sepia", "Light"), ("milan.fx.soft_contrast", "Warm Vignette"), ("milan.fx.film_grain", "Subtle")] },
-    Builtin { name: "Pop-Punk Cross Process", desc: "Cross-processed colour, softened, with 16mm grain", fx: &[("milan.fx.cross_process", "Pop-Punk Cross Process"), ("milan.fx.soft_contrast", "Soft Moderate Contrast"), ("milan.fx.film_grain", "16mm")] },
-    Builtin { name: "Silver Smoke Mono", desc: "High-contrast black and white with flicker and a soft glow", fx: &[("milan.fx.black_white", "100% Black and White"), ("milan.fx.bleach_bypass", "Silver Retention"), ("milan.fx.film_effects", "Circa 1980"), ("milan.fx.glow", "White Soft Glow")] },
-    Builtin { name: "Super 8 Memory", desc: "Home-movie film: gate weave and dust, heavy grain, a light leak and a dark edge", fx: &[("milan.fx.film_effects", "Super 8 Memory"), ("milan.fx.film_grain", "Super 8"), ("milan.fx.light_leak", "Default"), ("milan.fx.vignette", "Strong")] },
-    Builtin { name: "Camcorder 2003", desc: "A consumer camcorder on tape, date stamp and all", fx: &[("milan.fx.vhs", "Camcorder 2003"), ("milan.fx.add_noise", "Default")] },
-    Builtin { name: "Webcam 2007", desc: "A bedroom webcam upload: blocky, noisy and choppy", fx: &[("milan.fx.webcam", "Webcam 2007"), ("milan.fx.stutter", "Step Print"), ("milan.fx.add_noise", "Default")] },
-    Builtin { name: "Datamosh 2009", desc: "Pictures smearing along the motion of the next, with glitches and split colour", fx: &[("milan.fx.datamosh", "Datamosh 2009"), ("milan.fx.glitch", "Light"), ("milan.fx.rgb_split", "Default")] },
-    Builtin { name: "Crunk Bling Glow", desc: "Saturated colour, a gold glow and star glints on every highlight", fx: &[("milan.fx.hsl", "Saturate"), ("milan.fx.glow", "Crunk Bling Glow"), ("milan.fx.starburst", "Bling")] },
-    Builtin { name: "Club Strobe", desc: "Strobing white flashes, an intense glow and a shake on the beat", fx: &[("milan.fx.camera_shake", "Beat Hit 120 BPM"), ("milan.fx.glow", "White Intense Glow"), ("milan.fx.strobe", "Club Strobe")] },
-    Builtin { name: "Fisheye Widescreen", desc: "A fisheye lens, saturated colour and 2.35 letterbox bars", fx: &[("milan.fx.spherize", "Fisheye"), ("milan.fx.hsl", "Saturate"), ("milan.fx.letterbox", "Default")] },
-    Builtin { name: "CRT Broadcast", desc: "Re-shot off a television: aperture grill, interlace and split colour", fx: &[("milan.fx.tv_simulator", "TV Look"), ("milan.fx.rgb_split", "Default")] },
-    Builtin { name: "R&B Soft Glow", desc: "Glamour diffusion: a soft, warm, glowing picture", fx: &[("milan.fx.soft_contrast", "R&B Soft Glow"), ("milan.fx.glow", "White Soft Glow")] },
-    Builtin { name: "Night Vision Hustle", desc: "Green night-vision with grain and a heavy vignette", fx: &[("milan.fx.night_vision", "Night Vision Hustle"), ("milan.fx.add_noise", "Grainy"), ("milan.fx.vignette", "Strong")] },
-    Builtin { name: "Step Print Smear", desc: "Step-printed motion that smears into itself", fx: &[("milan.fx.stutter", "Step Print"), ("milan.fx.echo", "Step Print Smear")] },
+    Builtin {
+        name: "Emo Bleach 2005",
+        desc: "Bleach bypass, fine grain and a vignette: the desaturated, crushed look of mid-decade emo videos",
+        fx: &[("milan.fx.bleach_bypass", "Emo 2005 Bleach"), ("milan.fx.film_grain", "Subtle"), ("milan.fx.vignette", "Default")],
+    },
+    Builtin {
+        name: "Scene Kid Sepia",
+        desc: "Warm sepia through a diffusion filter with grain",
+        fx: &[("milan.fx.sepia", "Light"), ("milan.fx.soft_contrast", "Warm Vignette"), ("milan.fx.film_grain", "Subtle")],
+    },
+    Builtin {
+        name: "Pop-Punk Cross Process",
+        desc: "Cross-processed colour, softened, with 16mm grain",
+        fx: &[
+            ("milan.fx.cross_process", "Pop-Punk Cross Process"),
+            ("milan.fx.soft_contrast", "Soft Moderate Contrast"),
+            ("milan.fx.film_grain", "16mm"),
+        ],
+    },
+    Builtin {
+        name: "Silver Smoke Mono",
+        desc: "High-contrast black and white with flicker and a soft glow",
+        fx: &[
+            ("milan.fx.black_white", "100% Black and White"),
+            ("milan.fx.bleach_bypass", "Silver Retention"),
+            ("milan.fx.film_effects", "Circa 1980"),
+            ("milan.fx.glow", "White Soft Glow"),
+        ],
+    },
+    Builtin {
+        name: "Super 8 Memory",
+        desc: "Home-movie film: gate weave and dust, heavy grain, a light leak and a dark edge",
+        fx: &[
+            ("milan.fx.film_effects", "Super 8 Memory"),
+            ("milan.fx.film_grain", "Super 8"),
+            ("milan.fx.light_leak", "Default"),
+            ("milan.fx.vignette", "Strong"),
+        ],
+    },
+    Builtin {
+        name: "Camcorder 2003",
+        desc: "A consumer camcorder on tape, date stamp and all",
+        fx: &[("milan.fx.vhs", "Camcorder 2003"), ("milan.fx.add_noise", "Default")],
+    },
+    Builtin {
+        name: "Webcam 2007",
+        desc: "A bedroom webcam upload: blocky, noisy and choppy",
+        fx: &[("milan.fx.webcam", "Webcam 2007"), ("milan.fx.stutter", "Step Print"), ("milan.fx.add_noise", "Default")],
+    },
+    Builtin {
+        name: "Datamosh 2009",
+        desc: "Pictures smearing along the motion of the next, with glitches and split colour",
+        fx: &[("milan.fx.datamosh", "Datamosh 2009"), ("milan.fx.glitch", "Light"), ("milan.fx.rgb_split", "Default")],
+    },
+    Builtin {
+        name: "Crunk Bling Glow",
+        desc: "Saturated colour, a gold glow and star glints on every highlight",
+        fx: &[("milan.fx.hsl", "Saturate"), ("milan.fx.glow", "Crunk Bling Glow"), ("milan.fx.starburst", "Bling")],
+    },
+    Builtin {
+        name: "Club Strobe",
+        desc: "Strobing white flashes, an intense glow and a shake on the beat",
+        fx: &[("milan.fx.camera_shake", "Beat Hit 120 BPM"), ("milan.fx.glow", "White Intense Glow"), ("milan.fx.strobe", "Club Strobe")],
+    },
+    Builtin {
+        name: "Fisheye Widescreen",
+        desc: "A fisheye lens, saturated colour and 2.35 letterbox bars",
+        fx: &[("milan.fx.spherize", "Fisheye"), ("milan.fx.hsl", "Saturate"), ("milan.fx.letterbox", "Default")],
+    },
+    Builtin {
+        name: "CRT Broadcast",
+        desc: "Re-shot off a television: aperture grill, interlace and split colour",
+        fx: &[("milan.fx.tv_simulator", "TV Look"), ("milan.fx.rgb_split", "Default")],
+    },
+    Builtin {
+        name: "R&B Soft Glow",
+        desc: "Glamour diffusion: a soft, warm, glowing picture",
+        fx: &[("milan.fx.soft_contrast", "R&B Soft Glow"), ("milan.fx.glow", "White Soft Glow")],
+    },
+    Builtin {
+        name: "Night Vision Hustle",
+        desc: "Green night-vision with grain and a heavy vignette",
+        fx: &[("milan.fx.night_vision", "Night Vision Hustle"), ("milan.fx.add_noise", "Grainy"), ("milan.fx.vignette", "Strong")],
+    },
+    Builtin {
+        name: "Step Print Smear",
+        desc: "Step-printed motion that smears into itself",
+        fx: &[("milan.fx.stutter", "Step Print"), ("milan.fx.echo", "Step Print Smear")],
+    },
 ];
 
 /// The built-in packages, resolved to values. A row naming a plug-in or preset this build lacks is left out (the
@@ -65,15 +166,18 @@ pub fn builtins() -> Vec<Package> {
     BUILTIN
         .iter()
         .filter_map(|b| {
-            let fx = b
-                .fx
-                .iter()
-                .map(|&(id, preset)| {
-                    let info = plugins::find(id)?;
-                    let pr = info.presets.iter().find(|p| p.name == preset)?;
-                    Some(PackageFx { plugin: id.into(), params: pr.vals.iter().map(|&(k, v)| (k.to_string(), v)).collect(), text: pr.text.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect() })
-                })
-                .collect::<Option<Vec<_>>>()?;
+            let fx =
+                b.fx.iter()
+                    .map(|&(id, preset)| {
+                        let info = plugins::find(id)?;
+                        let pr = info.presets.iter().find(|p| p.name == preset)?;
+                        Some(PackageFx {
+                            plugin: id.into(),
+                            params: pr.vals.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
+                            text: pr.text.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect(),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
             Some(Package { name: b.name.into(), desc: b.desc.into(), fx, builtin: true })
         })
         .collect()
@@ -88,13 +192,20 @@ pub fn all() -> Vec<Package> {
 
 /// The package's FX as new instances (fresh ids, single keys at 0); FX this build does not know stay, bypassed.
 pub fn instantiate(p: &Package) -> Vec<Fx> {
-    p.fx
-        .iter()
+    p.fx.iter()
         .map(|f| {
             let u = UserPreset { plugin: f.plugin.clone(), name: String::new(), params: f.params.clone(), text: f.text.clone() };
             match plugins::find(&f.plugin) {
                 Some(info) => plugins::new_user_fx(info, &u),
-                None => Fx { id: uuid::Uuid::new_v4().to_string(), plugin: f.plugin.clone(), enabled: false, blob: Default::default(), params: Default::default(), text: f.text.clone(), auto: Default::default() },
+                None => Fx {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    plugin: f.plugin.clone(),
+                    enabled: false,
+                    blob: Default::default(),
+                    params: Default::default(),
+                    text: f.text.clone(),
+                    auto: Default::default(),
+                },
             }
         })
         .collect()
@@ -222,7 +333,10 @@ mod tests {
         let file = dir.join("fx_packages.json");
         let _ = std::fs::remove_dir_all(&dir);
         let glow = find("milan.fx.glow").unwrap();
-        let mut chain = vec![new_fx(glow, glow.presets.iter().find(|p| p.name == "Crunk Bling Glow")), new_fx(find("milan.fx.gradient_map").unwrap(), find("milan.fx.gradient_map").unwrap().presets.get(1))];
+        let mut chain = vec![
+            new_fx(glow, glow.presets.iter().find(|p| p.name == "Crunk Bling Glow")),
+            new_fx(find("milan.fx.gradient_map").unwrap(), find("milan.fx.gradient_map").unwrap().presets.get(1)),
+        ];
         let mut off = new_fx(find("milan.fx.invert").unwrap(), None);
         off.enabled = false;
         chain.push(off);

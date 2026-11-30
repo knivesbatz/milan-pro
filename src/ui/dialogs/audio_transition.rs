@@ -5,7 +5,8 @@ use eframe::egui::*;
 use crate::ui::widgets;
 use crate::project::Curve;
 
-pub const CURVES: [(&str, Curve); 5] = [("Linear", Curve::Linear), ("Fast", Curve::Fast), ("Slow", Curve::Slow), ("Smooth", Curve::Smooth), ("Sharp", Curve::Sharp)];
+pub const CURVES: [(&str, Curve); 5] =
+    [("Linear", Curve::Linear), ("Fast", Curve::Fast), ("Slow", Curve::Slow), ("Smooth", Curve::Smooth), ("Sharp", Curve::Sharp)];
 
 pub struct AudioTransition {
     pub out: Curve,

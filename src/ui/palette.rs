@@ -135,7 +135,15 @@ pub fn items(st: &CmdState) -> Vec<Item> {
     }
     for (i, p) in st.recent.iter().enumerate() {
         let name = std::path::Path::new(p).file_name().map_or(p.clone(), |f| f.to_string_lossy().into_owned());
-        out.push(Item { label: name, group: "Recent project".into(), alias: p.clone(), shortcut: String::new(), action: Action::Run(OpenRecent(i)), enabled: true, why: String::new() });
+        out.push(Item {
+            label: name,
+            group: "Recent project".into(),
+            alias: p.clone(),
+            shortcut: String::new(),
+            action: Action::Run(OpenRecent(i)),
+            enabled: true,
+            why: String::new(),
+        });
     }
     out
 }
@@ -340,11 +348,19 @@ impl Palette {
                         let mut x = rect.min.x + 8.0;
                         let label = p.layout_no_wrap(it.label.clone(), font.clone(), ink);
                         let lw = label.size().x;
-                        p.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.max.y))).galley(pos2(x, rect.center().y - label.size().y * 0.5), label, ink);
+                        p.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.max.y))).galley(
+                            pos2(x, rect.center().y - label.size().y * 0.5),
+                            label,
+                            ink,
+                        );
                         x += lw + 10.0;
                         if !it.group.is_empty() && x < right - 20.0 {
                             let g = p.layout_no_wrap(it.group.clone(), t.font(t.font.ui - 1.0), dim);
-                            p.with_clip_rect(Rect::from_min_max(pos2(x, rect.min.y), pos2(right, rect.max.y))).galley(pos2(x, rect.center().y - g.size().y * 0.5), g, dim);
+                            p.with_clip_rect(Rect::from_min_max(pos2(x, rect.min.y), pos2(right, rect.max.y))).galley(
+                                pos2(x, rect.center().y - g.size().y * 0.5),
+                                g,
+                                dim,
+                            );
                         }
                         let resp = if it.enabled { resp } else { resp.on_hover_text(&it.why) };
                         if resp.clicked() {
@@ -361,11 +377,16 @@ impl Palette {
             widgets::lcd_well_edge(ui.painter(), well.response.rect);
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let shown = if order.len() == items.len() { format!("{} commands", items.len()) } else { format!("{} of {}", order.len(), items.len()) };
+                let shown =
+                    if order.len() == items.len() { format!("{} commands", items.len()) } else { format!("{} of {}", order.len(), items.len()) };
                 ui.label(RichText::new(shown).color(d.text_disabled));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let key = keymap::shortcut_text(Command::CommandPalette);
-                    let hint = if key.is_empty() { "Enter runs   ↑ ↓ pick   Esc closes".to_string() } else { format!("Enter runs   ↑ ↓ pick   Esc closes   {key} opens") };
+                    let hint = if key.is_empty() {
+                        "Enter runs   ↑ ↓ pick   Esc closes".to_string()
+                    } else {
+                        format!("Enter runs   ↑ ↓ pick   Esc closes   {key} opens")
+                    };
                     ui.label(RichText::new(hint).color(d.text_disabled));
                 });
             });
@@ -391,7 +412,13 @@ mod tests {
     use keymap::{Overrides, TABLE, bindings, conflicts, default_keys};
 
     fn state() -> CmdState {
-        CmdState { video_track_focus: true, any_tracks: true, recent: vec!["C:\\work\\Reel.mnle".into()], layouts: [Some("Grading".into()), None, None, None, None, None, None, None, None, None], ..Default::default() }
+        CmdState {
+            video_track_focus: true,
+            any_tracks: true,
+            recent: vec!["C:\\work\\Reel.mnle".into()],
+            layouts: [Some("Grading".into()), None, None, None, None, None, None, None, None, None],
+            ..Default::default()
+        }
     }
 
     /// "tm" puts Track Motion first; whole words and prefixes rank above scattered letters; a stale query matches nothing.
@@ -469,7 +496,10 @@ mod tests {
         });
         assert_eq!(got, None);
         assert!(pal.open);
-        let press = |k: Key| RawInput { events: vec![Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::NONE }], ..Default::default() };
+        let press = |k: Key| RawInput {
+            events: vec![Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::NONE }],
+            ..Default::default()
+        };
         let _ = ctx.run(press(Key::Enter), |ctx| {
             got = pal.show(ctx, &st);
         });

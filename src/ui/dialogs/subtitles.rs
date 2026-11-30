@@ -52,7 +52,14 @@ impl SubtitleImport {
             let (ok, ass) = match &self.subs {
                 Some(Ok(s)) => {
                     let (a, b) = (s.cues.first().map_or(0.0, |c| c.start), s.cues.iter().fold(0.0f64, |m, c| m.max(c.end)));
-                    ui.label(format!("{}: {} subtitles, {} to {}{}", s.format.name(), s.cues.len(), time(a), time(b), if s.styles.is_empty() { String::new() } else { format!(", {} styles", s.styles.len()) }));
+                    ui.label(format!(
+                        "{}: {} subtitles, {} to {}{}",
+                        s.format.name(),
+                        s.cues.len(),
+                        time(a),
+                        time(b),
+                        if s.styles.is_empty() { String::new() } else { format!(", {} styles", s.styles.len()) }
+                    ));
                     (true, s.format == Format::Ass)
                 }
                 Some(Err(e)) => {

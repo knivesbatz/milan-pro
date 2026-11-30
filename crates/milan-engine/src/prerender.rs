@@ -33,14 +33,30 @@ pub struct Entry {
 
 impl Default for Entry {
     fn default() -> Self {
-        Entry { file: PathBuf::new(), a: 0, b: 0, fps: 30.0, fps_str: "30".into(), w: 0, h: 0, hash: 0, template: String::new(), codec: String::new(), made: String::new() }
+        Entry {
+            file: PathBuf::new(),
+            a: 0,
+            b: 0,
+            fps: 30.0,
+            fps_str: "30".into(),
+            w: 0,
+            h: 0,
+            hash: 0,
+            template: String::new(),
+            codec: String::new(),
+            made: String::new(),
+        }
     }
 }
 
 impl Entry {
     /// Still what the plan would compose: same size, rate, no alpha, and every frame's key unchanged.
     pub fn valid(&self, vp: &VideoPlan) -> bool {
-        self.fps_str == vp.fps_str && (self.w, self.h) == (vp.w, vp.h) && !vp.alpha && self.b > self.a && plan::range_hash(vp, self.a, self.b) == self.hash
+        self.fps_str == vp.fps_str
+            && (self.w, self.h) == (vp.w, vp.h)
+            && !vp.alpha
+            && self.b > self.a
+            && plan::range_hash(vp, self.a, self.b) == self.hash
     }
 
     /// The file as the decoder pool reads it: frame `n - a` of the section is frame `n` of the project.
@@ -96,7 +112,8 @@ fn lock() -> std::sync::MutexGuard<'static, Reg> {
 
 /// `%LOCALAPPDATA%\MilanPro\prerender` (the temp folder without a profile).
 pub fn default_folder() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map_or_else(|| std::env::temp_dir().join("milan-prerender"), |l| PathBuf::from(l).join("MilanPro").join("prerender"))
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(|| std::env::temp_dir().join("milan-prerender"), |l| PathBuf::from(l).join("MilanPro").join("prerender"))
 }
 
 /// FNV-1a of `s`, lower-cased (Windows paths ignore case).
@@ -223,7 +240,16 @@ pub fn codec_name(enc: &str) -> String {
 /// The templates Selectively Prerender Video offers: video at the project's size, rate and field order, not an image
 /// sequence (the built-in ones and the user's, `mine`: Preferences' render templates).
 pub fn templates(mine: &[crate::render::Template]) -> Vec<crate::render::Template> {
-    crate::render::BUILTIN.iter().chain(mine).filter(|t| t.video.as_ref().is_some_and(|v| v.size.is_none() && v.fps.is_none() && v.field.is_none() && v.par.is_none()) && !t.sequence() && t.check().is_ok()).cloned().collect()
+    crate::render::BUILTIN
+        .iter()
+        .chain(mine)
+        .filter(|t| {
+            t.video.as_ref().is_some_and(|v| v.size.is_none() && v.fps.is_none() && v.field.is_none() && v.par.is_none())
+                && !t.sequence()
+                && t.check().is_ok()
+        })
+        .cloned()
+        .collect()
 }
 
 /// The default template: the one last used, else MOV ProRes 422 (an intermediate that decodes fast).

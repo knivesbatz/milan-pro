@@ -190,11 +190,55 @@ pub struct CmdState {
 impl CmdState {
     pub fn enabled(&self, c: Command) -> bool {
         match c {
-            New | NewEmpty | Open | Close | Save | SaveAs | SaveVersion | ImportMedia | ImportCamera | ImportVegas | Properties | Exit | RenderAs | Preferences
-            | ExportVegas | ArchiveProject | ImportMediaFromProject | ImportOtio | ImportEdl | ImportXmeml | ImportFcpxml | ExportOtio | ExportEdl | ExportXmeml | ExportFcpxml
-            | About | KeyboardShortcuts | UnfinishedFeatures | CheckForUpdates | DiagnosticReport | NormalTool | LayoutDefault | SaveLayout | SaveLayoutAs
-            | SaveLayoutUser(_) | OrganizeLayouts | ReloadLayout | LayoutAudio | LayoutColor | CustomizeToolbar | CustomizeTimelineToolbar
-            | CustomizeKeyboard | CommandPalette | Help | UserManual | InterfaceScale(_) | ExportPrefs | ImportPrefs | EditButtonSet(_) => true,
+            New
+            | NewEmpty
+            | Open
+            | Close
+            | Save
+            | SaveAs
+            | SaveVersion
+            | ImportMedia
+            | ImportCamera
+            | ImportVegas
+            | Properties
+            | Exit
+            | RenderAs
+            | Preferences
+            | ExportVegas
+            | ArchiveProject
+            | ImportMediaFromProject
+            | ImportOtio
+            | ImportEdl
+            | ImportXmeml
+            | ImportFcpxml
+            | ExportOtio
+            | ExportEdl
+            | ExportXmeml
+            | ExportFcpxml
+            | About
+            | KeyboardShortcuts
+            | UnfinishedFeatures
+            | CheckForUpdates
+            | DiagnosticReport
+            | NormalTool
+            | LayoutDefault
+            | SaveLayout
+            | SaveLayoutAs
+            | SaveLayoutUser(_)
+            | OrganizeLayouts
+            | ReloadLayout
+            | LayoutAudio
+            | LayoutColor
+            | CustomizeToolbar
+            | CustomizeTimelineToolbar
+            | CustomizeKeyboard
+            | CommandPalette
+            | Help
+            | UserManual
+            | InterfaceScale(_)
+            | ExportPrefs
+            | ImportPrefs
+            | EditButtonSet(_) => true,
             // Four docking areas and the Source / Timeline Top layouts.
             TopDock | BottomDock | RightDock | LayoutSource | LayoutTimelineTop => true,
             ToggleDocks | CollapseTrackList | MaximizeTimeline | NextWindow | PrevWindow | FocusTimeline => true,
@@ -205,8 +249,8 @@ impl CmdState {
             Undo | UndoAll => self.can_undo,
             Redo => self.can_redo,
             ClearHistory => self.can_undo || self.can_redo,
-            TrimStart | TrimEnd | EventLock | SelEventStart | SelEventEnd | EventOpenInTrimmer | EventSelectInMedia
-            | EventProperties | EventReverse | EventMute | RenameEvent | EventLoop | CreateSubclip => self.clip,
+            TrimStart | TrimEnd | EventLock | SelEventStart | SelEventEnd | EventOpenInTrimmer | EventSelectInMedia | EventProperties
+            | EventReverse | EventMute | RenameEvent | EventLoop | CreateSubclip => self.clip,
             PasteAttributes | PasteAttributesSelect => self.clipboard && self.n_sel > 0,
             InsertEmptyEvent => self.selection,
             GroupCut | GroupCopy | GroupDelete => self.in_group,
@@ -246,25 +290,30 @@ impl CmdState {
             MuteTrack | SoloTrack => self.tracks_sel,
             FocusPrevTrack | FocusNextTrack => self.any_tracks,
             InsertRegion | ZoomSelection => self.selection,
-            PlayStop | PlayPause | PlayFromStart | PlayAnyWindow | Stop | Loop | ShuttleReverse | ShuttlePause
-            | ShuttleForward => true,
-            GoToStart | GoToEnd | SelOrViewStart | SelOrViewEnd | PrevFrame | NextFrame | PixelLeft | PixelRight
-            | PrevMarker | NextMarker | PrevEditPoint | NextEditPoint | Marker(_) | CenterView => true,
-            SetSelStart | SetSelEnd | SelectionToView | SelectionToProject | InsertMarker | InsertAudioTrack
-            | InsertVideoTrack | Snapping | AutoCrossfade | ZoomIn | ZoomOut | ZoomOutLarge | TracksTaller
-            | TracksShorter | DefaultTrackHeights | PreviewQuality(_) => true,
+            PlayStop | PlayPause | PlayFromStart | PlayAnyWindow | Stop | Loop | ShuttleReverse | ShuttlePause | ShuttleForward => true,
+            GoToStart | GoToEnd | SelOrViewStart | SelOrViewEnd | PrevFrame | NextFrame | PixelLeft | PixelRight | PrevMarker | NextMarker
+            | PrevEditPoint | NextEditPoint | Marker(_) | CenterView => true,
+            SetSelStart | SetSelEnd | SelectionToView | SelectionToProject | InsertMarker | InsertAudioTrack | InsertVideoTrack | Snapping
+            | AutoCrossfade | ZoomIn | ZoomOut | ZoomOutLarge | TracksTaller | TracksShorter | DefaultTrackHeights | PreviewQuality(_) => true,
             GoTo | GridLeft | GridRight | SnapGrid | SnapAllEvents | SetGrid(_) | SetRuler(_) | SetTimeAtCursor | ProjectTempo => true,
             CursorToPlayhead | JogLeft | JogRight | SelectToNextMarker | SelectLoopRegion | RestoreSelection | SelectAfterCursor
             | ZoomFramePerThumb | WaveZoomIn | WaveZoomOut | PreviewAtCursor | MuteAllAudio | MuteAllVideo => true,
             SelectEventStart | SelectEventEnd | ExpandedEdit | SelectEventsToEnd => self.clip,
             ExitEditMode => self.edge_mode,
-            SelPrevEvent | SelNextEvent | NudgeFrameLeft | NudgeFrameRight | NudgePixelLeft | NudgePixelRight | NudgeTrackUp
-            | NudgeTrackDown => self.n_sel > 0,
+            SelPrevEvent | SelNextEvent | NudgeFrameLeft | NudgeFrameRight | NudgePixelLeft | NudgePixelRight | NudgeTrackUp | NudgeTrackDown => {
+                self.n_sel > 0
+            }
             PasteRepeat => self.clipboard,
             MuteExclusive | SoloExclusive => self.tracks_sel,
             GroupMute | GroupSolo => self.track_group,
             ToggleListFocus => self.any_tracks,
-            EventSwitch(s) => if s.video() { self.video_clip } else { self.audio_clip },
+            EventSwitch(s) => {
+                if s.video() {
+                    self.video_clip
+                } else {
+                    self.audio_clip
+                }
+            }
             SetResample(_) => self.video_clip,
             SetChannels(_) => self.audio_clip,
             PitchUp | PitchDown | PitchCentUp | PitchCentDown | PitchOctUp | PitchOctDown => self.audio_clip,
@@ -540,8 +589,24 @@ pub fn cmd(ui: &mut Ui, label: &str, c: Command) {
     let st = state(ui.ctx());
     let radio = matches!(
         c,
-        PreviewQuality(_) | InterfaceScale(_) | NormalTool | Tool(_) | RippleMode(_) | MeterWidth(_) | LayoutUser(_) | LayoutDefault | LayoutAudio
-            | LayoutColor | LayoutSource | LayoutTimelineTop | SetGrid(_) | SetRuler(_) | SetResample(_) | SetChannels(_) | SetStream(_) | SetPair(_)
+        PreviewQuality(_)
+            | InterfaceScale(_)
+            | NormalTool
+            | Tool(_)
+            | RippleMode(_)
+            | MeterWidth(_)
+            | LayoutUser(_)
+            | LayoutDefault
+            | LayoutAudio
+            | LayoutColor
+            | LayoutSource
+            | LayoutTimelineTop
+            | SetGrid(_)
+            | SetRuler(_)
+            | SetResample(_)
+            | SetChannels(_)
+            | SetStream(_)
+            | SetPair(_)
             | Loudness(super::loudness::LoudCmd::Mode(_) | super::loudness::LoudCmd::Range(_) | super::loudness::LoudCmd::Wide(_))
     );
     let mark = match st.checked(c) {
@@ -670,7 +735,9 @@ const IMPORT: &[M] = &[
 ];
 
 /// R39: CEA-608/708 is not supported.
-const CAPTIONS: Why = Fixed("not supported: FFmpeg has no CEA-608/708 encoder and reads captions only from a video stream's side data, which the decode does not keep; use Insert › Subtitles from File");
+const CAPTIONS: Why = Fixed(
+    "not supported: FFmpeg has no CEA-608/708 encoder and reads captions only from a video stream's side data, which the decode does not keep; use Insert › Subtitles from File",
+);
 
 const EXPORT: &[M] = &[
     C("&Milan Pro Project Archive...", ArchiveProject),
@@ -780,15 +847,7 @@ const TOOLS_SUB: &[M] = &[
     C("&Previous Tool", PrevTool),
 ];
 
-const SWITCHES: &[M] = &[
-    C("&Mute", EventMute),
-    C("&Lock", EventLock),
-    C("L&oop", EventLoop),
-    S,
-    Inline(AUDIO_SWITCHES),
-    S,
-    Inline(VIDEO_SWITCHES),
-];
+const SWITCHES: &[M] = &[C("&Mute", EventMute), C("&Lock", EventLock), C("L&oop", EventLoop), S, Inline(AUDIO_SWITCHES), S, Inline(VIDEO_SWITCHES)];
 
 /// The audio event switches (Edit › Switches and the audio event menu).
 pub const AUDIO_SWITCHES: &[M] = &[
@@ -970,21 +1029,27 @@ pub const VIEW: &[M] = &[
     Sub("Video &Envelopes", VIDEO_ENV_VIEW),
     C("S&how Envelopes", ShowEnvelopes),
     S,
-    Sub("Preview &Quality", &[
-        C("&Draft", PreviewQuality(Quality::Draft)),
-        C("&Preview", PreviewQuality(Quality::Preview)),
-        C("&Good", PreviewQuality(Quality::Good)),
-        C("&Best", PreviewQuality(Quality::Best)),
-    ]),
+    Sub(
+        "Preview &Quality",
+        &[
+            C("&Draft", PreviewQuality(Quality::Draft)),
+            C("&Preview", PreviewQuality(Quality::Preview)),
+            C("&Good", PreviewQuality(Quality::Good)),
+            C("&Best", PreviewQuality(Quality::Best)),
+        ],
+    ),
     // R48: Milan Pro's own (VEGAS follows Windows only): Auto keeps the display's scale.
-    Sub("Interface &Scale", &[
-        C("&Auto (Windows setting)", InterfaceScale(0)),
-        C("&100 %", InterfaceScale(100)),
-        C("12&5 %", InterfaceScale(125)),
-        C("15&0 %", InterfaceScale(150)),
-        C("1&75 %", InterfaceScale(175)),
-        C("&200 %", InterfaceScale(200)),
-    ]),
+    Sub(
+        "Interface &Scale",
+        &[
+            C("&Auto (Windows setting)", InterfaceScale(0)),
+            C("&100 %", InterfaceScale(100)),
+            C("12&5 %", InterfaceScale(125)),
+            C("15&0 %", InterfaceScale(150)),
+            C("1&75 %", InterfaceScale(175)),
+            C("&200 %", InterfaceScale(200)),
+        ],
+    ),
     S,
     C("Minimi&ze All Tracks", MinimizeTracks),
     C("Rebuild Audio Pea&ks", RebuildPeaks),
@@ -992,15 +1057,21 @@ pub const VIEW: &[M] = &[
 
 pub const INSERT: &[M] = &[
     // Insert/Remove: checked while the focus track has it (V and P only insert; Shift+V and Shift+P remove).
-    Sub("A&udio Envelopes", &[C("&Mute", ToggleEnvelope(EnvKind::Mute)), C("&Volume", ToggleEnvelope(EnvKind::Volume)), C("&Pan", ToggleEnvelope(EnvKind::Pan))]),
-    Sub("V&ideo Envelopes", &[
-        C("Track &Mute", ToggleVideoEnvelope(EnvKind::Mute)),
-        C("Track &Composite Level", ToggleVideoEnvelope(EnvKind::CompositeLevel)),
-        C("Track &Fade to Color", ToggleVideoEnvelope(EnvKind::FadeToColor)),
-        S,
-        C("Event &Velocity", EventVelocity),
-        C("Transition &Progress", TransitionProgress),
-    ]),
+    Sub(
+        "A&udio Envelopes",
+        &[C("&Mute", ToggleEnvelope(EnvKind::Mute)), C("&Volume", ToggleEnvelope(EnvKind::Volume)), C("&Pan", ToggleEnvelope(EnvKind::Pan))],
+    ),
+    Sub(
+        "V&ideo Envelopes",
+        &[
+            C("Track &Mute", ToggleVideoEnvelope(EnvKind::Mute)),
+            C("Track &Composite Level", ToggleVideoEnvelope(EnvKind::CompositeLevel)),
+            C("Track &Fade to Color", ToggleVideoEnvelope(EnvKind::FadeToColor)),
+            S,
+            C("Event &Velocity", EventVelocity),
+            C("Transition &Progress", TransitionProgress),
+        ],
+    ),
     S,
     C("&Audio Track", InsertAudioTrack),
     C("&Video Track", InsertVideoTrack),
@@ -1034,30 +1105,36 @@ pub const TOOLS: &[M] = &[
     C("&Open in Audio Editor", OpenInAudioEditor),
     C("Open &Copy in Audio Editor", OpenCopyInAudioEditor),
     C("Edit Source Pro&ject", NestedOpen),
-    Sub("&Audio", &[
-        C("&Open in Audio Editor", OpenInAudioEditor),
-        C("Open &Copy in Audio Editor", OpenCopyInAudioEditor),
-        C("Edit Source Pro&ject", NestedOpen),
-        S,
-        C("Audio &Event FX...", AudioEventFx),
-        X("Apply Non-Real-Time Event &FX...", NotPlanned("R58")),
-        S,
-        C("&Track FX...", AudioTrackFx),
-        S,
-        C("&Remove Assignable FX...", RemoveAssignableFx),
-    ]),
-    Sub("&Video", &[
-        X("&Media FX...", NotPlanned("R57")),
-        S,
-        C("Video Event &Pan/Crop...", EventPanCrop),
-        C("Video Event &FX...", VideoEventFx),
-        S,
-        C("Video Track F&X...", TrackFx),
-        C("&Track Motion...", TrackMotion),
-        S,
-        C("Vi&deo Output FX...", VideoOutputFx),
-        C("Motion Tracking", MotionTracking),
-    ]),
+    Sub(
+        "&Audio",
+        &[
+            C("&Open in Audio Editor", OpenInAudioEditor),
+            C("Open &Copy in Audio Editor", OpenCopyInAudioEditor),
+            C("Edit Source Pro&ject", NestedOpen),
+            S,
+            C("Audio &Event FX...", AudioEventFx),
+            X("Apply Non-Real-Time Event &FX...", NotPlanned("R58")),
+            S,
+            C("&Track FX...", AudioTrackFx),
+            S,
+            C("&Remove Assignable FX...", RemoveAssignableFx),
+        ],
+    ),
+    Sub(
+        "&Video",
+        &[
+            X("&Media FX...", NotPlanned("R57")),
+            S,
+            C("Video Event &Pan/Crop...", EventPanCrop),
+            C("Video Event &FX...", VideoEventFx),
+            S,
+            C("Video Track F&X...", TrackFx),
+            C("&Track Motion...", TrackMotion),
+            S,
+            C("Vi&deo Output FX...", VideoOutputFx),
+            C("Motion Tracking", MotionTracking),
+        ],
+    ),
     S,
     C("&Render to New Track...", RenderToNewTrack),
     C("Render &Queue...", RenderQueue),
@@ -1068,36 +1145,45 @@ pub const TOOLS: &[M] = &[
     C("Clear Dynamic RAM Preview", ClearRamPreview),
     S,
     X("&Lay Out Audio CD from Events", NotPlanned("R59")),
-    Sub("&Burn Disc", &[
-        X("&Track-at-Once Audio CD...", NotPlanned("R59")),
-        X("&Disc-at-Once Audio CD...", NotPlanned("R59")),
-        X("&DVD...", NotPlanned("R59")),
-        X("&Blu-ray Disc...", Fixed("not feasible: needs AACS licensing (VEGAS long tail R59)")),
-    ]),
+    Sub(
+        "&Burn Disc",
+        &[
+            X("&Track-at-Once Audio CD...", NotPlanned("R59")),
+            X("&Disc-at-Once Audio CD...", NotPlanned("R59")),
+            X("&DVD...", NotPlanned("R59")),
+            X("&Blu-ray Disc...", Fixed("not feasible: needs AACS licensing (VEGAS long tail R59)")),
+        ],
+    ),
     C("Generate Loudness Log", GenerateLoudnessLog),
     C("Advanced Save...", ArchiveProject),
     X("Speech to Text...", NotPlanned("R59")),
     C("Text to Speech...", TextToSpeech),
     S,
-    Sub("Scrip&ting", &[
-        X("Ru&n Script...", NotPlanned("R60")),
-        X("Res&can Script Menu Folder", NotPlanned("R60")),
-        S,
-        C("&Batch Render", BatchRender),
-        C("&Render Audio Tracks", RenderAudioTracks),
-        C("Resize &Generated Media", ResizeGenerated),
-    ]),
-    Sub("&Multicamera", &[
-        C("Synchronize Audio to A&lign Events", Synchronize(By::Audio)),
-        C("Synchronize Media &Timecode to Align Events", Synchronize(By::Timecode)),
-        C("Synchronize &Date/Time Stamp to Align Events", Synchronize(By::Date)),
-        C("&Create Multicamera Track", MulticamCreate),
-        C("E&xpand to Multiple Tracks...", MulticamExpand),
-        S,
-        C("&Enable Multicamera Editing", Multicam),
-        C("Edit Multicamera &Audio with Video", MulticamAudio),
-        C("Show Full Frame in External &Monitor", MulticamFullFrame),
-    ]),
+    Sub(
+        "Scrip&ting",
+        &[
+            X("Ru&n Script...", NotPlanned("R60")),
+            X("Res&can Script Menu Folder", NotPlanned("R60")),
+            S,
+            C("&Batch Render", BatchRender),
+            C("&Render Audio Tracks", RenderAudioTracks),
+            C("Resize &Generated Media", ResizeGenerated),
+        ],
+    ),
+    Sub(
+        "&Multicamera",
+        &[
+            C("Synchronize Audio to A&lign Events", Synchronize(By::Audio)),
+            C("Synchronize Media &Timecode to Align Events", Synchronize(By::Timecode)),
+            C("Synchronize &Date/Time Stamp to Align Events", Synchronize(By::Date)),
+            C("&Create Multicamera Track", MulticamCreate),
+            C("E&xpand to Multiple Tracks...", MulticamExpand),
+            S,
+            C("&Enable Multicamera Editing", Multicam),
+            C("Edit Multicamera &Audio with Video", MulticamAudio),
+            C("Show Full Frame in External &Monitor", MulticamFullFrame),
+        ],
+    ),
     S,
     X("&Clean Project Media", Later("R45b")),
     C("Rebuild Offline &Nested Audio", RebuildNestedAudio),
@@ -1148,12 +1234,7 @@ pub const RULER_FORMATS: &[M] = {
 };
 
 /// Options › Ruler Format, also the time ruler's right-click menu (§6.6, §6.10).
-pub const RULER_MENU: &[M] = &[
-    Inline(RULER_FORMATS),
-    S,
-    C("Set T&ime at Cursor", SetTimeAtCursor),
-    C("Set Project Tempo", ProjectTempo),
-];
+pub const RULER_MENU: &[M] = &[Inline(RULER_FORMATS), S, C("Set T&ime at Cursor", SetTimeAtCursor), C("Set Project Tempo", ProjectTempo)];
 
 /// R16c: Options › Loudness Meters, also the Loudness Meters window's right-click menu.
 pub const LOUDNESS: &[M] = {
@@ -1167,22 +1248,23 @@ pub const LOUDNESS: &[M] = {
         C("&ATSC A 85 Mode", Loudness(L::Mode(Md::Atsc))),
         S,
         C("True Peak &Blocking Filter", Loudness(L::BlockingFilter)),
-        Sub("&True Peak Range", &[
-            C("-12 to 0 dB", Loudness(L::Range(0))),
-            C("-24 to 0 dB", Loudness(L::Range(1))),
-            C("-42 to 0 dB", Loudness(L::Range(2))),
-            C("-60 to 0 dB", Loudness(L::Range(3))),
-            C("-78 to 0 dB", Loudness(L::Range(4))),
-            C("-90 to 0 dB", Loudness(L::Range(5))),
-            C("-120 to 0 dB", Loudness(L::Range(6))),
-            C("-138 to 0 dB", Loudness(L::Range(7))),
-        ]),
-        Sub("Loudness S&cale", &[
-            C("&EBU +9", Loudness(L::Wide(false))),
-            C("E&BU +18", Loudness(L::Wide(true))),
-            S,
-            C("&Absolute (-23 LUFS)", Loudness(L::Absolute)),
-        ]),
+        Sub(
+            "&True Peak Range",
+            &[
+                C("-12 to 0 dB", Loudness(L::Range(0))),
+                C("-24 to 0 dB", Loudness(L::Range(1))),
+                C("-42 to 0 dB", Loudness(L::Range(2))),
+                C("-60 to 0 dB", Loudness(L::Range(3))),
+                C("-78 to 0 dB", Loudness(L::Range(4))),
+                C("-90 to 0 dB", Loudness(L::Range(5))),
+                C("-120 to 0 dB", Loudness(L::Range(6))),
+                C("-138 to 0 dB", Loudness(L::Range(7))),
+            ],
+        ),
+        Sub(
+            "Loudness S&cale",
+            &[C("&EBU +9", Loudness(L::Wide(false))), C("E&BU +18", Loudness(L::Wide(true))), S, C("&Absolute (-23 LUFS)", Loudness(L::Absolute))],
+        ),
         S,
         C("Show True P&eak Meter", Loudness(L::ShowTruePeak)),
         C("&Show Labels", Loudness(L::Labels)),
@@ -1206,14 +1288,17 @@ pub const OPTIONS: &[M] = &[
     C("Q&uickfade Audio Edits", Quickfade),
     C("Audio Follows Video Velocit&y", AudioFollowsVelocity),
     C("Auto &Ripple", AutoRipple),
-    Sub("&Ripple", &[
-        C("Auto &Ripple", AutoRipple),
-        S,
-        C("Affected &Tracks", RippleMode(RippleMode::Affected)),
-        C("Affected Tracks, &Bus Tracks, Markers, and Regions", RippleMode(RippleMode::AffectedMarkers)),
-        C("Affected Tracks, &Markers, and Regions", RippleMode(RippleMode::AffectedMarkersOnly)),
-        C("&All Tracks, Markers, and Regions", RippleMode(RippleMode::All)),
-    ]),
+    Sub(
+        "&Ripple",
+        &[
+            C("Auto &Ripple", AutoRipple),
+            S,
+            C("Affected &Tracks", RippleMode(RippleMode::Affected)),
+            C("Affected Tracks, &Bus Tracks, Markers, and Regions", RippleMode(RippleMode::AffectedMarkers)),
+            C("Affected Tracks, &Markers, and Regions", RippleMode(RippleMode::AffectedMarkersOnly)),
+            C("&All Tracks, Markers, and Regions", RippleMode(RippleMode::All)),
+        ],
+    ),
     C("Lock En&velopes to Events", LockEnvelopes),
     C("I&gnore Event Grouping", IgnoreGrouping),
     K("Slip All Ta&kes", false, NotPlanned("R58")),
@@ -1227,11 +1312,10 @@ pub const OPTIONS: &[M] = &[
     C("&Mute All Audio", MuteAllAudio),
     C("Mute All Vi&deo", MuteAllVideo),
     S,
-    Sub("Time&code", &[
-        C("&Generate MIDI Timecode", MidiTimecode),
-        C("Generate &MIDI Clock", MidiClock),
-        C("&Trigger from MIDI Timecode", MidiTrigger),
-    ]),
+    Sub(
+        "Time&code",
+        &[C("&Generate MIDI Timecode", MidiTimecode), C("Generate &MIDI Clock", MidiClock), C("&Trigger from MIDI Timecode", MidiTrigger)],
+    ),
     K("External Control", false, NotPlanned("R59")),
     S,
     C("Customize &Toolbar...", CustomizeToolbar),
@@ -1530,9 +1614,17 @@ mod tests {
         st.clip_muted = true;
         assert_eq!((st.checked(EventMute), st.checked(EventReverse)), (Some(true), None));
         // Take items: Rename and Properties need an event, the rest an event with takes.
-        assert!(st.enabled(RenameEvent) && st.enabled(EventProperties) && !st.enabled(NextTake) && !st.enabled(DeleteActiveTake) && !st.enabled(DeleteTake));
+        assert!(
+            st.enabled(RenameEvent)
+                && st.enabled(EventProperties)
+                && !st.enabled(NextTake)
+                && !st.enabled(DeleteActiveTake)
+                && !st.enabled(DeleteTake)
+        );
         st.takes = true;
-        assert!(st.enabled(NextTake) && st.enabled(PrevTake) && st.enabled(ChooseActiveTake) && st.enabled(DeleteActiveTake) && st.enabled(DeleteTake));
+        assert!(
+            st.enabled(NextTake) && st.enabled(PrevTake) && st.enabled(ChooseActiveTake) && st.enabled(DeleteActiveTake) && st.enabled(DeleteTake)
+        );
         // Pan/Crop and Event FX need a video event, Track Motion and Track FX a video track; Video Output FX nothing.
         assert!(!st.enabled(EventPanCrop) && !st.enabled(TrackMotion) && !st.enabled(VideoEventFx) && !st.enabled(TrackFx));
         assert!(st.enabled(VideoOutputFx));
@@ -1556,7 +1648,10 @@ mod tests {
         assert_eq!(st.checked(SetGrid(GridSpacing::RulerMarks)), Some(true));
         assert_eq!(st.checked(SetRuler(RulerFormat::TimeFrames)), Some(true));
         (st.snap_grid, st.grid, st.ruler) = (true, GridSpacing::Note(8, true), RulerFormat::MeasuresBeats);
-        assert_eq!((st.checked(SnapGrid), st.checked(SetGrid(GridSpacing::Note(8, true))), st.checked(SetGrid(GridSpacing::Note(8, false)))), (Some(true), Some(true), Some(false)));
+        assert_eq!(
+            (st.checked(SnapGrid), st.checked(SetGrid(GridSpacing::Note(8, true))), st.checked(SetGrid(GridSpacing::Note(8, false)))),
+            (Some(true), Some(true), Some(false))
+        );
         assert_eq!((st.checked(SetRuler(RulerFormat::MeasuresBeats)), st.checked(SetRuler(RulerFormat::TimeFrames))), (Some(true), Some(false)));
         for c in [GoTo, GridLeft, GridRight, SnapGrid, SnapAllEvents, SetTimeAtCursor, ProjectTempo, SetGrid(GridSpacing::Frames)] {
             assert!(st.enabled(c) && unfinished(c).is_none(), "{c:?}");
@@ -1572,10 +1667,36 @@ mod tests {
     #[test]
     fn navigation_selection_nudge_and_zoom_commands_work() {
         let r2 = [
-            CursorToPlayhead, JogLeft, JogRight, SelectToNextMarker, SelectLoopRegion, RestoreSelection, SelPrevEvent, SelNextEvent,
-            SelectEventStart, SelectEventEnd, ExpandedEdit, ExitEditMode, PasteRepeat, MuteExclusive, SoloExclusive, ToggleListFocus,
-            ZoomFramePerThumb, WaveZoomIn, WaveZoomOut, PreviewAtCursor, NudgeFrameLeft, NudgeFrameRight, NudgePixelLeft,
-            NudgePixelRight, NudgeTrackUp, NudgeTrackDown, SelectAfterCursor, SelectEventsToEnd, MuteAllAudio, MuteAllVideo,
+            CursorToPlayhead,
+            JogLeft,
+            JogRight,
+            SelectToNextMarker,
+            SelectLoopRegion,
+            RestoreSelection,
+            SelPrevEvent,
+            SelNextEvent,
+            SelectEventStart,
+            SelectEventEnd,
+            ExpandedEdit,
+            ExitEditMode,
+            PasteRepeat,
+            MuteExclusive,
+            SoloExclusive,
+            ToggleListFocus,
+            ZoomFramePerThumb,
+            WaveZoomIn,
+            WaveZoomOut,
+            PreviewAtCursor,
+            NudgeFrameLeft,
+            NudgeFrameRight,
+            NudgePixelLeft,
+            NudgePixelRight,
+            NudgeTrackUp,
+            NudgeTrackDown,
+            SelectAfterCursor,
+            SelectEventsToEnd,
+            MuteAllAudio,
+            MuteAllVideo,
         ];
         let mut st = CmdState { any_tracks: true, ..Default::default() };
         for c in r2 {
@@ -1661,7 +1782,10 @@ mod tests {
         for c in &cmds {
             assert!(unfinished(*c).is_none() && st.enabled(*c), "{c:?}");
         }
-        assert_eq!((st.checked(Loudness(L::Range(3))), st.checked(Loudness(L::Wide(false))), st.checked(Loudness(L::HoldPeaks))), (Some(true), Some(true), Some(false)));
+        assert_eq!(
+            (st.checked(Loudness(L::Range(3))), st.checked(Loudness(L::Wide(false))), st.checked(Loudness(L::HoldPeaks))),
+            (Some(true), Some(true), Some(false))
+        );
         st.loudness.apply(L::Mode(crate::engine::loudness::Mode::Atsc));
         assert_eq!((st.checked(Loudness(L::Mode(crate::engine::loudness::Mode::Ebu))), st.checked(Loudness(L::ResetClip))), (Some(false), None));
         let mut rows = Vec::new();
@@ -1759,7 +1883,14 @@ mod tests {
     #[test]
     fn multicamera_commands_work() {
         let off = CmdState::default();
-        let on = CmdState { multicam_create: true, multicam_track: true, multicam: true, multicam_audio: true, multicam_full: true, ..CmdState::default() };
+        let on = CmdState {
+            multicam_create: true,
+            multicam_track: true,
+            multicam: true,
+            multicam_audio: true,
+            multicam_full: true,
+            ..CmdState::default()
+        };
         for c in [MulticamCreate, MulticamExpand, MulticamTake(1, false)] {
             assert!(unfinished(c).is_none() && !off.enabled(c) && on.enabled(c), "{c:?}");
         }
@@ -1782,7 +1913,16 @@ mod tests {
     #[test]
     fn r18a_commands_work() {
         let off = CmdState::default();
-        let on = CmdState { clip: true, audio_clip: true, selection: true, media_markers: true, marker_labels: true, event_length: true, metronome: true, ..off.clone() };
+        let on = CmdState {
+            clip: true,
+            audio_clip: true,
+            selection: true,
+            media_markers: true,
+            marker_labels: true,
+            event_length: true,
+            metronome: true,
+            ..off.clone()
+        };
         for c in [SmartSplit, OpenInAudioEditor, OpenCopyInAudioEditor, CdTrack] {
             assert!(unfinished(c).is_none() && !off.enabled(c) && on.enabled(c), "{c:?}");
         }
@@ -1801,7 +1941,23 @@ mod tests {
         for (_, items) in MENUS {
             commands(items, &mut all);
         }
-        assert!([SmartSplit, InsertCommand, CdTrack, CdIndex, OpenInAudioEditor, OpenCopyInAudioEditor, MediaMarkers, MarkerLabels, EventLength, Metronome, RebuildPeaks].iter().all(|c| all.contains(c)));
+        assert!(
+            [
+                SmartSplit,
+                InsertCommand,
+                CdTrack,
+                CdIndex,
+                OpenInAudioEditor,
+                OpenCopyInAudioEditor,
+                MediaMarkers,
+                MarkerLabels,
+                EventLength,
+                Metronome,
+                RebuildPeaks
+            ]
+            .iter()
+            .all(|c| all.contains(c))
+        );
     }
 
     /// R18b: its commands work when they can (the adjustment items, an Adjustment Event on a focus video
@@ -1818,7 +1974,12 @@ mod tests {
         assert!(!v23.enabled(InsertAudioTransition) && CmdState { audio_clip: true, ..v23.clone() }.enabled(InsertAudioTransition));
         assert!(v23.enabled(InsertTime) && v23.enabled(ResizeGenerated) && !v23.enabled(DefaultTrackFx));
         assert!(CmdState { video_track_focus: true, ..v23.clone() }.enabled(DefaultTrackFx));
-        assert!(!v23.enabled(Cut) && !v23.enabled(Copy) && CmdState { selection: true, ..v23.clone() }.enabled(Cut) && CmdState { selection: true, ..v23.clone() }.enabled(Copy));
+        assert!(
+            !v23.enabled(Cut)
+                && !v23.enabled(Copy)
+                && CmdState { selection: true, ..v23.clone() }.enabled(Cut)
+                && CmdState { selection: true, ..v23.clone() }.enabled(Copy)
+        );
         let mut rows = Vec::new();
         for (_, items) in MENUS.iter().chain(crate::ui::timeline::CONTEXT_MENUS) {
             greyed(items, &mut rows);
@@ -1827,7 +1988,10 @@ mod tests {
         let (mut insert, mut tools) = (Vec::new(), Vec::new());
         commands(INSERT, &mut insert);
         commands(TOOLS, &mut tools);
-        assert!([InsertAdjustmentTrack, InsertAdjustmentEvent, InsertSlideshow, InsertAudioTransition, InsertTime].iter().all(|c| insert.contains(c)) && tools.contains(&ResizeGenerated));
+        assert!(
+            [InsertAdjustmentTrack, InsertAdjustmentEvent, InsertSlideshow, InsertAudioTransition, InsertTime].iter().all(|c| insert.contains(c))
+                && tools.contains(&ResizeGenerated)
+        );
     }
 
     /// R18b ends tier 2: no control anywhere still waits on a batch of tiers 0-2 (R0-R18b, as docs/REMAINING.md §5.1
@@ -1842,7 +2006,10 @@ mod tests {
             .collect();
         assert!(done.contains(&"R0") && done.contains(&"R4b") && done.contains(&"R18b") && done.len() > 25, "{done:?}");
         // R50: the app and the crates of the workspace.
-        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/crates"))];
+        let mut files = vec![
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/crates")),
+        ];
         let mut bad = Vec::new();
         while let Some(p) = files.pop() {
             if p.is_dir() {
@@ -1881,7 +2048,16 @@ mod tests {
     #[test]
     fn mixer_bus_track_and_dim_commands_work() {
         let mut st = CmdState::default();
-        for c in [Window(Panel::MixingConsole), BusTracks, DimMaster, AudioProperties, RippleMode(RippleMode::AffectedMarkersOnly), OutputMeters, VerticalMeters, MeterWidth(2)] {
+        for c in [
+            Window(Panel::MixingConsole),
+            BusTracks,
+            DimMaster,
+            AudioProperties,
+            RippleMode(RippleMode::AffectedMarkersOnly),
+            OutputMeters,
+            VerticalMeters,
+            MeterWidth(2),
+        ] {
             assert!(unfinished(c).is_none() && st.enabled(c), "{c:?}");
         }
         assert!(unfinished(RippleMarkers).is_none() && !st.enabled(RippleMarkers));
@@ -1943,13 +2119,19 @@ mod tests {
             assert_eq!(st.enabled(c), c == Quickfade, "{c:?}");
         }
         st.audio_clip = true;
-        assert!(st.enabled(EventSwitch(Switch::Normalize)) && st.enabled(SetChannels(ChannelMap::Both)) && !st.enabled(EventSwitch(Switch::KeepAspect)));
+        assert!(
+            st.enabled(EventSwitch(Switch::Normalize)) && st.enabled(SetChannels(ChannelMap::Both)) && !st.enabled(EventSwitch(Switch::KeepAspect))
+        );
         (st.video_clip, st.clip, st.streams) = (true, true, 2);
         assert!(r3b.iter().all(|c| st.enabled(*c)) && !st.enabled(SetStream(2)));
-        (st.switches, st.resample, st.channels, st.stream, st.quickfade) = (vec![Switch::KeepAspect], Some(Resample::Force), ChannelMap::LeftOnly, 1, true);
+        (st.switches, st.resample, st.channels, st.stream, st.quickfade) =
+            (vec![Switch::KeepAspect], Some(Resample::Force), ChannelMap::LeftOnly, 1, true);
         assert_eq!((st.checked(EventSwitch(Switch::KeepAspect)), st.checked(EventSwitch(Switch::Invert))), (Some(true), Some(false)));
         assert_eq!((st.checked(SetResample(None)), st.checked(SetResample(Some(Resample::Force)))), (Some(false), Some(true)));
-        assert_eq!((st.checked(SetChannels(ChannelMap::LeftOnly)), st.checked(SetStream(1)), st.checked(Quickfade)), (Some(true), Some(true), Some(true)));
+        assert_eq!(
+            (st.checked(SetChannels(ChannelMap::LeftOnly)), st.checked(SetStream(1)), st.checked(Quickfade)),
+            (Some(true), Some(true), Some(true))
+        );
         // R4b: Audio Follows Video Velocity is an option, off until the project turns it on.
         assert!(st.enabled(AudioFollowsVelocity) && st.checked(AudioFollowsVelocity) == Some(false));
         st.audio_follows_velocity = true;
@@ -2086,7 +2268,10 @@ mod tests {
     fn every_reason_names_a_batch_of_remaining_md() {
         let doc = include_str!("../../docs/REMAINING.md");
         // R50: the app and the crates of the workspace.
-        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/crates"))];
+        let mut files = vec![
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/crates")),
+        ];
         let mut found = 0;
         while let Some(p) = files.pop() {
             if p.is_dir() {

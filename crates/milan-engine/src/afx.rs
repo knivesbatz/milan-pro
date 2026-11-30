@@ -41,7 +41,9 @@ fn new_for(fx: &Fx) -> Option<Box<dyn AudioFx>> {
 /// Some plug-in of `fx` changes the sound at `t`: enabled, built in and not at neutral settings (a track's fx dot); an
 /// enabled external plug-in always counts.
 pub fn audible(fx: &[Fx], t: f64) -> bool {
-    fx.iter().any(|f| f.enabled && (crate::aplug::find(&f.plugin).is_some() || new(&f.plugin).zip(plugins::eval(f, t)).is_some_and(|(d, p)| !d.neutral(&p))))
+    fx.iter().any(|f| {
+        f.enabled && (crate::aplug::find(&f.plugin).is_some() || new(&f.plugin).zip(plugins::eval(f, t)).is_some_and(|(d, p)| !d.neutral(&p)))
+    })
 }
 
 /// R34a: the latency (samples) of the chain `fx`: the sum of its enabled plug-ins' reported latencies (built-ins

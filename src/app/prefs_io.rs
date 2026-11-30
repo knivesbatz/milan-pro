@@ -45,7 +45,14 @@ impl MeridianApp {
 
     /// Options › Export Preferences...: every preference into a file the user picks (asked before replacing one).
     pub(super) fn export_prefs(&mut self) {
-        let Some(path) = rfd::FileDialog::new().set_title("Export Preferences").add_filter("Milan Pro Preferences", &[EXT]).set_file_name(format!("Milan Pro.{EXT}")).save_file() else { return };
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Export Preferences")
+            .add_filter("Milan Pro Preferences", &[EXT])
+            .set_file_name(format!("Milan Pro.{EXT}"))
+            .save_file()
+        else {
+            return;
+        };
         let path = if path.extension().is_none() { path.with_extension(EXT) } else { path };
         if path.exists()
             && rfd::MessageDialog::new()
@@ -65,14 +72,19 @@ impl MeridianApp {
 
     /// Options › Import Preferences...: the preferences of a file the user picks replace these (asked first).
     pub(super) fn import_prefs(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new().set_title("Import Preferences").add_filter("Milan Pro Preferences", &[EXT]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new().set_title("Import Preferences").add_filter("Milan Pro Preferences", &[EXT]).pick_file() else {
+            return;
+        };
         let new = match Prefs::import(&path) {
             Ok(p) => p,
             Err(e) => return self.message = Some(format!("Could not import {}: {e}", path.display())),
         };
         if rfd::MessageDialog::new()
             .set_title("Import Preferences")
-            .set_description(format!("Replace all of your preferences (window layouts, keyboard, toolbars and templates included) with those in {}?", path.display()))
+            .set_description(format!(
+                "Replace all of your preferences (window layouts, keyboard, toolbars and templates included) with those in {}?",
+                path.display()
+            ))
             .set_buttons(rfd::MessageButtons::YesNo)
             .show()
             != rfd::MessageDialogResult::Yes

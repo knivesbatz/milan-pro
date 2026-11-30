@@ -84,7 +84,8 @@ pub fn write_cmx(cut: &Cut, drop: bool) -> (String, Vec<String>) {
     let fps = if cut.fps > 0.0 { cut.fps } else { 29.97 };
     let drop = drop && is_drop(fps);
     let mut notes = Vec::new();
-    let mut out = format!("TITLE: {}\nFCM: {}\n", if cut.name.is_empty() { "Untitled" } else { &cut.name }, if drop { "DROP FRAME" } else { "NON-DROP FRAME" });
+    let mut out =
+        format!("TITLE: {}\nFCM: {}\n", if cut.name.is_empty() { "Untitled" } else { &cut.name }, if drop { "DROP FRAME" } else { "NON-DROP FRAME" });
     let mut reels: HashMap<String, String> = HashMap::new();
     // (record in, track order, lines with "###" for the event number)
     let mut blocks: Vec<(f64, usize, Vec<String>)> = Vec::new();
@@ -128,7 +129,12 @@ pub fn write_cmx(cut: &Cut, drop: bool) -> (String, Vec<String>) {
                     let prev_reel = reel_name(&prev.path, &mut reels);
                     let prev_src = prev.src_in + (c.start - prev.start).max(0.0) * prev.rate;
                     lines.push(format!("###  {prev_reel:<8} {chan:<5} C        {0} {0} {1} {1}", s_tc(prev, prev_src), t_tc(c.start)));
-                    lines.push(format!("###  {reel:<8} {chan:<5} D    {:>3} {src_in} {src_out} {} {}", frames(tr.duration, fps).max(1), t_tc(c.start), t_tc(rec_out)));
+                    lines.push(format!(
+                        "###  {reel:<8} {chan:<5} D    {:>3} {src_in} {src_out} {} {}",
+                        frames(tr.duration, fps).max(1),
+                        t_tc(c.start),
+                        t_tc(rec_out)
+                    ));
                     if retimed {
                         lines.push(m2(&reel, c));
                     }
@@ -215,7 +221,8 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
     let mut warnings = Vec::new();
     let mut cut = Cut { fps, ..Default::default() };
     let mut drop = false;
-    let has_semicolon_tc = text.lines().any(|l| l.split_whitespace().any(|w| w.len() == 11 && w.matches(';').count() >= 1 && w.matches(':').count() >= 2));
+    let has_semicolon_tc =
+        text.lines().any(|l| l.split_whitespace().any(|w| w.len() == 11 && w.matches(';').count() >= 1 && w.matches(':').count() >= 2));
     if text.lines().any(|l| l.trim().eq_ignore_ascii_case("FCM: DROP FRAME")) || has_semicolon_tc {
         drop = true;
         cut.fps = if fps.round() == 60.0 { 59.94 } else { 29.97 };
@@ -291,7 +298,21 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
             continue;
         };
         let (video, audio) = channels(f[2]);
-        lines.push(Line { num, reel: f[1].to_string(), video, audio, dissolve, src_in: tcs[0], rec_in: tcs[2], rec_out: tcs[3], speed: None, from_name: None, to_name: None, source_file: None, comment: None });
+        lines.push(Line {
+            num,
+            reel: f[1].to_string(),
+            video,
+            audio,
+            dissolve,
+            src_in: tcs[0],
+            rec_in: tcs[2],
+            rec_out: tcs[3],
+            speed: None,
+            from_name: None,
+            to_name: None,
+            source_file: None,
+            comment: None,
+        });
     }
     if lines.is_empty() {
         anyhow::bail!("no EDL events found");
@@ -318,12 +339,15 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
         }
     };
     let mut video = CutTrack { video: true, name: "V".into(), ..Default::default() };
-    let mut audio: Vec<CutTrack> = (1..=4).map(|n| CutTrack { video: false, name: if n == 1 { "A".into() } else { format!("A{n}") }, ..Default::default() }).collect();
+    let mut audio: Vec<CutTrack> =
+        (1..=4).map(|n| CutTrack { video: false, name: if n == 1 { "A".into() } else { format!("A{n}") }, ..Default::default() }).collect();
     let mut i = 0;
     while i < lines.len() {
         let l = &lines[i];
         // A dissolve: this zero-length from-line and the to-line of the same event number.
-        let pair = l.dissolve.is_none() && (l.rec_out - l.rec_in).abs() < 0.5 / rate && lines.get(i + 1).is_some_and(|n| n.num == l.num && n.dissolve.is_some());
+        let pair = l.dissolve.is_none()
+            && (l.rec_out - l.rec_in).abs() < 0.5 / rate
+            && lines.get(i + 1).is_some_and(|n| n.num == l.num && n.dissolve.is_some());
         let (from, to) = if pair { (Some(l), &lines[i + 1]) } else { (None, l) };
         i += if pair { 2 } else { 1 };
         let black = |reel: &str| reel.eq_ignore_ascii_case("BL") || reel.eq_ignore_ascii_case("BLACK");
@@ -331,7 +355,10 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
         let name = to.to_name.clone().or_else(|| if from.is_none() { to.from_name.clone() } else { None }).unwrap_or_default();
         let path = resolve(to, Some(&name).filter(|n| !n.is_empty()));
         let display = if !name.is_empty() { name.clone() } else { to.reel.clone() };
-        for t in std::iter::once(&mut video).filter(|_| to.video).chain(audio.iter_mut().enumerate().filter(|(n, _)| to.audio.contains(&(n + 1))).map(|(_, t)| t)) {
+        for t in std::iter::once(&mut video)
+            .filter(|_| to.video)
+            .chain(audio.iter_mut().enumerate().filter(|(n, _)| to.audio.contains(&(n + 1))).map(|(_, t)| t))
+        {
             let (start, end) = (to.rec_in - cut.start_tc, to.rec_out - cut.start_tc);
             if black(&to.reel) {
                 // A dissolve to black: the previous event fades out over it (and plays through it).
@@ -415,7 +442,8 @@ pub fn read_vegas_txt(text: &str, fps: f64) -> anyhow::Result<(Cut, Vec<String>)
     let col = |name: &str| cols.iter().position(|c| c == name);
     let need = |name: &str| col(name).ok_or_else(|| anyhow::anyhow!("the EDL has no {name} column"));
     let (i_track, i_start, i_len, i_media, i_file) = (need("Track")?, need("StartTime")?, need("Length")?, need("MediaType")?, need("FileName")?);
-    let (i_rate, i_ss, i_fi, i_fo, i_gain, i_locked) = (col("PlayRate"), col("StreamStart"), col("FadeTimeIn"), col("FadeTimeOut"), col("SustainGain"), col("Locked"));
+    let (i_rate, i_ss, i_fi, i_fo, i_gain, i_locked) =
+        (col("PlayRate"), col("StreamStart"), col("FadeTimeIn"), col("FadeTimeOut"), col("SustainGain"), col("Locked"));
     let mut warnings = Vec::new();
     let mut cut = Cut { fps, ..Default::default() };
     // Tracks in order of first use, by VEGAS track index.
@@ -424,7 +452,9 @@ pub fn read_vegas_txt(text: &str, fps: f64) -> anyhow::Result<(Cut, Vec<String>)
         let f: Vec<&str> = l.split(';').map(str::trim).collect();
         let get = |i: Option<usize>| i.and_then(|i| f.get(i)).map(|s| s.trim_matches('"'));
         let num = |i: Option<usize>| get(i).and_then(|s| s.parse::<f64>().ok());
-        let (Some(track), Some(start), Some(len), Some(media), Some(file)) = (num(Some(i_track)), num(Some(i_start)), num(Some(i_len)), get(Some(i_media)), get(Some(i_file))) else {
+        let (Some(track), Some(start), Some(len), Some(media), Some(file)) =
+            (num(Some(i_track)), num(Some(i_start)), num(Some(i_len)), get(Some(i_media)), get(Some(i_file)))
+        else {
             warnings.push(format!("Row {} was not understood", n + 2));
             continue;
         };

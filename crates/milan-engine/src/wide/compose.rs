@@ -120,7 +120,8 @@ fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
     let c = c.map(|v| v + d);
     let l = lum(c);
     let (n, x) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
-    c.map(|v| if n < 0.0 && l > n { l + (v - l) * l / (l - n) } else { v }).map(|v| if x > 1.0 && x > l { l + (v - l) * (1.0 - l) / (x - l) } else { v })
+    c.map(|v| if n < 0.0 && l > n { l + (v - l) * l / (l - n) } else { v })
+        .map(|v| if x > 1.0 && x > l { l + (v - l) * (1.0 - l) / (x - l) } else { v })
 }
 
 fn sat(c: [f32; 3]) -> f32 {
@@ -299,7 +300,11 @@ fn soft_blur(img: &mut WImage, fx: f32, fy: f32, k: usize) {
         }
         let r = (f.round() as usize).max(1);
         let before = (f < 1.0).then(|| img.clone());
-        if along_x { blur(img, r, 0, k) } else { blur(img, 0, r, k) }
+        if along_x {
+            blur(img, r, 0, k)
+        } else {
+            blur(img, 0, r, k)
+        }
         if let Some(b) = before {
             img.px.iter_mut().zip(&b.px).for_each(|(p, q)| *p = lerp(*q, *p, f));
         }
@@ -462,7 +467,17 @@ fn compose_nested(fs: &[(FramePlan, f32)], src: &mut dyn Sources, w: u32, h: u32
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_event(dst: &mut WImage, src: &mut dyn Sources, e: &EventPlan, to_out: Affine, place_out: Affine, alpha: f32, bilinear: bool, k: usize, wk: &Working) {
+fn draw_event(
+    dst: &mut WImage,
+    src: &mut dyn Sources,
+    e: &EventPlan,
+    to_out: Affine,
+    place_out: Affine,
+    alpha: f32,
+    bilinear: bool,
+    k: usize,
+    wk: &Working,
+) {
     if alpha <= 0.0 {
         return;
     }
@@ -473,7 +488,18 @@ fn draw_event(dst: &mut WImage, src: &mut dyn Sources, e: &EventPlan, to_out: Af
 
 /// `composite::transition_image` in float.
 #[allow(clippy::too_many_arguments)]
-pub fn transition_image(src: &mut dyn Sources, a: Option<&EventPlan>, b: Option<&EventPlan>, p: f32, kind: &FxEval, to_out: Affine, [w, h]: [usize; 2], bilinear: bool, k: usize, wk: &Working) -> WImage {
+pub fn transition_image(
+    src: &mut dyn Sources,
+    a: Option<&EventPlan>,
+    b: Option<&EventPlan>,
+    p: f32,
+    kind: &FxEval,
+    to_out: Affine,
+    [w, h]: [usize; 2],
+    bilinear: bool,
+    k: usize,
+    wk: &Working,
+) -> WImage {
     let frame = Affine::scale(w as f64, h as f64);
     let mut side = |e: Option<&EventPlan>| {
         let mut img = WImage::new([w, h], [0.0; 4]);
@@ -503,7 +529,13 @@ fn draw_items(dst: &mut WImage, src: &mut dyn Sources, l: &TrackPlan, gain: f32,
                 let evs = events(item);
                 let last = evs.len().saturating_sub(1);
                 for (i, e) in evs.into_iter().enumerate() {
-                    let wt = if out { 1.0 - p } else if i == last { p } else { 1.0 };
+                    let wt = if out {
+                        1.0 - p
+                    } else if i == last {
+                        p
+                    } else {
+                        1.0
+                    };
                     draw_event(dst, src, e, to_out, place_out, e.alpha * gain * wt, bilinear, k, wk);
                 }
             }
@@ -514,7 +546,10 @@ fn draw_items(dst: &mut WImage, src: &mut dyn Sources, l: &TrackPlan, gain: f32,
 fn inv3(m: [f64; 9]) -> Option<[f64; 9]> {
     let [a, b, c, d, e, f, g, h, i] = m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-    (det.abs() > 1e-12).then(|| [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map(|v| v / det))
+    (det.abs() > 1e-12).then(|| {
+        [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d]
+            .map(|v| v / det)
+    })
 }
 
 /// `composite::draw_persp` in float.
@@ -533,7 +568,11 @@ fn draw_persp(dst: &mut WImage, src: &WImage, hm: [f64; 9], bilinear: bool, k: u
             if su < 0.0 || sv < 0.0 || su >= sw as f64 || sv >= sh as f64 {
                 continue;
             }
-            let s = if bilinear { bilerp(src, (su * 65536.0) as i64 - 32768, (sv * 65536.0) as i64 - 32768) } else { src.px[sv as usize * sw + su as usize] };
+            let s = if bilinear {
+                bilerp(src, (su * 65536.0) as i64 - 32768, (sv * 65536.0) as i64 - 32768)
+            } else {
+                src.px[sv as usize * sw + su as usize]
+            };
             *px = over(*px, s, 1.0);
         }
     });
@@ -666,7 +705,14 @@ pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, biline
             blend(&mut acc, &g, mode, 1.0, None, false, k, wk);
         } else {
             let mut moved = blank();
-            draw(&mut moved, &g, Affine::scale(1.0 / w as f64, 1.0 / h as f64).then(motion).then(Affine::scale(w as f64, h as f64)), 1.0, bilinear, k);
+            draw(
+                &mut moved,
+                &g,
+                Affine::scale(1.0 / w as f64, 1.0 / h as f64).then(motion).then(Affine::scale(w as f64, h as f64)),
+                1.0,
+                bilinear,
+                k,
+            );
             blend(&mut acc, &moved, mode, 1.0, None, false, k, wk);
         }
     }

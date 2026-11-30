@@ -319,7 +319,15 @@ pub fn draw_media_toolbar(
     if arrow_menu(ui, &a, &mut pick).is_none() {
         arrow_menu(ui, &m, &mut pick);
     }
-    if tool_button(ui, Icon::Search, "Search (name, path, codec, tags, frame size; type:, tag:, res>=, fps:, length<, is:unused)", true, view.search.is_some()).clicked() {
+    if tool_button(
+        ui,
+        Icon::Search,
+        "Search (name, path, codec, tags, frame size; type:, tag:, res>=, fps:, length<, is:unused)",
+        true,
+        view.search.is_some(),
+    )
+    .clicked()
+    {
         view.search = if view.search.is_some() { None } else { Some(String::new()) };
     }
     if let Some(q) = &mut view.search {
@@ -403,7 +411,12 @@ pub fn draw_media_browser(
     if selected.is_some() {
         super::claim_plain_keys(ui.ctx(), right);
     }
-    if ui.rect_contains_pointer(right) && selected.is_some() && ui.input(|i| i.key_pressed(Key::Delete)) && !ui.ctx().wants_keyboard_input() && view.dlg.is_none() {
+    if ui.rect_contains_pointer(right)
+        && selected.is_some()
+        && ui.input(|i| i.key_pressed(Key::Delete))
+        && !ui.ctx().wants_keyboard_input()
+        && view.dlg.is_none()
+    {
         cmd = selected.map(|i| (i, ItemCmd::Remove));
     }
     match bg {
@@ -420,7 +433,9 @@ pub fn draw_media_browser(
     if let Some(c) = tree_cmd {
         tree_command(project, history, view, c, &items);
     }
-    let ids = |view: &MediaView, i: usize| -> Vec<String> { targets(view, &items, i).into_iter().filter_map(|k| project.media_pool.get(k).map(|m| m.id.clone())).collect() };
+    let ids = |view: &MediaView, i: usize| -> Vec<String> {
+        targets(view, &items, i).into_iter().filter_map(|k| project.media_pool.get(k).map(|m| m.id.clone())).collect()
+    };
     match cmd {
         Some((i, ItemCmd::Select(m))) => {
             click(view, &items, *selected, i, m.command, m.shift);
@@ -480,7 +495,9 @@ pub fn draw_media_browser(
         }
         Some((i, ItemCmd::EditSource)) => actions.push(WinAction::OpenNested(project.media_pool[i].path.clone())),
         Some((i, ItemCmd::Explore)) => super::dialogs::open_folder(&project.media_pool[i].path),
-        Some((i, ItemCmd::Proxy)) => actions.push(WinAction::CreateProxy(targets(view, &items, i).into_iter().map(|k| project.media_pool[k].clone()).collect())),
+        Some((i, ItemCmd::Proxy)) => {
+            actions.push(WinAction::CreateProxy(targets(view, &items, i).into_iter().map(|k| project.media_pool[k].clone()).collect()))
+        }
         // Replace...: the item (and every event using it) takes another file, probed in the background like an import.
         Some((i, ItemCmd::Replace)) if project.media_pool[i].generator.is_none() => {
             let file = rfd::FileDialog::new().pick_file().filter(|p| !project.media_pool.iter().any(|m| m.path == *p));
@@ -489,7 +506,14 @@ pub fn draw_media_browser(
                 let m = &mut project.media_pool[i];
                 let name = path.file_name().map_or(m.name.clone(), |n| n.to_string_lossy().into_owned());
                 let tags = std::mem::take(&mut m.tags);
-                *m = crate::project::MediaItem { id: std::mem::take(&mut m.id), path: path.clone(), name, media_type: m.media_type, tags, ..Default::default() };
+                *m = crate::project::MediaItem {
+                    id: std::mem::take(&mut m.id),
+                    path: path.clone(),
+                    name,
+                    media_type: m.media_type,
+                    tags,
+                    ..Default::default()
+                };
                 project.mark_modified();
                 actions.push(WinAction::Import(vec![path]));
             }
@@ -669,7 +693,12 @@ fn tree(ui: &mut Ui, view: &mut MediaView, project: &Project) -> Option<TreeCmd>
     let drop_target = |r: &Response, bin: Option<&str>, out: &mut Option<TreeCmd>| {
         let media = r.dnd_hover_payload::<MediaDrag>().is_some_and(|d| matches!(*d, MediaDrag::Pool(..)) && bin.is_some());
         if media || r.dnd_hover_payload::<BinDrag>().is_some() {
-            r.ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("bin_drop"))).rect_stroke(r.rect.shrink(1.0), 0.0, Stroke::new(1.0_f32, t.accent), StrokeKind::Inside);
+            r.ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("bin_drop"))).rect_stroke(
+                r.rect.shrink(1.0),
+                0.0,
+                Stroke::new(1.0_f32, t.accent),
+                StrokeKind::Inside,
+            );
         }
         if let Some(d) = r.dnd_release_payload::<MediaDrag>() {
             if let (MediaDrag::Pool(idxs, _), Some(b)) = (&*d, bin) {
@@ -738,7 +767,15 @@ fn tree(ui: &mut Ui, view: &mut MediaView, project: &Project) -> Option<TreeCmd>
         while let Some((b, depth)) = stack.pop() {
             let kids: Vec<&library::Bin> = custom.iter().filter(|c| c.parent.as_deref() == Some(b.id.as_str())).copied().collect();
             let open = view.open_bins.contains(&b.id);
-            let (r, tg) = node(ui, view, depth, (!kids.is_empty()).then_some(open), Icon::Folder, &format!("{} ({})", b.name, b.media.len()), Node::Bin(b.id.clone()));
+            let (r, tg) = node(
+                ui,
+                view,
+                depth,
+                (!kids.is_empty()).then_some(open),
+                Icon::Folder,
+                &format!("{} ({})", b.name, b.media.len()),
+                Node::Bin(b.id.clone()),
+            );
             if tg && !view.open_bins.remove(&b.id) {
                 view.open_bins.insert(b.id.clone());
             }
@@ -833,9 +870,21 @@ fn tree_command(project: &mut Project, history: &mut History, view: &mut MediaVi
 /// and Media Tags.
 enum Dlg {
     /// New bin (`rename` None; inside `parent`, holding `media` for Save as Bin) or Rename.
-    Name { rename: Option<String>, parent: Option<String>, media: Vec<String>, name: String },
-    Search { rows: Vec<Row>, edit: Option<String>, name: String },
-    Tags { ids: Vec<String>, text: String },
+    Name {
+        rename: Option<String>,
+        parent: Option<String>,
+        media: Vec<String>,
+        name: String,
+    },
+    Search {
+        rows: Vec<Row>,
+        edit: Option<String>,
+        name: String,
+    },
+    Tags {
+        ids: Vec<String>,
+        text: String,
+    },
 }
 
 /// One criterion of Search Media Bins: a field, an operator and a value.
@@ -1146,7 +1195,13 @@ fn thumbnails(ui: &mut Ui, project: &Project, items: &[usize], sel: &[usize], th
             badges(p, m, project, thumb.right_top() + vec2(-2.0, 2.0), -1.0);
             if show_tags && !m.tags.is_empty() {
                 let at = Rect::from_min_size(pos2(tile.min.x + 3.0, tile.max.y - 16.0), vec2(tile.width() - 6.0, 13.0));
-                p.with_clip_rect(at.intersect(ui.clip_rect())).text(at.center(), Align2::CENTER_CENTER, m.tags.join(", "), t.font(t.font.ui), t.ink.glyph);
+                p.with_clip_rect(at.intersect(ui.clip_rect())).text(
+                    at.center(),
+                    Align2::CENTER_CENTER,
+                    m.tags.join(", "),
+                    t.font(t.font.ui),
+                    t.ink.glyph,
+                );
             }
             out.push((i, resp));
         }
@@ -1199,8 +1254,16 @@ fn badges(p: &Painter, m: &MediaItem, project: &Project, at: Pos2, dir: f32) {
     }
 }
 
-const DETAIL_COLS: [(&str, f32); 8] =
-    [("Name", 180.0), ("Use Count", 70.0), ("Type", 60.0), ("Length", 90.0), ("Frame Rate", 80.0), ("Frame Size", 90.0), ("Tags", 140.0), ("Path", 400.0)];
+const DETAIL_COLS: [(&str, f32); 8] = [
+    ("Name", 180.0),
+    ("Use Count", 70.0),
+    ("Type", 60.0),
+    ("Length", 90.0),
+    ("Frame Rate", 80.0),
+    ("Frame Size", 90.0),
+    ("Tags", 140.0),
+    ("Path", 400.0),
+];
 
 /// A row of the list or details view at row `k` below `top`: its response, the selection bar when selected.
 fn row_at(ui: &Ui, top: Pos2, width: f32, k: usize, i: usize, selected: bool) -> Response {
@@ -1298,7 +1361,14 @@ mod tests {
                 2 => (MediaType::Audio, "aac"),
                 _ => (MediaType::Image, "png"),
             };
-            let mut m = MediaItem { id: format!("m{k}"), name: format!("Clip {k:05}.mp4"), path: format!(r"D:\Shoot\Day {}\Clip {k:05}.mp4", k % 7).into(), media_type: t, codec: Some(codec.into()), ..Default::default() };
+            let mut m = MediaItem {
+                id: format!("m{k}"),
+                name: format!("Clip {k:05}.mp4"),
+                path: format!(r"D:\Shoot\Day {}\Clip {k:05}.mp4", k % 7).into(),
+                media_type: t,
+                codec: Some(codec.into()),
+                ..Default::default()
+            };
             if t != MediaType::Audio {
                 (m.width, m.height) = if k % 3 == 0 { (Some(3840), Some(2160)) } else { (Some(1920), Some(1080)) };
                 m.frame_rate = Some(if k % 2 == 0 { 25.0 } else { 29.97 });
@@ -1362,7 +1432,9 @@ mod tests {
         }
         for n in [5_000, 10_000] {
             let p = synthetic(n);
-            for (what, node, search) in [("search", Node::All, "clip 0 day"), ("smart bin", Node::Bin(p.bins[1].id.clone()), ""), ("tag", Node::Tag("interview".into()), "")] {
+            for (what, node, search) in
+                [("search", Node::All, "clip 0 day"), ("smart bin", Node::Bin(p.bins[1].id.clone()), ""), ("tag", Node::Tag("interview".into()), "")]
+            {
                 let t0 = std::time::Instant::now();
                 let hits = evaluate(&p, &node, search).len();
                 let ms = t0.elapsed().as_secs_f64() * 1000.0;

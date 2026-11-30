@@ -262,11 +262,33 @@ struct FrameRequest {
 
 impl FrameRequest {
     /// A request for `m` at `time` (file time), `w` x `h`, through the project's colour management.
-    fn for_media(m: &MediaItem, time: f64, width: u32, height: u32, scaler: &'static str, fps: Option<f64>, cm: crate::project::ColorManagement) -> Self {
+    fn for_media(
+        m: &MediaItem,
+        time: f64,
+        width: u32,
+        height: u32,
+        scaler: &'static str,
+        fps: Option<f64>,
+        cm: crate::project::ColorManagement,
+    ) -> Self {
         let (input, path) = crate::plan::source_input(m);
         let pre = if m.generator.is_some() { String::new() } else { crate::color::view_transform(m, cm) };
         let matrix = if pre.is_empty() { crate::plan::matrix(m) } else { None };
-        FrameRequest { id: 0, path, time, width, height, scaler, matrix, proxy: None, generator: m.generator.clone(), fps, nested: m.nested, pre, input }
+        FrameRequest {
+            id: 0,
+            path,
+            time,
+            width,
+            height,
+            scaler,
+            matrix,
+            proxy: None,
+            generator: m.generator.clone(),
+            fps,
+            nested: m.nested,
+            pre,
+            input,
+        }
     }
 }
 
@@ -369,12 +391,34 @@ pub(crate) fn premultiply(px: &mut [crate::Rgba8]) {
 /// The first frame of `path` (a still) at `w` x `h`, premultiplied; `pre` is its view transform (R38/R40a: a linear
 /// OpenEXR or Radiance HDR still, `MediaRef::pre`).
 pub(crate) fn still(path: &Path, w: u32, h: u32, scaler: &'static str, pre: &str) -> Result<Rgba8Image, String> {
-    decode_frame(&FrameRequest { id: 0, path: path.to_path_buf(), time: 0.0, width: w, height: h, scaler, matrix: None, proxy: None, generator: None, fps: None, nested: false, pre: pre.to_string(), input: Vec::new() })
+    decode_frame(&FrameRequest {
+        id: 0,
+        path: path.to_path_buf(),
+        time: 0.0,
+        width: w,
+        height: h,
+        scaler,
+        matrix: None,
+        proxy: None,
+        generator: None,
+        fps: None,
+        nested: false,
+        pre: pre.to_string(),
+        input: Vec::new(),
+    })
 }
 
 /// R40b: `still` for a float project's 16-bit or float source (`MediaRef::wide`): straight alpha, held as a picture
 /// `depth.factor()` times as wide, as the decoders hold such frames.
-pub(crate) fn still_wide(path: &Path, w: u32, h: u32, scaler: &'static str, pre: &str, matrix: Option<&str>, depth: crate::wide::Depth) -> Result<Rgba8Image, String> {
+pub(crate) fn still_wide(
+    path: &Path,
+    w: u32,
+    h: u32,
+    scaler: &'static str,
+    pre: &str,
+    matrix: Option<&str>,
+    depth: crate::wide::Depth,
+) -> Result<Rgba8Image, String> {
     let mut cmd = crate::proc::ffmpeg();
     cmd.args(["-v", "error", "-i"]).arg(path).args(["-frames:v", "1", "-vf"]);
     cmd.arg(format!("{pre}{}", depth.scale(w, h, scaler, matrix)));
@@ -691,7 +735,11 @@ impl<S: Screen> Preview<S> {
                     let (width, height) = decode_size(m, max_w);
                     // Draft and Preview read the video proxy, as the timeline preview does.
                     let proxy = matches!(self.quality, Quality::Draft | Quality::Preview) && crate::proxy::is_video(m);
-                    let req = FrameRequest { id: self.next_id, proxy: proxy.then(|| crate::proxy::ready(&m.path)).flatten(), ..FrameRequest::for_media(m, time, width, height, self.quality.scaler(), Some(rate(m)), cm) };
+                    let req = FrameRequest {
+                        id: self.next_id,
+                        proxy: proxy.then(|| crate::proxy::ready(&m.path)).flatten(),
+                        ..FrameRequest::for_media(m, time, width, height, self.quality.scaler(), Some(rate(m)), cm)
+                    };
                     self.next_id += 1;
                     let _ = self.tx.send(req);
                 }
@@ -991,7 +1039,8 @@ mod tests {
     #[test]
     fn decoded_alpha_is_premultiplied_in_gamma_space() {
         use crate::Rgba8;
-        let mut px = [[255, 255, 255, 128], [200, 100, 0, 255], [90, 90, 90, 0], [255, 0, 64, 64]].map(|[r, g, b, a]| Rgba8::from_rgba_premultiplied(r, g, b, a));
+        let mut px = [[255, 255, 255, 128], [200, 100, 0, 255], [90, 90, 90, 0], [255, 0, 64, 64]]
+            .map(|[r, g, b, a]| Rgba8::from_rgba_premultiplied(r, g, b, a));
         premultiply(&mut px);
         assert_eq!(px.map(|p| p.to_array()), [[128, 128, 128, 128], [200, 100, 0, 255], [0, 0, 0, 0], [64, 0, 16, 64]]);
     }

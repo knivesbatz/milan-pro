@@ -386,7 +386,11 @@ fn status_block(p: &Painter, rect: Rect, status_h: f32, frame: Rect, project: &P
         (Icon::New, format!("{}x{}, {fps:.3}p", s.width, s.height), ink),
         (Icon::StatusPreview, format!("{pw}x{ph}, {fps:.3}p"), warn),
         (Icon::StatusFrame, frame_no.to_string(), ink),
-        (Icon::StatusDisplay, format!("{}x{}{}", frame.width() as u32, frame.height() as u32, shown_fps.map_or(String::new(), |f| format!(", {f:.3}"))), warn),
+        (
+            Icon::StatusDisplay,
+            format!("{}x{}{}", frame.width() as u32, frame.height() as u32, shown_fps.map_or(String::new(), |f| format!(", {f:.3}"))),
+            warn,
+        ),
     ];
     let galleys: Vec<_> = items.iter().map(|(_, s, c)| p.layout_no_wrap(s.clone(), font.clone(), *c)).collect();
     let (icon_w, gap, sep) = (14.0, 6.0, 30.0);
@@ -500,11 +504,8 @@ fn rotated_image(tex: TextureId, r: Rect, rot: u16, region: [f32; 4]) -> Shape {
 
 fn fit_rect_to_aspect(container: Rect, aspect: f32) -> Rect {
     let ca = container.width() / container.height().max(0.001);
-    let (w, h) = if ca > aspect {
-        (container.height() * aspect, container.height())
-    } else {
-        (container.width(), container.width() / aspect.max(0.001))
-    };
+    let (w, h) =
+        if ca > aspect { (container.height() * aspect, container.height()) } else { (container.width(), container.width() / aspect.max(0.001)) };
     let r = Rect::from_center_size(container.center(), vec2(w, h));
     Rect::from_min_max(r.min.round(), r.max.round())
 }

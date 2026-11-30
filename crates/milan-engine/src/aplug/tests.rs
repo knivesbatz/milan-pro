@@ -42,7 +42,10 @@ fn parameters_map_both_ways() {
     let plain = AParam { id: 2, min: -24.0, max: 24.0, default: 0.0, ..Default::default() };
     assert_eq!((to_milan(&plain, -6.0), to_plug(&plain, 30.0)), (-6.0, 24.0));
     // The registry entry.
-    let cache = ScanCache { version: 2, binaries: vec![scan::Binary { path: PathBuf::from(r"C:\x\Thing.vst3"), audio: vec![d.clone()], ..Default::default() }] };
+    let cache = ScanCache {
+        version: 2,
+        binaries: vec![scan::Binary { path: PathBuf::from(r"C:\x\Thing.vst3"), audio: vec![d.clone()], ..Default::default() }],
+    };
     set_registry(&cache, &OfxPrefs::default());
     let id = id_of(&d);
     assert_eq!(id, "vst3:ABCDEF0123456789ABCDEF0123456789");
@@ -75,7 +78,10 @@ fn test_modules() -> PathBuf {
         let build = |tool: &str| {
             let target = repo.join("target").join(tool);
             let mut cmd = std::process::Command::new(&cargo);
-            cmd.args(["build", "--release", "--offline", "--quiet", "--manifest-path"]).arg(repo.join("tools").join(tool).join("Cargo.toml")).arg("--target-dir").arg(&target);
+            cmd.args(["build", "--release", "--offline", "--quiet", "--manifest-path"])
+                .arg(repo.join("tools").join(tool).join("Cargo.toml"))
+                .arg("--target-dir")
+                .arg(&target);
             let st = crate::proc::output(&mut cmd).expect("cargo runs");
             assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
             target.join("release")
@@ -140,7 +146,9 @@ fn registered() -> ScanCache {
 
 /// The registered test effects: (gain, crash, hang, clap gain).
 fn ids() -> [String; 4] {
-    let find = |name: &str| entries().into_iter().find(|e| e.name == name).map(|e| e.id).unwrap_or_else(|| panic!("{name} is not registered: {:?}", entries()));
+    let find = |name: &str| {
+        entries().into_iter().find(|e| e.name == name).map(|e| e.id).unwrap_or_else(|| panic!("{name} is not registered: {:?}", entries()))
+    };
     [find("Milan Test Gain"), find("Milan Test Crash"), find("Milan Test Hang"), find("Milan Test CLAP Gain")]
 }
 
@@ -174,7 +182,10 @@ fn vst3_and_clap_modules_are_scanned() {
     assert!(vst3.errors.is_empty(), "{:?}", vst3.errors);
     assert_eq!(vst3.audio.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Milan Test Gain", "Milan Test Crash", "Milan Test Hang"]);
     let gain = &vst3.audio[0];
-    assert_eq!((gain.vendor.as_str(), gain.category.as_str(), gain.latency, gain.has_editor, gain.error.as_str()), ("Milan Test", "Fx|Tools", 64, true, ""));
+    assert_eq!(
+        (gain.vendor.as_str(), gain.category.as_str(), gain.latency, gain.has_editor, gain.error.as_str()),
+        ("Milan Test", "Fx|Tools", 64, true, "")
+    );
     assert_eq!(gain.params.iter().map(|p| (p.id, p.name.as_str(), p.steps)).collect::<Vec<_>>(), [(0, "Gain", 0), (1, "Wet", 0), (2, "Program", 2)]);
     assert_eq!(gain.params[2].options, ["Unity", "Half", "Double"]);
     assert!(gain.params[2].program);
@@ -183,7 +194,10 @@ fn vst3_and_clap_modules_are_scanned() {
     assert_eq!(clap.audio.len(), 1);
     let cg = &clap.audio[0];
     assert_eq!((cg.name.as_str(), cg.vendor.as_str(), cg.latency, cg.error.as_str()), ("Milan Test CLAP Gain", "Milan Test", 32, ""));
-    assert_eq!(cg.params.iter().map(|p| (p.id, p.name.as_str(), p.min, p.max, p.default)).collect::<Vec<_>>(), [(0, "Gain", 0.0, 2.0, 1.0), (1, "Mute", 0.0, 1.0, 0.0)]);
+    assert_eq!(
+        cg.params.iter().map(|p| (p.id, p.name.as_str(), p.min, p.max, p.default)).collect::<Vec<_>>(),
+        [(0, "Gain", 0.0, 2.0, 1.0), (1, "Mute", 0.0, 1.0, 0.0)]
+    );
     let [g, c, h, cl] = ids();
     assert!(g.starts_with(VST3) && c.starts_with(VST3) && h.starts_with(VST3) && cl.starts_with(CLAP));
     let info = crate::plugins::find(&g).unwrap();
@@ -244,7 +258,13 @@ fn pdc_aligns_a_latent_plug_in_with_a_dry_track() {
     let want: Vec<f32> = (0..n as i64).map(|k| 3.0 * wet(k)).collect();
     let got = left(&out);
     let first_bad = got.iter().zip(&want).position(|(a, b)| (a - b).abs() > 1e-5);
-    assert_eq!(first_bad, None, "misaligned at {first_bad:?}: got {:?}, want {:?}", &got[first_bad.unwrap_or(0)..(first_bad.unwrap_or(0) + 4).min(n)], &want[first_bad.unwrap_or(0)..(first_bad.unwrap_or(0) + 4).min(n)]);
+    assert_eq!(
+        first_bad,
+        None,
+        "misaligned at {first_bad:?}: got {:?}, want {:?}",
+        &got[first_bad.unwrap_or(0)..(first_bad.unwrap_or(0) + 4).min(n)],
+        &want[first_bad.unwrap_or(0)..(first_bad.unwrap_or(0) + 4).min(n)]
+    );
     close_hosts();
 }
 
@@ -405,7 +425,12 @@ fn render_matches_preview_with_a_vst3_fx() {
     let [g, ..] = ids();
     let dir = scan::tests::temp("render-vst3");
     let src = dir.join("tone.wav");
-    let ok = crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "pcm_f32le"]).arg(&src).status().unwrap().success();
+    let ok = crate::proc::ffmpeg()
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "pcm_f32le"])
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
     assert!(ok);
     let m = crate::media::probe_media(&src).unwrap();
     let mut p = Project::new("vst3");
@@ -414,7 +439,10 @@ fn render_matches_preview_with_a_vst3_fx() {
     p.timeline.audio_tracks[0].clips.push(c);
     p.timeline.audio_tracks[0].fx.push(fx_of(&g, &[("p0", 0.75), ("p1", 1.0)]));
     p.media_pool = vec![m];
-    let t = crate::render::BUILTIN.iter().find(|t| t.name.contains("WAV") || t.name.contains("Wave")).unwrap_or_else(|| panic!("a WAV template: {:?}", crate::render::BUILTIN.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
+    let t = crate::render::BUILTIN
+        .iter()
+        .find(|t| t.name.contains("WAV") || t.name.contains("Wave"))
+        .unwrap_or_else(|| panic!("a WAV template: {:?}", crate::render::BUILTIN.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
     let out = dir.join("out.wav");
     let job = crate::render::start(&p, t, out.clone(), (0.0, 1.0), Default::default(), crate::Repaint::default());
     while job.status() == crate::render::Status::Running {
@@ -423,7 +451,10 @@ fn render_matches_preview_with_a_vst3_fx() {
     assert_eq!(job.status(), crate::render::Status::Done);
     // The preview: the same plan through a mixer.
     // The render's default options quickfade the edges (10 ms): the preview plan the same, as playback does with the option on.
-    let plan = std::sync::Arc::new(crate::plan::AudioPlan { quickfade: if crate::render::Opts::default().quickfade { crate::plan::QUICKFADE } else { 0.0 }, ..crate::plan::compile_audio(&p) });
+    let plan = std::sync::Arc::new(crate::plan::AudioPlan {
+        quickfade: if crate::render::Opts::default().quickfade { crate::plan::QUICKFADE } else { 0.0 },
+        ..crate::plan::compile_audio(&p)
+    });
     let mut mixer = Mixer::ffmpeg();
     let mut want = vec![0f32; 2 * 48_000];
     for (i, b) in want.chunks_mut(2 * MB).enumerate() {
@@ -437,7 +468,12 @@ fn render_matches_preview_with_a_vst3_fx() {
     let n = got.len().min(want.len());
     let diff = got[..n].iter().zip(&want[..n]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
     let first = got[..n].iter().zip(&want[..n]).position(|(a, b)| (a - b).abs() > 2e-4);
-    assert!(diff < 2e-4, "the render differs from the preview by {diff}, first at {first:?} of {n}: got {:?} want {:?}", first.map(|i| &got[i..(i + 6).min(n)]), first.map(|i| &want[i..(i + 6).min(n)]));
+    assert!(
+        diff < 2e-4,
+        "the render differs from the preview by {diff}, first at {first:?} of {n}: got {:?} want {:?}",
+        first.map(|i| &got[i..(i + 6).min(n)]),
+        first.map(|i| &want[i..(i + 6).min(n)])
+    );
     // And something is heard (the whole tone goes through the delayed, compensated path).
     let peak = want.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     assert!(peak > 0.05, "peak {peak}");

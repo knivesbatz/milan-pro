@@ -52,7 +52,18 @@ pub struct LoudPrefs {
 
 impl Default for LoudPrefs {
     fn default() -> Self {
-        Self { mode: Mode::Ebu, blocking: false, range: 3, wide: false, absolute: false, show_true_peak: false, labels: true, hold_peaks: false, hold_valleys: false, open_editor: true }
+        Self {
+            mode: Mode::Ebu,
+            blocking: false,
+            range: 3,
+            wide: false,
+            absolute: false,
+            show_true_peak: false,
+            labels: true,
+            hold_peaks: false,
+            hold_valleys: false,
+            open_editor: true,
+        }
     }
 }
 
@@ -216,7 +227,10 @@ pub fn loudness_meters(ui: &mut Ui, l: &mut Loudness, ring: &Arc<Ring>, p: &Loud
     }
 
     // Meters.
-    let area = Rect::from_min_max(pos2(rect.min.x + stats_w + 8.0, rect.min.y + 8.0), pos2(rect.max.x - 8.0, rect.max.y - if p.labels { 20.0 } else { 6.0 }));
+    let area = Rect::from_min_max(
+        pos2(rect.min.x + stats_w + 8.0, rect.min.y + 8.0),
+        pos2(rect.max.x - 8.0, rect.max.y - if p.labels { 20.0 } else { 6.0 }),
+    );
     if area.width() < 40.0 || area.height() < 40.0 {
         return;
     }
@@ -225,7 +239,11 @@ pub fn loudness_meters(ui: &mut Ui, l: &mut Loudness, ring: &Arc<Ring>, p: &Loud
     let bar_w = 14.0;
     let label_w = if p.labels { 30.0 } else { 0.0 };
     let x0 = area.min.x + label_w;
-    let bars = [("M", r.momentary, Some((r.max_momentary, r.min_momentary))), ("S", r.short_term, Some((r.max_short, r.min_short))), ("I", r.integrated, None)];
+    let bars = [
+        ("M", r.momentary, Some((r.max_momentary, r.min_momentary))),
+        ("S", r.short_term, Some((r.max_short, r.min_short))),
+        ("I", r.integrated, None),
+    ];
     for (k, (name, v, holds)) in bars.iter().enumerate() {
         let well = Rect::from_min_size(pos2(x0 + k as f32 * (bar_w + 8.0), area.min.y), vec2(bar_w, area.height()));
         super::widgets::meter_well(&painter, well, &t);
@@ -236,7 +254,11 @@ pub fn loudness_meters(ui: &mut Ui, l: &mut Loudness, ring: &Arc<Ring>, p: &Loud
             // Green up to the target, yellow above it.
             painter.rect_filled(Rect::from_x_y_ranges(well.x_range(), Rangef::new(y.max(y0), well.max.y)), 0.0, t.meter_green);
             if y < y0 {
-                painter.rect_filled(Rect::from_x_y_ranges(well.x_range(), Rangef::new(y, y0)), 0.0, if lu > 3.0 { t.meter_red } else { t.meter_yellow });
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(well.x_range(), Rangef::new(y, y0)),
+                    0.0,
+                    if lu > 3.0 { t.meter_red } else { t.meter_yellow },
+                );
             }
         }
         if let Some((max, min)) = holds {
@@ -307,10 +329,23 @@ mod tests {
     fn options_follow_the_menu_and_old_prefs_load() {
         let p: LoudPrefs = serde_json::from_str("{}").unwrap();
         assert_eq!(p, LoudPrefs::default());
-        assert_eq!((p.checked(LoudCmd::Mode(Mode::Ebu)), p.checked(LoudCmd::Range(3)), p.checked(LoudCmd::Labels)), (Some(true), Some(true), Some(true)));
+        assert_eq!(
+            (p.checked(LoudCmd::Mode(Mode::Ebu)), p.checked(LoudCmd::Range(3)), p.checked(LoudCmd::Labels)),
+            (Some(true), Some(true), Some(true))
+        );
         assert_eq!(p.checked(LoudCmd::ResetClip), None);
         let mut q = p;
-        for c in [LoudCmd::Mode(Mode::Atsc), LoudCmd::BlockingFilter, LoudCmd::Range(7), LoudCmd::Wide(true), LoudCmd::Absolute, LoudCmd::ShowTruePeak, LoudCmd::Labels, LoudCmd::HoldPeaks, LoudCmd::HoldValleys] {
+        for c in [
+            LoudCmd::Mode(Mode::Atsc),
+            LoudCmd::BlockingFilter,
+            LoudCmd::Range(7),
+            LoudCmd::Wide(true),
+            LoudCmd::Absolute,
+            LoudCmd::ShowTruePeak,
+            LoudCmd::Labels,
+            LoudCmd::HoldPeaks,
+            LoudCmd::HoldValleys,
+        ] {
             q.apply(c);
             assert_eq!(q.checked(c), Some(c != LoudCmd::Labels), "{c:?}");
         }

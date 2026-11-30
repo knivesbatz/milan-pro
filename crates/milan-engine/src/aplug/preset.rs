@@ -24,7 +24,10 @@ pub fn encode(p: &Preset, name: &str) -> Vec<u8> {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MetaInfo>\n\t<Attribute id=\"MediaType\" value=\"VstPreset\" type=\"string\" flags=\"writeProtected\"/>\n\t<Attribute id=\"PlugInCategory\" value=\"Fx\" type=\"string\" flags=\"writeProtected\"/>\n\t<Attribute id=\"PlugInName\" value=\"{}\" type=\"string\" flags=\"writeProtected\"/>\n</MetaInfo>\n",
         name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     );
-    let chunks: Vec<(&[u8; 4], &[u8])> = [(b"Comp", p.component.as_slice()), (b"Cont", p.controller.as_slice()), (b"Info", info.as_bytes())].into_iter().filter(|c| !c.1.is_empty()).collect();
+    let chunks: Vec<(&[u8; 4], &[u8])> = [(b"Comp", p.component.as_slice()), (b"Cont", p.controller.as_slice()), (b"Info", info.as_bytes())]
+        .into_iter()
+        .filter(|c| !c.1.is_empty())
+        .collect();
     let mut out = Vec::with_capacity(HEADER + chunks.iter().map(|c| c.1.len()).sum::<usize>() + 8 + chunks.len() * 20);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -72,7 +75,9 @@ pub fn decode(b: &[u8]) -> io::Result<Preset> {
     let mut p = Preset { class_id, ..Default::default() };
     for k in 0..n {
         let at = list_at as usize + 8 + k * 20;
-        let (Some(id), Some(off), Some(size)) = (b.get(at..at + 4), le_i64(b, at + 4), le_i64(b, at + 12)) else { return Err(bad("a chunk entry is cut short")) };
+        let (Some(id), Some(off), Some(size)) = (b.get(at..at + 4), le_i64(b, at + 4), le_i64(b, at + 12)) else {
+            return Err(bad("a chunk entry is cut short"));
+        };
         if off < 0 || size < 0 || (off + size) as usize > b.len() {
             return Err(bad("a chunk lies outside the file"));
         }
@@ -92,7 +97,7 @@ mod tests {
 
     #[test]
     fn vstpreset_round_trips_and_rejects_junk() {
-        let p = Preset { class_id: "4d694c616e5465737447616" .to_string() + "96e000001", component: vec![1, 2, 3, 4, 5], controller: vec![9] };
+        let p = Preset { class_id: "4d694c616e5465737447616".to_string() + "96e000001", component: vec![1, 2, 3, 4, 5], controller: vec![9] };
         let bytes = encode(&p, "Milan <Test> & Gain");
         assert_eq!(&bytes[..4], b"VST3");
         assert_eq!(&bytes[8..40], b"4D694C616E546573744761696E000001");

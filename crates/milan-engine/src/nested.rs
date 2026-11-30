@@ -105,7 +105,8 @@ pub fn load(path: &Path, stack: &[PathBuf]) -> Result<Arc<Child>, String> {
     let end = crate::render::content_end(&p);
     // shortcut: a nested timeline always quickfades its bare event edges (Options › Quickfade Audio Edits' default) and
     // plays its FX under Bypass All Audio FX; hand the parent plan's options down if anyone turns those off and minds.
-    let audio = NestedMix { plan: Ok(AudioPlan { quickfade: plan::QUICKFADE, ..plan::compile_audio_in(&p, &inside) }), end, gain: p.timeline.master.gain };
+    let audio =
+        NestedMix { plan: Ok(AudioPlan { quickfade: plan::QUICKFADE, ..plan::compile_audio_in(&p, &inside) }), end, gain: p.timeline.master.gain };
     let mut deps = vec![(path.clone(), t)];
     for m in p.media_pool.iter().filter(|m| m.nested) {
         deps.push((m.path.clone(), mtime(&m.path)));
@@ -273,7 +274,14 @@ mod tests {
     fn solid(color: &str) -> MediaItem {
         let s = find("milan.gen.solid").unwrap();
         let fx = new_fx(s, s.presets.iter().find(|p| p.name == color));
-        MediaItem { id: format!("solid-{color}"), name: color.into(), media_type: MediaType::Image, duration: 86400.0, generator: Some(fx), ..Default::default() }
+        MediaItem {
+            id: format!("solid-{color}"),
+            name: color.into(),
+            media_type: MediaType::Image,
+            duration: 86400.0,
+            generator: Some(fx),
+            ..Default::default()
+        }
     }
 
     /// A 320x180, 30 fps project showing `m` for `len` seconds from 0.
@@ -339,7 +347,8 @@ mod tests {
         let (img, err) = frame(&parent, 3.0);
         assert!(err.is_none() && img.pixels.iter().all(|p| *p == Rgba8::RED), "{err:?} {:?}", img.pixels[0]);
         assert!(frame(&parent, 1.0).0.pixels.iter().all(|p| *p == Rgba8::BLUE), "before the nested event");
-        child.timeline.video_tracks[0].motion = Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Linear }] };
+        child.timeline.video_tracks[0].motion =
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Linear }] };
         save(&mut child, &path, 10);
         let img = frame(&parent, 3.0).0;
         assert_eq!((img.pixels[18 * 64 + 32], img.pixels[0]), (Rgba8::RED, Rgba8::BLUE));
@@ -439,7 +448,8 @@ mod tests {
     #[test]
     fn create_nested_keeps_the_picture_and_undoes() {
         let d = dir("create");
-        let half = |x: f32| Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.5, h: 0.5, x, ..Default::default() }, curve: Curve::Linear }] };
+        let half =
+            |x: f32| Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.5, h: 0.5, x, ..Default::default() }, curve: Curve::Linear }] };
         let mut p = project(solid("Blue"), 10.0);
         p.timeline.video_tracks.insert(0, Track::new("Top", TrackKind::Video));
         p.timeline.video_tracks.insert(1, Track::new("Mid", TrackKind::Video));
@@ -493,7 +503,14 @@ mod tests {
     fn edges_and_pictures_of_a_nested_timeline() {
         let d = dir("edges");
         let path = d.join("child.mnle");
-        let wav = MediaItem { id: "w".into(), path: d.join("w.wav"), media_type: MediaType::Audio, duration: 10.0, sample_rate: Some(48_000), ..Default::default() };
+        let wav = MediaItem {
+            id: "w".into(),
+            path: d.join("w.wav"),
+            media_type: MediaType::Audio,
+            duration: 10.0,
+            sample_rate: Some(48_000),
+            ..Default::default()
+        };
         let mut child = project(solid("Red"), 4.0);
         let mut c = Clip::from_media(&wav, 1.0);
         c.duration = 3.0;
@@ -514,7 +531,14 @@ mod tests {
     fn nested_sound_is_the_childs_master_bus() {
         let d = dir("sound");
         let path = d.join("child.mnle");
-        let wav = MediaItem { id: "w".into(), path: d.join("w.wav"), media_type: MediaType::Audio, duration: 10.0, sample_rate: Some(48_000), ..Default::default() };
+        let wav = MediaItem {
+            id: "w".into(),
+            path: d.join("w.wav"),
+            media_type: MediaType::Audio,
+            duration: 10.0,
+            sample_rate: Some(48_000),
+            ..Default::default()
+        };
         let mut child = Project::new("c");
         let mut c = Clip::from_media(&wav, 1.0);
         c.duration = 3.0;

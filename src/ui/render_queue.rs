@@ -33,7 +33,11 @@ impl QueueWindow {
         }
         let (size, modal) = (vec2(780.0, 360.0), self.modal);
         let body = |ui: &mut Ui| self.body(ui, queue);
-        let (closed, x) = if modal { dialogs::modal(ctx, "render_queue", "Render Queue", size, body) } else { dialogs::window(ctx, "render_queue", "Render Queue", size, body) };
+        let (closed, x) = if modal {
+            dialogs::modal(ctx, "render_queue", "Render Queue", size, body)
+        } else {
+            dialogs::window(ctx, "render_queue", "Render Queue", size, body)
+        };
         if closed || x {
             if self.modal {
                 // Closing the batch's progress cancels the batch, as the script's Cancel does.
@@ -93,7 +97,10 @@ impl QueueWindow {
             }
             let paused = st == Some(JobState::Paused);
             let can_pause = matches!(st, Some(JobState::Queued | JobState::Paused));
-            if widgets::push_button_enabled(ui, can_pause, if paused { "Resume" } else { "Pause" }).on_disabled_hover_text("A render that has started can only be cancelled.").clicked() {
+            if widgets::push_button_enabled(ui, can_pause, if paused { "Resume" } else { "Pause" })
+                .on_disabled_hover_text("A render that has started can only be cancelled.")
+                .clicked()
+            {
                 queue.pause(&id);
             }
             if widgets::push_button_enabled(ui, matches!(st, Some(JobState::Queued | JobState::Paused | JobState::Running)), "Cancel").clicked() {
@@ -194,7 +201,11 @@ impl BatchRender {
                             for t in templates.iter().filter(|t| &t.format() == f) {
                                 let mut on = self.ticked.contains(&t.name);
                                 if widgets::checkbox(ui, &mut on, &t.name).changed() {
-                                    if on { self.ticked.insert(t.name.clone()) } else { self.ticked.remove(&t.name) };
+                                    if on {
+                                        self.ticked.insert(t.name.clone())
+                                    } else {
+                                        self.ticked.remove(&t.name)
+                                    };
                                 }
                             }
                         });
@@ -204,7 +215,9 @@ impl BatchRender {
             let tl = &project.timeline;
             ui.horizontal(|ui| {
                 widgets::radio_value(ui, &mut self.mode, BatchMode::Project, "Render Project");
-                ui.add_enabled_ui(tl.loop_region.is_some_and(|(a, b)| b > a), |ui| widgets::radio_value(ui, &mut self.mode, BatchMode::Selection, "Render Selection"));
+                ui.add_enabled_ui(tl.loop_region.is_some_and(|(a, b)| b > a), |ui| {
+                    widgets::radio_value(ui, &mut self.mode, BatchMode::Selection, "Render Selection")
+                });
                 ui.add_enabled_ui(!tl.regions.is_empty(), |ui| widgets::radio_value(ui, &mut self.mode, BatchMode::Regions, "Render Regions"));
             });
             if let Some(e) = &self.error {
@@ -310,7 +323,8 @@ impl RenderTracks {
                 if !may_overwrite(&jobs.iter().map(|j| j.1.as_path()).collect::<Vec<_>>()) {
                     return Some(Vec::new());
                 }
-                let ids: Result<Vec<String>, String> = jobs.iter().map(|(p, out)| queue.add(p, t, out.clone(), range, Opts { quickfade: prefs.quickfade, ..Opts::default() })).collect();
+                let ids: Result<Vec<String>, String> =
+                    jobs.iter().map(|(p, out)| queue.add(p, t, out.clone(), range, Opts { quickfade: prefs.quickfade, ..Opts::default() })).collect();
                 ids.map_err(|e| self.error = Some(e)).ok()
             }
             (Some(_), _) | (None, true) => Some(Vec::new()),

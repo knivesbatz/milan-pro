@@ -22,7 +22,9 @@ pub fn reports_dir() -> Option<PathBuf> {
 pub fn create(dir: &Path, prefs: Option<&Path>, logs: Option<&Path>, crashes: Option<&Path>, privacy: bool) -> std::io::Result<Report> {
     std::fs::create_dir_all(dir)?;
     let mut sections = Vec::new();
-    let text = |name: &'static str, body: String| -> (&'static str, Result<(), String>) { (name, std::fs::write(dir.join(name), body).map_err(|e| e.to_string())) };
+    let text = |name: &'static str, body: String| -> (&'static str, Result<(), String>) {
+        (name, std::fs::write(dir.join(name), body).map_err(|e| e.to_string()))
+    };
     sections.push(text("README.txt", readme(privacy)));
     sections.push(text("system.txt", system_info(privacy)));
     sections.push(text("ffmpeg.txt", ffmpeg_info()));
@@ -82,7 +84,16 @@ pub fn system_info(privacy: bool) -> String {
     let _ = writeln!(s);
     let _ = writeln!(s, "[Displays]");
     for m in crate::ui::monitors::list() {
-        let _ = writeln!(s, "{} {} {}x{} at {}%{}", m.name, m.model, m.rect.width(), m.rect.height(), (m.scale * 100.0).round(), if m.primary { " (primary)" } else { "" });
+        let _ = writeln!(
+            s,
+            "{} {} {}x{} at {}%{}",
+            m.name,
+            m.model,
+            m.rect.width(),
+            m.rect.height(),
+            (m.scale * 100.0).round(),
+            if m.primary { " (primary)" } else { "" }
+        );
     }
     s
 }
@@ -137,10 +148,18 @@ pub fn gpus() -> Vec<String> {
                 }
                 let name = String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_string();
                 let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-                let driver = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).map(|v| format!("{}.{}.{}.{}", (v >> 48) & 0xffff, (v >> 32) & 0xffff, (v >> 16) & 0xffff, v & 0xffff)).unwrap_or_else(|_| "unknown".into());
+                let driver = adapter
+                    .CheckInterfaceSupport(&IDXGIDevice::IID)
+                    .map(|v| format!("{}.{}.{}.{}", (v >> 48) & 0xffff, (v >> 32) & 0xffff, (v >> 16) & 0xffff, v & 0xffff))
+                    .unwrap_or_else(|_| "unknown".into());
                 let outputs = (0..).take_while(|&j| adapter.EnumOutputs(j).is_ok()).count();
                 let vram = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
-                out.push(format!("{name}{}: {vram:.1} GB dedicated, driver {driver}, {outputs} output(s), vendor 0x{:04X} device 0x{:04X}", if software { " (software)" } else { "" }, desc.VendorId, desc.DeviceId));
+                out.push(format!(
+                    "{name}{}: {vram:.1} GB dedicated, driver {driver}, {outputs} output(s), vendor 0x{:04X} device 0x{:04X}",
+                    if software { " (software)" } else { "" },
+                    desc.VendorId,
+                    desc.DeviceId
+                ));
             }
         }
         if out.is_empty() {

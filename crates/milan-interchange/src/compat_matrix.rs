@@ -17,14 +17,19 @@ use std::path::PathBuf;
 use crate::engine::plugins;
 use crate::{vegas_examples, vegas_map};
 
-const BEGIN: &str = "<!-- compat-matrix:begin: written by interchange::compat_matrix from docs/compat/*.csv, vegas_map and tests/vegas; do not edit by hand -->";
+const BEGIN: &str =
+    "<!-- compat-matrix:begin: written by interchange::compat_matrix from docs/compat/*.csv, vegas_map and tests/vegas; do not edit by hand -->";
 const END: &str = "<!-- compat-matrix:end -->";
 
 /// The tests behind every VEGAS import claim (Native and Adapter rows).
-const IMPORT_TESTS: &[&str] = &["interchange::vegas_map::tests::every_row_lands_on_a_built_in_parameter", "interchange::vegas_examples::every_example_imports_as_expected"];
+const IMPORT_TESTS: &[&str] =
+    &["interchange::vegas_map::tests::every_row_lands_on_a_built_in_parameter", "interchange::vegas_examples::every_example_imports_as_expected"];
 
 /// DirectX audio names found in a VEGAS DLL that may not be plug-ins VEGAS lists, with the question to settle.
-const DX_INVESTIGATE: &[(&str, &str)] = &[("VEGAS Dither", "Named in the DLL's string table beside the Track FX; whether VEGAS lists it as an audio FX is to be checked in VEGAS's Plug-In Manager")];
+const DX_INVESTIGATE: &[(&str, &str)] = &[(
+    "VEGAS Dither",
+    "Named in the DLL's string table beside the Track FX; whether VEGAS lists it as an audio FX is to be checked in VEGAS's Plug-In Manager",
+)];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Status {
@@ -180,7 +185,8 @@ fn vegas_rows(ex: &[(String, String, String)]) -> Vec<Group> {
         },
     ];
     for r in &inv {
-        let (kind, file, index, ident, label) = (r["kind"].as_str(), r["file"].as_str(), r["index"].as_str(), r["identifier"].as_str(), r["label"].as_str());
+        let (kind, file, index, ident, label) =
+            (r["kind"].as_str(), r["file"].as_str(), r["index"].as_str(), r["identifier"].as_str(), r["label"].as_str());
         let mapped = (!ident.is_empty()).then(|| vegas_map::to_milan(ident)).flatten();
         let (g, place) = match kind {
             "ofx" if index.is_empty() => (0, format!("`{file}`")),
@@ -200,7 +206,13 @@ fn vegas_rows(ex: &[(String, String, String)]) -> Vec<Group> {
                 1 => "1 setting carried".to_string(),
                 n => format!("{n} settings carried"),
             };
-            let detail = format!("`{}` ({}); vegas_map row `{}` → `{}`, {carried}; checked in `tests/vegas/{example}`", m.milan, info.name, short(m.vegas), m.milan);
+            let detail = format!(
+                "`{}` ({}); vegas_map row `{}` → `{}`, {carried}; checked in `tests/vegas/{example}`",
+                m.milan,
+                info.name,
+                short(m.vegas),
+                m.milan
+            );
             Row { plugin, place, status: Status::Native, detail, tests: IMPORT_TESTS.iter().map(|s| s.to_string()).collect() }
         } else {
             match kind {
@@ -238,7 +250,10 @@ fn vegas_rows(ex: &[(String, String, String)]) -> Vec<Group> {
                     } else if let Some(id) = vegas_map::audio_to_milan(label) {
                         let info = plugins::find(id).unwrap_or_else(|| panic!("{id} is not a built-in"));
                         let example = example_for(ex, &format!("\"{label}\""), id);
-                        let detail = format!("VEGAS import by name → `{id}` ({}); settings not carried (the script API exposes no DirectX parameters), a Milan preset of the same name is used when there is one; checked in `tests/vegas/{example}`", info.name);
+                        let detail = format!(
+                            "VEGAS import by name → `{id}` ({}); settings not carried (the script API exposes no DirectX parameters), a Milan preset of the same name is used when there is one; checked in `tests/vegas/{example}`",
+                            info.name
+                        );
                         Row { plugin, place, status: Status::Adapter, detail, tests: IMPORT_TESTS.iter().map(|s| s.to_string()).collect() }
                     } else {
                         let detail = "No DirectX host in Milan Pro and no stand-in in `vegas_map`; the import leaves it out and says so".to_string();
@@ -275,7 +290,13 @@ fn other_rows() -> Group {
                 s => panic!("tested-plugins.csv: status {s} (native and adapter rows come from vegas_map)"),
             };
             let detail = format!("{}: {}", r["interface"], r["detail"]);
-            Row { plugin: r["plugin"].clone(), place: r["source"].clone(), status, detail, tests: r["tests"].split_whitespace().map(String::from).collect() }
+            Row {
+                plugin: r["plugin"].clone(),
+                place: r["source"].clone(),
+                status,
+                detail,
+                tests: r["tests"].split_whitespace().map(String::from).collect(),
+            }
         })
         .collect();
     Group {
@@ -312,27 +333,41 @@ fn render() -> (String, Vec<String>) {
     }
     let mut s = String::new();
     let _ = writeln!(s, "{BEGIN}\n");
-    let _ = writeln!(s, "Written from `docs/compat/vegas15-inventory.csv`, `docs/compat/ofx-vegas15.csv`, `docs/compat/tested-plugins.csv`, \
+    let _ = writeln!(
+        s,
+        "Written from `docs/compat/vegas15-inventory.csv`, `docs/compat/ofx-vegas15.csv`, `docs/compat/tested-plugins.csv`, \
                         `crates/milan-interchange/src/vegas_map.rs` and `tests/vegas/` by `interchange::compat_matrix`. \
                         `cargo test --release -p milan-interchange compat_matrix` fails when this section is stale or a row claims support without \
-                        a test that exists; `MILAN_WRITE_COMPAT=1 cargo test --release -p milan-interchange compat_matrix` rewrites it.\n");
+                        a test that exists; `MILAN_WRITE_COMPAT=1 cargo test --release -p milan-interchange compat_matrix` rewrites it.\n"
+    );
     let _ = writeln!(s, "Each row has exactly one status, in its own column:\n");
-    let _ = writeln!(s, "- **Native equivalent**: a VEGAS plug-in the VEGAS import turns into a Milan Pro built-in with its settings (the `vegas_map` row).");
+    let _ = writeln!(
+        s,
+        "- **Native equivalent**: a VEGAS plug-in the VEGAS import turns into a Milan Pro built-in with its settings (the `vegas_map` row)."
+    );
     let _ = writeln!(s, "- **Standard interface**: the plug-in runs in Milan Pro's own OFX, VST3, CLAP or AE-format host.");
     let _ = writeln!(s, "- **Adapter**: the VEGAS import replaces it by name with a Milan Pro built-in, without its settings.");
     let _ = writeln!(s, "- **Unsupported**: it does not run in Milan Pro; the reason is given.");
     let _ = writeln!(s, "- **Needs investigation**: what it does in Milan Pro is not known yet; the open question is given.\n");
-    let _ = writeln!(s, "| Status | {} | All |", groups.iter().map(|g| g.title.split(" (").next().unwrap_or(g.title).replace('`', "")).collect::<Vec<_>>().join(" | "));
+    let _ = writeln!(
+        s,
+        "| Status | {} | All |",
+        groups.iter().map(|g| g.title.split(" (").next().unwrap_or(g.title).replace('`', "")).collect::<Vec<_>>().join(" | ")
+    );
     let _ = writeln!(s, "|---|{}---|", "---|".repeat(groups.len()));
     for (st, name) in STATUSES {
         let counts: Vec<usize> = groups.iter().map(|g| g.rows.iter().filter(|r| r.status == st).count()).collect();
-        let _ = writeln!(s, "| {name} | {} | {} |", counts.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" | "), counts.iter().sum::<usize>());
+        let _ =
+            writeln!(s, "| {name} | {} | {} |", counts.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" | "), counts.iter().sum::<usize>());
     }
     let totals: Vec<usize> = groups.iter().map(|g| g.rows.len()).collect();
     let _ = writeln!(s, "| **Rows** | {} | {} |", totals.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" | "), totals.iter().sum::<usize>());
     for g in &groups {
         let _ = writeln!(s, "\n#### {} ({})\n\n{}\n", g.title, g.rows.len(), g.intro);
-        let _ = writeln!(s, "| Plug-in | Where | Native equivalent | Standard interface | Adapter | Unsupported (reason) | Needs investigation | Tests |");
+        let _ = writeln!(
+            s,
+            "| Plug-in | Where | Native equivalent | Standard interface | Adapter | Unsupported (reason) | Needs investigation | Tests |"
+        );
         let _ = writeln!(s, "|---|---|---|---|---|---|---|---|");
         for r in &g.rows {
             let cols: Vec<String> = STATUSES.iter().map(|(st, _)| if *st == r.status { cell(&r.detail) } else { String::new() }).collect();
@@ -370,7 +405,9 @@ fn compatibility_matrix_is_current() {
         std::fs::write(&path, new).expect("write docs/COMPATIBILITY.md");
         return;
     }
-    panic!("docs/COMPATIBILITY.md's plug-in matrix is stale: run `MILAN_WRITE_COMPAT=1 cargo test --release -p milan-interchange compat_matrix` and commit it");
+    panic!(
+        "docs/COMPATIBILITY.md's plug-in matrix is stale: run `MILAN_WRITE_COMPAT=1 cargo test --release -p milan-interchange compat_matrix` and commit it"
+    );
 }
 
 /// Test references resolve to functions in their module's file, and a misspelt one does not.

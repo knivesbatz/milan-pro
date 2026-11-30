@@ -143,7 +143,12 @@ unsafe extern "system" fn buf_get(this: Unknown, data: *mut *mut u8, len: *mut u
     S_OK
 }
 
-static BUFFER_VTBL: IMediaBufferVtbl = IMediaBufferVtbl { base: IUnknownVtbl { QueryInterface: buf_qi, AddRef: buf_addref, Release: buf_release }, SetLength: buf_set_length, GetMaxLength: buf_max, GetBufferAndLength: buf_get };
+static BUFFER_VTBL: IMediaBufferVtbl = IMediaBufferVtbl {
+    base: IUnknownVtbl { QueryInterface: buf_qi, AddRef: buf_addref, Release: buf_release },
+    SetLength: buf_set_length,
+    GetMaxLength: buf_max,
+    GetBufferAndLength: buf_get,
+};
 
 #[repr(C)]
 struct WaveFormatEx {
@@ -192,7 +197,13 @@ pub fn probe() -> Vec<String> {
             (vt.base.Release)(e);
             log.push(format!("DMO audio effects registered (DMOCATEGORY_AUDIO_EFFECT): {}", found.len()));
             for (g, name) in &found {
-                log.push(format!("  {{{:08X}-{:04X}-{:04X}-{}}} {name}", g.data1, g.data2, g.data3, g.data4.iter().map(|b| format!("{b:02X}")).collect::<String>()));
+                log.push(format!(
+                    "  {{{:08X}-{:04X}-{:04X}-{}}} {name}",
+                    g.data1,
+                    g.data2,
+                    g.data3,
+                    g.data4.iter().map(|b| format!("{b:02X}")).collect::<String>()
+                ));
             }
             if let Some((clsid, name)) = found.first() {
                 log.extend(try_one(clsid, name));
@@ -221,10 +232,24 @@ unsafe fn try_one(clsid: &GUID, name: &str) -> Vec<String> {
         (vt.GetStreamCount)(obj, &mut ins, &mut outs);
         log.push(format!("  streams: {ins} in, {outs} out"));
         let wf = WaveFormatEx { tag: 3, channels: 2, rate: 48_000, bytes_per_sec: 48_000 * 8, align: 8, bits: 32, extra: 0 };
-        let mt = DMO_MEDIA_TYPE { majortype: MEDIATYPE_AUDIO, subtype: MEDIASUBTYPE_IEEE_FLOAT, bFixedSizeSamples: 1 as BOOL, bTemporalCompression: 0 as BOOL, lSampleSize: 8, formattype: FORMAT_WAVEFORMATEX, pUnk: std::ptr::null_mut(), cbFormat: std::mem::size_of::<WaveFormatEx>() as u32, pbFormat: &wf as *const WaveFormatEx as *mut u8 };
+        let mt = DMO_MEDIA_TYPE {
+            majortype: MEDIATYPE_AUDIO,
+            subtype: MEDIASUBTYPE_IEEE_FLOAT,
+            bFixedSizeSamples: 1 as BOOL,
+            bTemporalCompression: 0 as BOOL,
+            lSampleSize: 8,
+            formattype: FORMAT_WAVEFORMATEX,
+            pUnk: std::ptr::null_mut(),
+            cbFormat: std::mem::size_of::<WaveFormatEx>() as u32,
+            pbFormat: &wf as *const WaveFormatEx as *mut u8,
+        };
         let hi = (vt.SetInputType)(obj, 0, &mt, 0);
         let ho = (vt.SetOutputType)(obj, 0, &mt, 0);
-        log.push(format!("  SetInputType(float stereo 48 kHz): {}; SetOutputType: {}", if hi == S_OK { "OK".to_string() } else { hr(hi) }, if ho == S_OK { "OK".to_string() } else { hr(ho) }));
+        log.push(format!(
+            "  SetInputType(float stereo 48 kHz): {}; SetOutputType: {}",
+            if hi == S_OK { "OK".to_string() } else { hr(hi) },
+            if ho == S_OK { "OK".to_string() } else { hr(ho) }
+        ));
         if hi == S_OK && ho == S_OK {
             let ha = (vt.AllocateStreamingResources)(obj);
             log.push(format!("  AllocateStreamingResources: {}", if ha == S_OK { "OK".to_string() } else { hr(ha) }));
@@ -238,14 +263,26 @@ unsafe fn try_one(clsid: &GUID, name: &str) -> Vec<String> {
             let mut input = Box::new(Buffer { vtbl: &BUFFER_VTBL, refs: 1, len: bytes.len() as u32, data: bytes });
             let mut output = Box::new(Buffer { vtbl: &BUFFER_VTBL, refs: 1, len: 0, data: vec![0u8; n * 8 * 4] });
             let hp = (vt.ProcessInput)(obj, 0, &mut *input as *mut Buffer as Unknown, DMO_INPUT_DATA_BUFFERF_SYNCPOINT as u32, 0, 0);
-            let mut odb = DMO_OUTPUT_DATA_BUFFER { pBuffer: &mut *output as *mut Buffer as *mut c_void, dwStatus: 0, rtTimestamp: 0, rtTimelength: 0 };
+            let mut odb =
+                DMO_OUTPUT_DATA_BUFFER { pBuffer: &mut *output as *mut Buffer as *mut c_void, dwStatus: 0, rtTimestamp: 0, rtTimelength: 0 };
             let mut status = 0u32;
             let hq = (vt.ProcessOutput)(obj, 0, 1, &mut odb, &mut status);
             let got = output.len as usize / 4;
             let out: &[f32] = bytemuck::cast_slice(&output.data[..got * 4]);
             let rms = |v: &[f32]| (v.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt();
-            log.push(format!("  ProcessInput: {}; ProcessOutput: {} ({} frames out, input RMS {:.3}, output RMS {:.3})", if hp == S_OK { "OK".to_string() } else { hr(hp) }, if hq == S_OK { "OK".to_string() } else { hr(hq) }, got / 2, rms(&pcm), rms(out)));
-            log.push(if hp == S_OK && hq == S_OK && got > 0 { "  Result: the DMO processes audio outside its host.".into() } else { "  Result: the DMO did not process audio here.".into() });
+            log.push(format!(
+                "  ProcessInput: {}; ProcessOutput: {} ({} frames out, input RMS {:.3}, output RMS {:.3})",
+                if hp == S_OK { "OK".to_string() } else { hr(hp) },
+                if hq == S_OK { "OK".to_string() } else { hr(hq) },
+                got / 2,
+                rms(&pcm),
+                rms(out)
+            ));
+            log.push(if hp == S_OK && hq == S_OK && got > 0 {
+                "  Result: the DMO processes audio outside its host.".into()
+            } else {
+                "  Result: the DMO did not process audio here.".into()
+            });
             (vt.FreeStreamingResources)(obj);
         }
         (vt.base.Release)(obj);

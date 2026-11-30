@@ -103,7 +103,9 @@ pub fn key_time(p: &Project, target: &FxTarget) -> Option<(f64, f64, f64)> {
     let cur = p.timeline.cursor_position;
     match target {
         FxTarget::Event(id) => p.clip(id).map(|c| ((cur - c.position).clamp(0.0, c.duration), c.duration, c.position)),
-        FxTarget::Track(_) | FxTarget::VideoOutput | FxTarget::AudioMaster | FxTarget::Compositor(_) | FxTarget::Bus(_) => Some((cur.max(0.0), crate::render::content_end(p).max(cur).max(1.0), 0.0)),
+        FxTarget::Track(_) | FxTarget::VideoOutput | FxTarget::AudioMaster | FxTarget::Compositor(_) | FxTarget::Bus(_) => {
+            Some((cur.max(0.0), crate::render::content_end(p).max(cur).max(1.0), 0.0))
+        }
         FxTarget::Media(_) | FxTarget::Transition(_) => None,
     }
 }
@@ -150,7 +152,9 @@ pub fn lane(fx: &Fx, fps: f64) -> Vec<(f64, Curve)> {
 pub fn apply_lane(fx: &mut Fx, info: &PluginInfo, r: KfResponse, at: f64, fps: f64) -> Option<f64> {
     let tol = 0.5 / fps.max(1.0);
     let lane_t = |fx: &Fx, i: usize| lane(fx, fps).get(i).map(|k| k.0);
-    let keys_at = |fx: &mut Fx, t: f64, f: &dyn Fn(&mut Keyframe<f32>)| fx.params.values_mut().flat_map(|k| k.keys.iter_mut()).filter(|k| (k.t - t).abs() < tol).for_each(f);
+    let keys_at = |fx: &mut Fx, t: f64, f: &dyn Fn(&mut Keyframe<f32>)| {
+        fx.params.values_mut().flat_map(|k| k.keys.iter_mut()).filter(|k| (k.t - t).abs() < tol).for_each(f)
+    };
     match r {
         KfResponse::Seek(t) => return Some(t),
         KfResponse::Add => {
@@ -215,7 +219,21 @@ impl FxWindow {
     pub fn open(project: &Project, target: FxTarget) -> Option<Self> {
         let (list, _) = edit::fx_list(project, &target)?;
         let animate = list.iter().filter(|f| animated(f)).map(|f| f.id.clone()).collect();
-        Some(Self { target, sel: 0, gesture: false, animate, kf: KfState::default(), preset: None, save_as: None, pkg_as: None, drag: None, fonts: None, toggled: HashSet::new(), offscreen: false, polled: 0.0 })
+        Some(Self {
+            target,
+            sel: 0,
+            gesture: false,
+            animate,
+            kf: KfState::default(),
+            preset: None,
+            save_as: None,
+            pkg_as: None,
+            drag: None,
+            fonts: None,
+            toggled: HashSet::new(),
+            offscreen: false,
+            polled: 0.0,
+        })
     }
 
     /// Select the plug-in last in the chain (just dropped on it).
@@ -261,7 +279,8 @@ impl FxWindow {
         let fps = project.settings.frame_rate;
         let (size, par) = ((project.settings.width, project.settings.height), project.settings.par);
         let keyed = key_time(project, &self.target);
-        let (at, span, base) = keyed.map_or((0.0, 0.0, 0.0), |(_, span, base)| (self.kf.cursor(project.timeline.cursor_position - base).clamp(0.0, span), span, base));
+        let (at, span, base) =
+            keyed.map_or((0.0, 0.0, 0.0), |(_, span, base)| (self.kf.cursor(project.timeline.cursor_position - base).clamp(0.0, span), span, base));
         // Event FX keys stop at the event's end; track and output keys may go past the last event.
         let end = if matches!(self.target, FxTarget::Event(_)) { span } else { f64::INFINITY };
         let mut list = orig.clone();
@@ -285,12 +304,15 @@ impl FxWindow {
                 if chain && editable && d.kind == kind {
                     (op, self.sel) = (Some(if d.package.is_empty() { ChainOp::Add(d.fx.clone()) } else { ChainOp::AddAll(d.chain()) }), list.len());
                 } else {
-                    msg = Some(match (chain, audio, editable) {
-                        (false, ..) => "Only a plug-in chain takes video FX.",
-                        (true, true, _) => "Audio plug-ins are added with fx+.",
-                        (true, false, false) => "The target is locked.",
-                        (true, false, true) => "Only video FX go in a video chain.",
-                    }.to_string());
+                    msg = Some(
+                        match (chain, audio, editable) {
+                            (false, ..) => "Only a plug-in chain takes video FX.",
+                            (true, true, _) => "Audio plug-ins are added with fx+.",
+                            (true, false, false) => "The target is locked.",
+                            (true, false, true) => "Only video FX go in a video chain.",
+                        }
+                        .to_string(),
+                    );
                 }
             }
             let animating = keyed.is_some() && chain && list.get(self.sel).is_some_and(|f| self.animate.contains(&f.id));
@@ -346,7 +368,8 @@ impl FxWindow {
                                 let mut item = |ui: &mut Ui, info: &'static PluginInfo| {
                                     ui.menu_button(info.name, |ui| {
                                         let builtin = info.presets.iter().map(|p| (p.name.to_string(), plugins::new_fx(info, Some(p))));
-                                        let mine = users.iter().filter(|u| u.plugin == info.id).map(|u| (u.name.clone(), plugins::new_user_fx(info, u)));
+                                        let mine =
+                                            users.iter().filter(|u| u.plugin == info.id).map(|u| (u.name.clone(), plugins::new_user_fx(info, u)));
                                         for (name, fx) in builtin.chain(mine) {
                                             if ui.button(name).clicked() {
                                                 add = Some(fx);
@@ -379,7 +402,11 @@ impl FxWindow {
                             .response
                             .on_hover_text("Plug-in Chain...");
                         });
-                        if !audio && widgets::push_button_enabled(ui, !list.is_empty(), "Save As...").on_hover_text("Save the chain as an FX Package (Video FX window, Filter Packages)").clicked() {
+                        if !audio
+                            && widgets::push_button_enabled(ui, !list.is_empty(), "Save As...")
+                                .on_hover_text("Save the chain as an FX Package (Video FX window, Filter Packages)")
+                                .clicked()
+                        {
                             self.pkg_as = Some(String::new());
                         }
                     });
@@ -421,7 +448,8 @@ impl FxWindow {
             // R33a/R34a: an external plug-in that is missing, turned off or failed says why it is bypassed; its settings stay.
             let why = ofx::bypassed_because(&fx.plugin).or_else(|| aplug::bypassed_because(&fx.plugin));
             let Some(info) = plugins::find(&fx.plugin) else {
-                let why = why.unwrap_or_else(|| format!("\"{}\" is not available in this version of Milan Pro. It is kept, and bypassed.", fx.plugin));
+                let why =
+                    why.unwrap_or_else(|| format!("\"{}\" is not available in this version of Milan Pro. It is kept, and bypassed.", fx.plugin));
                 ui.add(Label::new(RichText::new(why).color(super::theme::get().warning_text)).wrap());
                 return;
             };
@@ -513,12 +541,23 @@ impl FxWindow {
                         let open = aplug::editor_state(&fx.id).is_some();
                         if p.desc.has_editor {
                             let label = if open { "Hide plug-in UI" } else { "Show plug-in UI" };
-                            if widgets::push_button(ui, label).on_hover_text("The plug-in's own window; its changes are written to the project (as automation while recording)").clicked() {
+                            if widgets::push_button(ui, label)
+                                .on_hover_text("The plug-in's own window; its changes are written to the project (as automation while recording)")
+                                .clicked()
+                            {
                                 let op = if open {
                                     aplug::EditorOp::Close
                                 } else {
-                                    let at = ui.ctx().input(|i| i.viewport().outer_rect.map(|r| (r.min + vec2(240.0, 160.0)) * i.pixels_per_point)).unwrap_or(pos2(120.0, 120.0));
-                                    aplug::EditorOp::Open { x: at.x as i32, y: at.y as i32, offscreen: self.offscreen, title: format!("{} - Milan Pro", info.name) }
+                                    let at = ui
+                                        .ctx()
+                                        .input(|i| i.viewport().outer_rect.map(|r| (r.min + vec2(240.0, 160.0)) * i.pixels_per_point))
+                                        .unwrap_or(pos2(120.0, 120.0));
+                                    aplug::EditorOp::Open {
+                                        x: at.x as i32,
+                                        y: at.y as i32,
+                                        offscreen: self.offscreen,
+                                        title: format!("{} - Milan Pro", info.name),
+                                    }
                                 };
                                 if let Err(e) = aplug::editor(fx, op) {
                                     msg = Some(format!("Could not open the plug-in's window: {e}"));
@@ -535,14 +574,21 @@ impl FxWindow {
                             }
                         }
                         if widgets::push_button_enabled(ui, editable, "Load .vstpreset...").clicked() {
-                            if let Some(f) = rfd::FileDialog::new().add_filter("VST preset", &["vstpreset"]).set_title("Load a .vstpreset").pick_file() {
+                            if let Some(f) =
+                                rfd::FileDialog::new().add_filter("VST preset", &["vstpreset"]).set_title("Load a .vstpreset").pick_file()
+                            {
                                 if let Err(e) = aplug::load_preset(fx, &f) {
                                     msg = Some(format!("Could not load the preset: {e}"));
                                 }
                             }
                         }
                         if widgets::push_button(ui, "Save .vstpreset...").clicked() {
-                            if let Some(f) = rfd::FileDialog::new().add_filter("VST preset", &["vstpreset"]).set_file_name(format!("{}.vstpreset", info.name)).set_title("Save a .vstpreset").save_file() {
+                            if let Some(f) = rfd::FileDialog::new()
+                                .add_filter("VST preset", &["vstpreset"])
+                                .set_file_name(format!("{}.vstpreset", info.name))
+                                .set_title("Save a .vstpreset")
+                                .save_file()
+                            {
                                 if let Err(e) = aplug::save_preset(fx, &f) {
                                     msg = Some(format!("Could not save the preset: {e}"));
                                 }
@@ -608,7 +654,10 @@ impl FxWindow {
                             ofx::Row::Group { name, label, depth, open } => {
                                 ui.horizontal(|ui| {
                                     ui.add_space(*depth as f32 * 12.0);
-                                    let r = ui.add(Label::new(RichText::new(format!("{} {label}", if *open { "-" } else { "+" })).strong()).sense(Sense::click()));
+                                    let r = ui.add(
+                                        Label::new(RichText::new(format!("{} {label}", if *open { "-" } else { "+" })).strong())
+                                            .sense(Sense::click()),
+                                    );
                                     if r.clicked() {
                                         toggle = Some(name.clone());
                                     }
@@ -634,7 +683,9 @@ impl FxWindow {
                                     // The slider spans the plug-in's display range, widened to a value outside it (a
                                     // long seed); the value itself is only kept within the hard range (`spec.kind`).
                                     let kind = match (spec.kind, slider, &e.vals[i].1) {
-                                        (ParamKind::Float { default, .. }, Some((lo, hi)), Val::F(v)) => ParamKind::Float { min: lo.min(*v), max: hi.max(*v), default },
+                                        (ParamKind::Float { default, .. }, Some((lo, hi)), Val::F(v)) => {
+                                            ParamKind::Float { min: lo.min(*v), max: hi.max(*v), default }
+                                        }
                                         (k, ..) => k,
                                     };
                                     ui.add_enabled_ui(editable && *enabled, |ui| match (options, &e.vals[i].1) {
@@ -664,7 +715,11 @@ impl FxWindow {
                             // An automated parameter: Read shows its envelope; Touch and Latch write it.
                             Some(m) => {
                                 let mut scratch = Fx { auto: Default::default(), params: Default::default(), ..fx.clone() };
-                                let held = ui.add_enabled_ui(editable && m.writes(), |ui| param(ui, &mut scratch, spec.key, spec.kind, &e.vals[i].1, None, fps, &mut self.fonts)).inner;
+                                let held = ui
+                                    .add_enabled_ui(editable && m.writes(), |ui| {
+                                        param(ui, &mut scratch, spec.key, spec.kind, &e.vals[i].1, None, fps, &mut self.fonts)
+                                    })
+                                    .inner;
                                 let new = scratch.params.get(spec.key).and_then(|k| k.keys.first()).map(|k| plugins::to_unit(spec.kind, k.v));
                                 if new.is_some() || held {
                                     auto_writes.push((fx.id.clone(), spec.key.to_string(), new));
@@ -815,7 +870,10 @@ mod tests {
         use eframe::egui::{Context, RawInput};
         let (mut p, id) = project();
         let mut gone = Fx { plugin: "ofx:com.example.notinstalled@2".into(), ..plugins::new_fx(plugins::find("milan.fx.invert").unwrap(), None) };
-        gone.params.insert("gain".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.25, curve: Curve::Linear }, Keyframe { t: 1.0, v: 3.5, curve: Curve::Smooth }] });
+        gone.params.insert(
+            "gain".into(),
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.25, curve: Curve::Linear }, Keyframe { t: 1.0, v: 3.5, curve: Curve::Smooth }] },
+        );
         gone.params.insert("tint.r".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.7, curve: Curve::Linear }] });
         gone.text.insert("lut".into(), r"C:\looks\film.cube".into());
         let fx = vec![p.clip(&id).unwrap().fx[0].clone(), gone.clone()];
@@ -888,7 +946,8 @@ mod tests {
     fn the_preset_combo_follows_the_values() {
         let info = plugins::find("milan.fx.vignette").unwrap();
         let strong = plugins::new_fx(info, info.presets.iter().find(|p| p.name == "Strong"));
-        let mine = UserPreset { plugin: info.id.into(), name: "Strong".into(), params: [("amount".to_string(), 0.3)].into(), text: Default::default() };
+        let mine =
+            UserPreset { plugin: info.id.into(), name: "Strong".into(), params: [("amount".to_string(), 0.3)].into(), text: Default::default() };
         let users = vec![mine.clone()];
         assert_eq!(shown_preset(info, &users, &strong, None), Some((false, "Strong".into())));
         let user_fx = plugins::new_user_fx(info, &mine);

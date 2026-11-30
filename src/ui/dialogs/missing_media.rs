@@ -101,7 +101,10 @@ impl MissingMedia {
         let busy = self.search.is_some();
         let (hit, close) = super::modal(ctx, "missing_media", "Media Offline", vec2(860.0, 420.0), |ui| {
             let d = crate::ui::theme::get().dialog();
-            ui.label(format!("{} media file(s) used by this project could not be found. Search a folder for them, browse to each, or leave them offline.", self.rows.len()));
+            ui.label(format!(
+                "{} media file(s) used by this project could not be found. Search a folder for them, browse to each, or leave them offline.",
+                self.rows.len()
+            ));
             ui.add_space(4.0);
             const COLS: [(&str, f32); 3] = [("Name", 170.0), ("Original location", 300.0), ("Status", 360.0)];
             super::field_box(ui, 0, |ui| {

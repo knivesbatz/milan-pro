@@ -5,7 +5,8 @@ use crate::ui::widgets;
 use crate::project::CommandMarker;
 
 /// VEGAS's predefined metadata commands.
-pub const COMMANDS: &[&str] = &["URL", "Text", "WMClosedCaption", "WMTextBodyText", "WMTextHeadline", "Scott EOM", "Scott Cue In", "608CC1", "608CC3"];
+pub const COMMANDS: &[&str] =
+    &["URL", "Text", "WMClosedCaption", "WMTextBodyText", "WMTextHeadline", "Scott EOM", "Scott Cue In", "608CC1", "608CC3"];
 
 pub struct CommandProps {
     /// The command marker being edited; None for a new one.
@@ -34,7 +35,9 @@ impl CommandProps {
                 });
             });
             super::row(ui, "Parameter:", 90.0, true, |ui| widgets::edit(ui, TextEdit::singleline(&mut self.marker.parameter).desired_width(290.0)));
-            super::row(ui, "Comment:", 90.0, true, |ui| widgets::edit(ui, TextEdit::multiline(&mut self.marker.comment).desired_rows(3).desired_width(290.0)));
+            super::row(ui, "Comment:", 90.0, true, |ui| {
+                widgets::edit(ui, TextEdit::multiline(&mut self.marker.comment).desired_rows(3).desired_width(290.0))
+            });
             super::row(ui, "Position:", 90.0, true, |ui| widgets::edit(ui, TextEdit::singleline(&mut self.position).desired_width(140.0)));
             ui.add_space(8.0);
             let ok = valid(&self.position) && !self.marker.command.trim().is_empty();

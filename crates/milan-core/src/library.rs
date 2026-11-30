@@ -198,7 +198,10 @@ impl Query {
             let parsed = at.and_then(|i| {
                 let field = Field::parse(&w[..i])?;
                 let rest = &w[i..];
-                let (op, n) = [(">=", Op::Ge), ("<=", Op::Le), (":", Op::Has), ("=", Op::Eq), (">", Op::Gt), ("<", Op::Lt)].into_iter().find(|(t, _)| rest.starts_with(t)).map(|(t, op)| (op, t.len()))?;
+                let (op, n) = [(">=", Op::Ge), ("<=", Op::Le), (":", Op::Has), ("=", Op::Eq), (">", Op::Gt), ("<", Op::Lt)]
+                    .into_iter()
+                    .find(|(t, _)| rest.starts_with(t))
+                    .map(|(t, op)| (op, t.len()))?;
                 Some(Term::new(not, field, op, rest[n..].trim()))
             });
             terms.push(parsed.unwrap_or_else(|| Term::new(not, Field::Any, Op::Has, &w)));
@@ -360,7 +363,12 @@ pub fn new_bin(project: &mut Project, name: &str, parent: Option<&str>) -> Strin
 /// A new smart bin for `query`; its id.
 pub fn new_smart_bin(project: &mut Project, name: &str, query: &str) -> String {
     let id = uuid::Uuid::new_v4().to_string();
-    project.bins.push(Bin { id: id.clone(), name: unique_name(project, name, None, true), query: Some(query.trim().to_string()), ..Default::default() });
+    project.bins.push(Bin {
+        id: id.clone(),
+        name: unique_name(project, name, None, true),
+        query: Some(query.trim().to_string()),
+        ..Default::default()
+    });
     project.mark_modified();
     id
 }
@@ -453,7 +461,9 @@ pub fn remove_from_bin(project: &mut Project, bin: &str, ids: &[String]) -> bool
 /// Move bin `id` inside `parent` (None: to the top). Refused for a smart bin, onto itself or into its own subtree.
 pub fn move_bin(project: &mut Project, id: &str, parent: Option<&str>) -> bool {
     let Some(b) = bin(project, id).filter(|b| !b.is_smart()) else { return false };
-    if b.parent.as_deref() == parent || parent.is_some_and(|p| subtree(project, id).iter().any(|s| s == p) || bin(project, p).is_none_or(Bin::is_smart)) {
+    if b.parent.as_deref() == parent
+        || parent.is_some_and(|p| subtree(project, id).iter().any(|s| s == p) || bin(project, p).is_none_or(Bin::is_smart))
+    {
         return false;
     }
     let name = b.name.clone();
@@ -677,7 +687,14 @@ mod tests {
     use crate::history::History;
 
     fn item(id: &str, name: &str, t: MediaType) -> MediaItem {
-        MediaItem { id: id.into(), name: name.into(), path: format!(r"D:\Footage\{name}").into(), media_type: t, sample_rate: Some(48_000), ..Default::default() }
+        MediaItem {
+            id: id.into(),
+            name: name.into(),
+            path: format!(r"D:\Footage\{name}").into(),
+            media_type: t,
+            sample_rate: Some(48_000),
+            ..Default::default()
+        }
     }
 
     fn library() -> (Project, Ctx) {
@@ -722,7 +739,10 @@ mod tests {
         assert_eq!(Query::parse(&q.text()), q);
         assert_eq!(Query::parse("  ").terms.len(), 0);
         assert_eq!(Query::parse("-").terms[0].value, "-", "a lone dash is a word");
-        assert_eq!((parse_seconds("1:30"), parse_seconds("90s"), parse_seconds("2m"), parse_seconds("1:00:00"), parse_seconds("x")), (Some(90.0), Some(90.0), Some(120.0), Some(3600.0), None));
+        assert_eq!(
+            (parse_seconds("1:30"), parse_seconds("90s"), parse_seconds("2m"), parse_seconds("1:00:00"), parse_seconds("x")),
+            (Some(90.0), Some(90.0), Some(120.0), Some(3600.0), None)
+        );
     }
 
     #[test]
@@ -892,7 +912,14 @@ mod tests {
             let path = d.join(f);
             std::fs::write(&path, vec![k as u8; 100 + k * 10]).unwrap();
             let size = std::fs::metadata(&path).unwrap().len();
-            p.media_pool.push(MediaItem { id: format!("m{k}"), name: f.rsplit('/').next().unwrap().into(), path, sample_rate: Some(48_000), file_size: Some(size), ..Default::default() });
+            p.media_pool.push(MediaItem {
+                id: format!("m{k}"),
+                name: f.rsplit('/').next().unwrap().into(),
+                path,
+                sample_rate: Some(48_000),
+                file_size: Some(size),
+                ..Default::default()
+            });
         }
         let file = d.join("show.mnle");
         p.save(&file).unwrap();
@@ -928,7 +955,14 @@ mod tests {
         std::fs::create_dir_all(d.join("new/other")).unwrap();
         let old = d.join("old/Clip.MOV");
         std::fs::write(&old, vec![7u8; 1000]).unwrap();
-        let mut m = MediaItem { id: "m".into(), name: "Clip.MOV".into(), path: old.clone(), sample_rate: Some(48_000), file_size: Some(1000), ..Default::default() };
+        let mut m = MediaItem {
+            id: "m".into(),
+            name: "Clip.MOV".into(),
+            path: old.clone(),
+            sample_rate: Some(48_000),
+            file_size: Some(1000),
+            ..Default::default()
+        };
         std::fs::rename(&old, d.join("new/deep/er/clip.mov")).unwrap();
         std::fs::write(d.join("new/other/Clip.MOV"), vec![7u8; 999]).unwrap(); // same name, other size
         let mut pool = vec![m.clone()];

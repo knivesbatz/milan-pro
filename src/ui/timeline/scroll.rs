@@ -138,7 +138,11 @@ pub(super) fn interact(ui: &Ui, g: &Geo, content: f32, project: &mut Project, st
     }
     let t = theme::get();
     for (r, k, f) in [(v.plus, "plus", 1.25_f32), (v.minus, "minus", 0.8)] {
-        if ui.interact(r, vid.with(k), Sense::click()).on_hover_text(if f > 1.0 { "Increase Track Height" } else { "Decrease Track Height" }).clicked() {
+        if ui
+            .interact(r, vid.with(k), Sense::click())
+            .on_hover_text(if f > 1.0 { "Increase Track Height" } else { "Decrease Track Height" })
+            .clicked()
+        {
             let max = g.lanes.height().max(MIN_TRACK_H);
             for tr in project.timeline.video_tracks.iter_mut().chain(project.timeline.audio_tracks.iter_mut()) {
                 tr.height = (track_h(tr, &t) * f).round().clamp(MIN_TRACK_H, max);

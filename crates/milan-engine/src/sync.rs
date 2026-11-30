@@ -160,10 +160,12 @@ fn fft(x: &mut [C], inverse: bool) {
 }
 
 fn prefix(v: &[f32]) -> Vec<f64> {
-    std::iter::once(0.0).chain(v.iter().scan(0.0, |s, x| {
-        *s += (*x as f64) * (*x as f64);
-        Some(*s)
-    })).collect()
+    std::iter::once(0.0)
+        .chain(v.iter().scan(0.0, |s, x| {
+            *s += (*x as f64) * (*x as f64);
+            Some(*s)
+        }))
+        .collect()
 }
 
 /// Where envelope `b` best fits in envelope `a` (see `Peak`). None when too short.
@@ -326,7 +328,13 @@ fn env_of(e: &Event, from: f64, len: f64, per: usize, stop: &AtomicBool, mut tic
 
 /// Where each of `others` matches the references (`refs`, read only inside `range`, the time selection, where it
 /// covers them): the timeline position its start goes to, or why it has none. `progress` counts to 1000.
-pub fn match_audio(refs: &[Event], others: &[Event], range: Option<(f64, f64)>, stop: &AtomicBool, progress: &dyn Fn(u32)) -> Vec<Result<f64, String>> {
+pub fn match_audio(
+    refs: &[Event],
+    others: &[Event],
+    range: Option<(f64, f64)>,
+    stop: &AtomicBool,
+    progress: &dyn Fn(u32),
+) -> Vec<Result<f64, String>> {
     // Each reference's stretch read: the time selection where it covers part of the event, else all of it.
     let span = |e: &Event| match range {
         Some((a, b)) if a.max(e.pos) < b.min(e.pos + e.len) => (a.max(e.pos), b.min(e.pos + e.len)),
@@ -627,7 +635,14 @@ mod tests {
             let path = dir.join(name);
             let raw = dir.join(format!("{name}.f32"));
             std::fs::write(&raw, pcm.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
-            let ok = crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i"]).arg(&raw).args(["-c:a", "pcm_f32le"]).arg(&path).status().unwrap().success();
+            let ok = crate::proc::ffmpeg()
+                .args(["-v", "error", "-y", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i"])
+                .arg(&raw)
+                .args(["-c:a", "pcm_f32le"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success();
             assert!(ok);
             std::fs::remove_file(&raw).unwrap();
             path
@@ -637,7 +652,19 @@ mod tests {
         let pa = write("a.wav", &a);
         let pb = write("b.wav", &a[shift..]);
         let ev = |path: &std::path::Path, pos: f64, len: f64, in_point: f64| Event {
-            src: ASrc { path: path.to_path_buf(), pos: 0.0, dur: len, in_point, rate: 1.0, reverse: false, stream: 0, pitch: 0.0, nested: None, pair: None, ch: 2 },
+            src: ASrc {
+                path: path.to_path_buf(),
+                pos: 0.0,
+                dur: len,
+                in_point,
+                rate: 1.0,
+                reverse: false,
+                stream: 0,
+                pitch: 0.0,
+                nested: None,
+                pair: None,
+                ch: 2,
+            },
             pos,
             len,
         };

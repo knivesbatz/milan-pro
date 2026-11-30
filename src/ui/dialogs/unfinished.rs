@@ -38,7 +38,9 @@ pub fn unfinished_window(ctx: &Context, open: &mut bool) {
         return;
     }
     let (ok, close) = super::modal(ctx, "unfinished_features", "Unfinished Features", vec2(760.0, 600.0), |ui| {
-        ui.label("Greyed-out items and the batch of docs/REMAINING.md that builds each. Toolbar buttons and dialog settings say the same when hovered.");
+        ui.label(
+            "Greyed-out items and the batch of docs/REMAINING.md that builds each. Toolbar buttons and dialog settings say the same when hovered.",
+        );
         ui.add_space(4.0);
         ScrollArea::vertical().max_height(480.0).auto_shrink(false).show(ui, |ui| {
             for (k, (name, rows)) in groups().into_iter().enumerate() {

@@ -65,7 +65,11 @@ pub fn plan(p: &Project) -> Vec<Item> {
         let mut it = Item {
             path: m.path.clone(),
             name: m.path.file_name().map_or(m.name.clone(), |n| n.to_string_lossy().into_owned()),
-            size: if files.is_empty() { meta.as_ref().map_or(0, |md| md.len()) } else { files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|md| md.len()).sum() },
+            size: if files.is_empty() {
+                meta.as_ref().map_or(0, |md| md.len())
+            } else {
+                files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|md| md.len()).sum()
+            },
             online: meta.as_ref().is_some_and(|md| md.is_file()) && files.iter().all(|f| f.is_file()),
             used: None,
             trimmable: false,
@@ -73,7 +77,11 @@ pub fn plan(p: &Project) -> Vec<Item> {
             files,
         };
         extend(&mut it, p, m);
-        it.trimmable = it.online && it.files.is_empty() && matches!(m.media_type, MediaType::Video | MediaType::Audio) && !m.nested && !subclip_parents.contains(&m.path);
+        it.trimmable = it.online
+            && it.files.is_empty()
+            && matches!(m.media_type, MediaType::Video | MediaType::Audio)
+            && !m.nested
+            && !subclip_parents.contains(&m.path);
         items.push(it);
     }
     let _ = tl;
@@ -264,7 +272,26 @@ fn trim_file(src: &Path, out: &Path, start: f64, len: f64, video: bool, codec: O
     let mut cmd = crate::proc::ffmpeg();
     cmd.args(["-y", "-v", "error", "-ss", &format!("{start:.6}"), "-i"]).arg(src).args(["-t", &format!("{len:.6}")]);
     if video {
-        cmd.args(["-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]);
+        cmd.args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "16",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "256k",
+            "-movflags",
+            "+faststart",
+        ]);
     } else {
         match codec.filter(|c| c.starts_with("pcm_")) {
             Some(pcm) => cmd.args(["-c:a", pcm]),
@@ -354,7 +381,26 @@ mod tests {
             assert!(crate::proc::output(&mut cmd).unwrap().status.success(), "{name}");
             out
         };
-        let a = make("a.mov", &["-f", "lavfi", "-i", "testsrc2=d=4:s=320x240:r=25", "-f", "lavfi", "-i", "sine=f=440:d=4:r=48000", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-shortest"]);
+        let a = make(
+            "a.mov",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=d=4:s=320x240:r=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=4:r=48000",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "pcm_s16le",
+                "-shortest",
+            ],
+        );
         let b = make("b.wav", &["-f", "lavfi", "-i", "sine=f=220:d=4:r=48000", "-c:a", "pcm_s16le"]);
         let mut p = Project::new("Show");
         p.media_pool = vec![crate::media::probe_media(&a).unwrap(), crate::media::probe_media(&b).unwrap()];
@@ -370,7 +416,14 @@ mod tests {
         p.timeline.audio_tracks = vec![t];
         let dest = dir.join("archive");
         let seen = std::sync::Mutex::new(Vec::new());
-        let report = run(p.clone(), &dest, &Options { trim: true, handles: 0.5 }, &|pr| seen.lock().unwrap().push((pr.done, pr.total)), &AtomicBool::new(false)).unwrap();
+        let report = run(
+            p.clone(),
+            &dest,
+            &Options { trim: true, handles: 0.5 },
+            &|pr| seen.lock().unwrap().push((pr.done, pr.total)),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert_eq!((report.copied, report.trimmed, report.skipped.len()), (0, 2, 0), "{report:?}");
         assert_eq!(seen.lock().unwrap().last(), Some(&(2, 2)));
         assert!(dest.join("Media").join("a.mp4").is_file() && dest.join("Media").join("b.wav").is_file());
@@ -385,7 +438,11 @@ mod tests {
         let elsewhere = text.replace(&serde_json::to_string(&dest.join("Media")).unwrap().trim_matches('"').to_string(), r"Z:\\gone\\Media");
         std::fs::write(&report.project, elsewhere).unwrap();
         let q = Project::load(&report.project).unwrap();
-        assert!(q.media_pool.iter().all(|m| m.path.starts_with(&dest) && m.path.exists()), "{:?}", q.media_pool.iter().map(|m| &m.path).collect::<Vec<_>>());
+        assert!(
+            q.media_pool.iter().all(|m| m.path.starts_with(&dest) && m.path.exists()),
+            "{:?}",
+            q.media_pool.iter().map(|m| &m.path).collect::<Vec<_>>()
+        );
         let (vc, ac) = (&q.timeline.video_tracks[0].clips[0], &q.timeline.audio_tracks[0].clips[0]);
         assert!((vc.in_point - 0.5).abs() < 1e-9 && (vc.out_point - 1.5).abs() < 1e-9 && vc.duration == 1.0);
         assert!((ac.in_point - 0.5).abs() < 1e-9 && ac.duration == 1.0);

@@ -41,7 +41,12 @@ pub fn wgpu_options(choice: &str) -> eframe::egui_wgpu::WgpuConfiguration {
                 if adapter.get_info().backend == wgpu::Backend::Vulkan {
                     device_descriptor(adapter)
                 } else {
-                    wgpu::DeviceDescriptor { label: Some("milan"), required_features: wgpu::Features::empty(), required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::downlevel_webgl2_defaults() }, memory_hints: Default::default() }
+                    wgpu::DeviceDescriptor {
+                        label: Some("milan"),
+                        required_features: wgpu::Features::empty(),
+                        required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::downlevel_webgl2_defaults() },
+                        memory_hints: Default::default(),
+                    }
                 }
             }),
             ..Default::default()

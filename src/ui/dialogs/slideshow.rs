@@ -42,7 +42,8 @@ impl Slideshow {
 
     /// The transitions effect `k` uses in turn (none: a plain crossfade), and whether at random.
     pub fn transitions(k: usize) -> (Vec<crate::project::Transition>, bool) {
-        let all: Vec<_> = plugins::catalog(PluginKind::Transition).map(|i| crate::edit::transition_of(&plugins::new_fx(i, i.presets.first()))).collect();
+        let all: Vec<_> =
+            plugins::catalog(PluginKind::Transition).map(|i| crate::edit::transition_of(&plugins::new_fx(i, i.presets.first()))).collect();
         match k {
             0 => (Vec::new(), false),
             k if k <= all.len() => (vec![all[k - 1].clone()], false),

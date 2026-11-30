@@ -43,10 +43,7 @@ fn linear(m: &MediaItem) -> bool {
 pub fn peak(m: &MediaItem) -> f64 {
     let nits = match m.hdr() {
         Some(Hdr::Hlg) => HLG_PEAK,
-        _ => m
-            .mastering
-            .and_then(|md| [md.max_luminance, md.max_cll as f64].into_iter().find(|&v| v > 0.0))
-            .unwrap_or(PQ_DEFAULT_PEAK),
+        _ => m.mastering.and_then(|md| [md.max_luminance, md.max_cll as f64].into_iter().find(|&v| v > 0.0)).unwrap_or(PQ_DEFAULT_PEAK),
     };
     (nits / REF_WHITE).clamp(1.2, 10_000.0 / REF_WHITE)
 }
@@ -77,7 +74,9 @@ pub fn view_transform(m: &MediaItem, cm: ColorManagement) -> String {
             format!("zscale=t=linear:npl={HLG_PEAK},format=gbrpf32le,zscale=p=bt709,exposure=exposure={ev:.3},{},{tail}", tonemap(peak(m), cm))
         }
         Some(Hdr::Sdr2020) => "zscale=p=bt709:t=bt709:m=bt709:r=pc,format=gbrp,".to_string(),
-        None if m.codec.as_deref() == Some("hdr") => format!("format=gbrpf32le,{},zscale=tin=linear:pin=bt709:t=iec61966-2-1:p=bt709:r=pc,format=gbrp,", tonemap(peak(m), cm)),
+        None if m.codec.as_deref() == Some("hdr") => {
+            format!("format=gbrpf32le,{},zscale=tin=linear:pin=bt709:t=iec61966-2-1:p=bt709:r=pc,format=gbrp,", tonemap(peak(m), cm))
+        }
         // R38: linear EXR shown with a simple sRGB transfer (values above 1.0 clip) in an 8-bit project; R40b's float pipeline keeps it linear.
         None if linear(m) => "format=gbrpf32le,zscale=tin=linear:pin=bt709:t=iec61966-2-1:p=bt709:r=pc,format=gbrp,".to_string(),
         None => String::new(),
@@ -102,16 +101,25 @@ mod tests {
         assert_eq!(view_transform(&item(Some("bt709"), Some("bt709")), cm), "");
         assert_eq!(view_transform(&item(Some("smpte170m"), Some("smpte170m")), cm), "");
         let pq = item(Some("smpte2084"), Some("bt2020"));
-        assert_eq!(view_transform(&pq, cm), "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.5:desat=0:peak=4.926,zscale=t=bt709:r=pc,format=gbrp,");
+        assert_eq!(
+            view_transform(&pq, cm),
+            "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.5:desat=0:peak=4.926,zscale=t=bt709:r=pc,format=gbrp,"
+        );
         // Mastering metadata sets the peak; MaxCLL when the display luminance is missing.
         let md = MediaItem { mastering: Some(Mastering { max_luminance: 4000.0, ..Default::default() }), ..pq.clone() };
         assert!(view_transform(&md, cm).contains(":peak=19.704,"));
         let md = MediaItem { mastering: Some(Mastering { max_cll: 600, ..Default::default() }), ..pq.clone() };
         assert!(view_transform(&md, cm).contains(":peak=2.956,"));
-        assert_eq!(view_transform(&pq, ColorManagement::SdrClip), "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=clip:desat=0,zscale=t=bt709:r=pc,format=gbrp,");
+        assert_eq!(
+            view_transform(&pq, ColorManagement::SdrClip),
+            "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=clip:desat=0,zscale=t=bt709:r=pc,format=gbrp,"
+        );
         assert_eq!(view_transform(&pq, ColorManagement::Off), "");
         let hlg = item(Some("arib-std-b67"), Some("bt2020"));
-        assert_eq!(view_transform(&hlg, cm), "zscale=t=linear:npl=1000,format=gbrpf32le,zscale=p=bt709,exposure=exposure=2.300,tonemap=mobius:param=0.5:desat=0:peak=4.926,zscale=t=bt709:r=pc,format=gbrp,");
+        assert_eq!(
+            view_transform(&hlg, cm),
+            "zscale=t=linear:npl=1000,format=gbrpf32le,zscale=p=bt709,exposure=exposure=2.300,tonemap=mobius:param=0.5:desat=0:peak=4.926,zscale=t=bt709:r=pc,format=gbrp,"
+        );
         assert_eq!(view_transform(&item(Some("bt2020-10"), Some("bt2020")), cm), "zscale=p=bt709:t=bt709:m=bt709:r=pc,format=gbrp,");
         assert_eq!(view_transform(&item(Some("bt709"), Some("bt2020")), cm), "zscale=p=bt709:t=bt709:m=bt709:r=pc,format=gbrp,");
         // Linear stills: EXR gets the sRGB transfer, Radiance HDR a tone map before it.
@@ -119,9 +127,15 @@ mod tests {
         assert_eq!(view_transform(&exr, cm), "format=gbrpf32le,zscale=tin=linear:pin=bt709:t=iec61966-2-1:p=bt709:r=pc,format=gbrp,");
         let hdr = MediaItem { codec: Some("hdr".into()), ..item(None, None) };
         assert!(view_transform(&hdr, cm).starts_with("format=gbrpf32le,tonemap=mobius:param=0.5:desat=0:peak=4.926,zscale=tin=linear"));
-        assert_eq!((badge(&pq, cm), badge(&hlg, cm), badge(&item(None, None), cm), badge(&pq, ColorManagement::Off)), (Some("HDR → SDR"), Some("HDR → SDR"), None, None));
+        assert_eq!(
+            (badge(&pq, cm), badge(&hlg, cm), badge(&item(None, None), cm), badge(&pq, ColorManagement::Off)),
+            (Some("HDR → SDR"), Some("HDR → SDR"), None, None)
+        );
         assert_eq!((badge(&item(Some("bt2020-10"), Some("bt2020")), cm), badge(&exr, cm)), (Some("BT.2020 → Rec.709"), Some("linear → sRGB")));
         assert_eq!((pq.hdr(), hlg.hdr(), exr.hdr()), (Some(Hdr::Pq), Some(Hdr::Hlg), None));
-        assert_eq!((pq.color_space_name().as_str(), hlg.color_space_name().as_str(), exr.color_space_name().as_str()), ("Rec.2020 ST.2084 (PQ, HDR10)", "Rec.2020 HLG", "Linear (scene-referred)"));
+        assert_eq!(
+            (pq.color_space_name().as_str(), hlg.color_space_name().as_str(), exr.color_space_name().as_str()),
+            ("Rec.2020 ST.2084 (PQ, HDR10)", "Rec.2020 HLG", "Linear (scene-referred)")
+        );
     }
 }

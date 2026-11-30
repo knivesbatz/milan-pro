@@ -103,7 +103,10 @@ pub fn rollback_window(ctx: &Context, previous: Option<&Previous>, failed_start:
         ui.add_space(4.0);
         match previous {
             Some(p) => {
-                ui.label(format!("Milan Pro will close, install version {} from the copy it kept and start again. Projects and preferences are kept.", p.version));
+                ui.label(format!(
+                    "Milan Pro will close, install version {} from the copy it kept and start again. Projects and preferences are kept.",
+                    p.version
+                ));
                 ui.label(RichText::new(p.exe.display().to_string()).small());
             }
             None => {

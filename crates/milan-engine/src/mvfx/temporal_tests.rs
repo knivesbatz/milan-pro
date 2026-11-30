@@ -49,7 +49,15 @@ fn project(fx: Vec<crate::project::Fx>) -> Project {
     let mut p = Project::new("mvfx");
     p.settings.frame_rate = 30.0;
     (p.settings.width, p.settings.height) = (W as u32 * 6, H as u32 * 6);
-    p.media_pool.push(MediaItem { id: "m".into(), media_type: MediaType::Video, duration: 10.0, width: Some(640), height: Some(360), frame_rate: Some(30.0), ..Default::default() });
+    p.media_pool.push(MediaItem {
+        id: "m".into(),
+        media_type: MediaType::Video,
+        duration: 10.0,
+        width: Some(640),
+        height: Some(360),
+        frame_rate: Some(30.0),
+        ..Default::default()
+    });
     let mut c = Clip::from_media(&p.media_pool[0], 0.0);
     c.duration = 10.0;
     c.fx = fx;
@@ -116,8 +124,14 @@ fn source_readers_read_earlier_frames() {
     let plain = plan::compile(&project(Vec::new()));
     let datamosh = find("milan.fx.datamosh").unwrap();
     let mut fx = new_fx(datamosh, None);
-    fx.params.insert("interval".into(), crate::project::Keyframes { keys: vec![crate::project::Keyframe { t: 0.0, v: 10.0, curve: crate::project::Curve::Linear }] });
-    fx.params.insert("length".into(), crate::project::Keyframes { keys: vec![crate::project::Keyframe { t: 0.0, v: 5.0, curve: crate::project::Curve::Linear }] });
+    fx.params.insert(
+        "interval".into(),
+        crate::project::Keyframes { keys: vec![crate::project::Keyframe { t: 0.0, v: 10.0, curve: crate::project::Curve::Linear }] },
+    );
+    fx.params.insert(
+        "length".into(),
+        crate::project::Keyframes { keys: vec![crate::project::Keyframe { t: 0.0, v: 5.0, curve: crate::project::Curve::Linear }] },
+    );
     let moshed = plan::compile(&project(vec![fx]));
     let mut src = Moving::default();
     for n in 20..32 {
@@ -149,7 +163,15 @@ fn gpu_mvfx_match_cpu_later_frames() {
             let fx = new_fx(info, Some(pr));
             let p = if info.kind == PluginKind::Transition {
                 let mut p = project(Vec::new());
-                p.media_pool.push(MediaItem { id: "m2".into(), media_type: MediaType::Video, duration: 10.0, width: Some(480), height: Some(270), frame_rate: Some(30.0), ..Default::default() });
+                p.media_pool.push(MediaItem {
+                    id: "m2".into(),
+                    media_type: MediaType::Video,
+                    duration: 10.0,
+                    width: Some(480),
+                    height: Some(270),
+                    frame_rate: Some(30.0),
+                    ..Default::default()
+                });
                 let c = &mut p.timeline.video_tracks[0].clips[0];
                 c.duration = 2.0;
                 let mut b = Clip::from_media(&p.media_pool[1], 1.0);
@@ -190,7 +212,9 @@ fn gpu_mvfx_match_cpu_later_frames() {
 fn bench_mvfx_1080p() {
     use std::time::Instant;
     let g = crate::gpu::test_gpu();
-    for (id, preset) in [("milan.fx.datamosh", "Datamosh 2009"), ("milan.fx.film_burn", "Burn Through"), ("milan.fx.radial_blur", "Strong Proportional")] {
+    for (id, preset) in
+        [("milan.fx.datamosh", "Datamosh 2009"), ("milan.fx.film_burn", "Burn Through"), ("milan.fx.radial_blur", "Strong Proportional")]
+    {
         let info = find(id).unwrap();
         let mut p = project(vec![new_fx(info, info.presets.iter().find(|x| x.name == preset))]);
         (p.media_pool[0].width, p.media_pool[0].height) = (Some(1920), Some(1080));

@@ -127,7 +127,9 @@ pub fn kind_of(path: &Path) -> &'static str {
 /// file, sorted, each once.
 pub fn find_binaries(dirs: &[PathBuf]) -> Vec<PathBuf> {
     fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|b| b.is_file() && b.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext))).collect()).unwrap_or_default();
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|b| b.is_file() && b.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext))).collect())
+            .unwrap_or_default();
         v.sort();
         v
     }
@@ -160,7 +162,9 @@ pub fn find_binaries(dirs: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn stamp(p: &Path) -> (u64, u64) {
-    std::fs::metadata(p).map_or((0, 0), |m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)))
+    std::fs::metadata(p).map_or((0, 0), |m| {
+        (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64))
+    })
 }
 
 /// Describe the binaries under `dirs`: a binary whose path, size and date match `old` keeps its entry unless `force`;
@@ -300,7 +304,11 @@ pub(crate) mod tests {
             "OFX_PLUGIN_PATH" => Some(r"D:\ofx;E:\more;".into()),
             _ => None,
         };
-        let p = OfxPrefs { folders: vec![r"d:\OFX\".into(), r"F:\mine".into()], vst_folders: vec![r"G:\vst".into(), r"c:\cf\VST3".into()], ..Default::default() };
+        let p = OfxPrefs {
+            folders: vec![r"d:\OFX\".into(), r"F:\mine".into()],
+            vst_folders: vec![r"G:\vst".into(), r"c:\cf\VST3".into()],
+            ..Default::default()
+        };
         assert_eq!(folders_with(&p, &env), [r"C:\CF\OFX\Plugins", r"D:\ofx", r"E:\more", r"F:\mine"].map(PathBuf::from));
         // R34a: the VST3 and CLAP folders, the user's after them (one of theirs is a standard one spelt differently).
         let env2 = |k: &str| match k {
@@ -308,7 +316,11 @@ pub(crate) mod tests {
             "LOCALAPPDATA" => Some(r"C:\U\AppData\Local".into()),
             _ => None,
         };
-        assert_eq!(audio_folders_with(&p, &env2), [r"C:\CF\VST3", r"C:\U\AppData\Local\Programs\Common\VST3", r"C:\CF\CLAP", r"C:\U\AppData\Local\Programs\Common\CLAP", r"G:\vst"].map(PathBuf::from));
+        assert_eq!(
+            audio_folders_with(&p, &env2),
+            [r"C:\CF\VST3", r"C:\U\AppData\Local\Programs\Common\VST3", r"C:\CF\CLAP", r"C:\U\AppData\Local\Programs\Common\CLAP", r"G:\vst"]
+                .map(PathBuf::from)
+        );
     }
 
     /// R34a: VST3 bundles, single-file VST3 modules and CLAP files are found beside OFX bundles; moduleinfo.json is read.

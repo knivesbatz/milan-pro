@@ -96,7 +96,10 @@ impl BarTag {
                 (n, String::new())
             }
             BarTag::Command(i) => {
-                let label = tl.commands.get(i).map_or(String::new(), |c| if c.comment.is_empty() { c.command.clone() } else { format!("{}: {}", c.command, c.comment) });
+                let label = tl
+                    .commands
+                    .get(i)
+                    .map_or(String::new(), |c| if c.comment.is_empty() { c.command.clone() } else { format!("{}: {}", c.command, c.comment) });
                 (String::new(), label)
             }
         }
@@ -156,7 +159,11 @@ pub fn grid_line(gs: GridSpacing, s: &ProjectSettings, pps: f64) -> (f64, f64) {
         Some(b) => {
             let musical = matches!(gs, GridSpacing::Measures | GridSpacing::Note(..));
             let mults: &[f64] = if musical { &[1.0, 2.0, 4.0, 8.0] } else { &[1.0, 2.0, 5.0] };
-            (0..12).flat_map(|e| mults.iter().map(move |m| m * if musical { 16f64.powi(e) } else { 10f64.powi(e) })).map(|k| b * k).find(|st| st * pps >= 6.0).unwrap_or(b)
+            (0..12)
+                .flat_map(|e| mults.iter().map(move |m| m * if musical { 16f64.powi(e) } else { 10f64.powi(e) }))
+                .map(|k| b * k)
+                .find(|st| st * pps >= 6.0)
+                .unwrap_or(b)
         }
     };
     (step, (-s.ruler.offset).rem_euclid(step))
@@ -603,7 +610,8 @@ mod tests {
         assert_eq!(band_h(&t, &tl), t.m.band_h);
         let band = Rect::from_min_size(Pos2::ZERO, vec2(400.0, band_h(&t, &tl)));
         assert_eq!((bar_rows(band, &tl), band_rows(band).2.min.y), ((None, None), 23.0));
-        tl.cd_tracks = vec![CdTrack { start: 4.0, end: 6.0, ..Default::default() }, CdTrack { start: 0.0, end: 4.0, name: "One".into(), ..Default::default() }];
+        tl.cd_tracks =
+            vec![CdTrack { start: 4.0, end: 6.0, ..Default::default() }, CdTrack { start: 0.0, end: 4.0, name: "One".into(), ..Default::default() }];
         tl.cd_indexes = vec![1.0, 2.0, 5.0, 9.0];
         tl.commands.push(CommandMarker { command: "URL".into(), ..Default::default() });
         let band = Rect::from_min_size(Pos2::ZERO, vec2(400.0, band_h(&t, &tl)));
@@ -611,7 +619,10 @@ mod tests {
         assert_eq!((band.height(), cd.unwrap().min.y, cmd.unwrap().min.y, band_rows(band).2.min.y), (t.m.band_h + 28.0, 22.0, 36.0, 51.0));
         assert!(cmd.unwrap().max.y <= band_rows(band).2.min.y);
         let n = |b: BarTag| b.text(&tl).0;
-        assert_eq!((n(BarTag::CdTrack(0, false)), n(BarTag::CdTrack(1, true)), n(BarTag::CdIndex(1)), n(BarTag::CdIndex(2)), n(BarTag::CdIndex(3))), ("2".into(), "1".into(), "3".into(), "2".into(), String::new()));
+        assert_eq!(
+            (n(BarTag::CdTrack(0, false)), n(BarTag::CdTrack(1, true)), n(BarTag::CdIndex(1)), n(BarTag::CdIndex(2)), n(BarTag::CdIndex(3))),
+            ("2".into(), "1".into(), "3".into(), "2".into(), String::new())
+        );
         assert_eq!(BarTag::CdTrack(1, false).text(&tl).1, "One");
         assert_eq!((BarTag::Command(0).text(&tl).1.as_str(), BarTag::CdTrack(0, true).time(&tl)), ("URL", Some(6.0)));
     }

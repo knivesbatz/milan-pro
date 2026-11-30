@@ -23,7 +23,10 @@ pub fn thumbs(ctx: &egui::Context) -> Thumbs {
 pub enum PreviewTex {
     Managed(TextureHandle),
     /// The picture stays alive (its texture is not reused) while the painter shows it.
-    Native { id: TextureId, _keep: Arc<Picture> },
+    Native {
+        id: TextureId,
+        _keep: Arc<Picture>,
+    },
 }
 
 impl PreviewTex {

@@ -15,8 +15,15 @@ use crate::ui::widgets;
 enum State {
     Setup,
     /// Rendering section `at` of `sections` into `file` (its entry once done).
-    Running { job: Job, at: usize, entry: Entry },
-    Done { sections: usize, skipped: bool },
+    Running {
+        job: Job,
+        at: usize,
+        entry: Entry,
+    },
+    Done {
+        sections: usize,
+        skipped: bool,
+    },
     Nothing,
     Failed(String),
 }
@@ -37,7 +44,16 @@ impl PrerenderDlg {
     pub fn new(project: &Project, prefs: &Prefs) -> Self {
         let has_loop = project.timeline.loop_region.is_some_and(|(a, b)| b > a);
         let named = prefs.prerender_template.clone().filter(|n| prerender::templates(&prefs.render_templates).iter().any(|t| &t.name == n));
-        Self { template: named.unwrap_or_else(|| prerender::DEFAULT_TEMPLATE.into()), loop_only: has_loop, has_loop, state: State::Setup, sections: Vec::new(), vp: None, folder: prerender::folder().unwrap_or_else(prerender::default_folder), auto_close: false }
+        Self {
+            template: named.unwrap_or_else(|| prerender::DEFAULT_TEMPLATE.into()),
+            loop_only: has_loop,
+            has_loop,
+            state: State::Setup,
+            sections: Vec::new(),
+            vp: None,
+            folder: prerender::folder().unwrap_or_else(prerender::default_folder),
+            auto_close: false,
+        }
     }
 
     pub fn running(&self) -> bool {
@@ -88,9 +104,29 @@ impl PrerenderDlg {
         let hash = plan::range_hash(&vp, a, b);
         let file = self.folder.join(format!("{hash:016x}.{}", t.ext()));
         let codec = prerender::codec_name(&t.resolved().0.video.as_ref().map_or(String::new(), |v| v.codec.clone()));
-        let entry = Entry { file: file.clone(), a, b, fps: vp.fps, fps_str: vp.fps_str.clone(), w: vp.w, h: vp.h, hash, template: t.name.clone(), codec, made: crate::render::utc(std::time::SystemTime::now()) };
+        let entry = Entry {
+            file: file.clone(),
+            a,
+            b,
+            fps: vp.fps,
+            fps_str: vp.fps_str.clone(),
+            w: vp.w,
+            h: vp.h,
+            hash,
+            template: t.name.clone(),
+            codec,
+            made: crate::render::utc(std::time::SystemTime::now()),
+        };
         let range = (crate::project::frame_time(a, vp.fps), crate::project::frame_time(b, vp.fps));
-        let opts = Opts { quickfade: prefs.quickfade, stretch: false, rotate: false, markers: false, loudness_log: None, multichannel: false, ..Opts::default() };
+        let opts = Opts {
+            quickfade: prefs.quickfade,
+            stretch: false,
+            rotate: false,
+            markers: false,
+            loudness_log: None,
+            multichannel: false,
+            ..Opts::default()
+        };
         let job = crate::engine::render::start(project, &t, file, range, opts, crate::repaint(ctx));
         self.state = State::Running { job, at, entry };
     }
@@ -136,7 +172,8 @@ impl PrerenderDlg {
                 ui.label(RichText::new(format!("{}  {}", t.format(), t.video_line(&project.settings, false).unwrap_or_default())).size(11.0));
             }
             ui.add_space(4.0);
-            widgets::checkbox_enabled(ui, !running && self.has_loop, &mut self.loop_only, "Render loop region only").on_disabled_hover_text("There is no loop region: the whole timeline is prerendered");
+            widgets::checkbox_enabled(ui, !running && self.has_loop, &mut self.loop_only, "Render loop region only")
+                .on_disabled_hover_text("There is no loop region: the whole timeline is prerendered");
             ui.label(format!(
                 "Sections of {} that are more than one plain event (FX, transitions, compositing, Track Motion, generated media) are rendered to {}; the rest plays from its files as it is.",
                 if self.loop_only && self.has_loop { format!("the loop region ({:.2} s to {:.2} s)", a, b) } else { "the timeline".to_string() },
@@ -150,10 +187,21 @@ impl PrerenderDlg {
                     let frac = (*at as f32 + job.fraction()) / self.sections.len() as f32;
                     widgets::progress(ui, frac, None, None);
                     let fps = self.vp.as_ref().map_or(30.0, |v| v.fps);
-                    ui.label(format!("Section {} of {}: {:.2} s to {:.2} s ({:.0} %)", at + 1, self.sections.len(), sa as f64 / fps, sb as f64 / fps, job.fraction() * 100.0));
+                    ui.label(format!(
+                        "Section {} of {}: {:.2} s to {:.2} s ({:.0} %)",
+                        at + 1,
+                        self.sections.len(),
+                        sa as f64 / fps,
+                        sb as f64 / fps,
+                        job.fraction() * 100.0
+                    ));
                 }
                 State::Done { sections, skipped } => {
-                    ui.label(if *skipped { format!("Stopped after {sections} section(s); they are prerendered.") } else { format!("{sections} section(s) prerendered.") });
+                    ui.label(if *skipped {
+                        format!("Stopped after {sections} section(s); they are prerendered.")
+                    } else {
+                        format!("{sections} section(s) prerendered.")
+                    });
                 }
                 State::Nothing => {
                     ui.label("Nothing to prerender: every frame of the range is one plain event, which plays from its file.");
@@ -203,7 +251,12 @@ impl CleanPrerender {
     /// Some(how many files were deleted) when done; None while open.
     pub fn show(&mut self, ctx: &Context, project: &Project) -> Option<Option<usize>> {
         let (hit, close) = super::modal(ctx, "clean_prerender", "Clean Up Prerendered Video", vec2(440.0, 190.0), |ui| {
-            ui.label(format!("This project has {} prerendered file(s) in {}; {} no longer match the project.", self.total, prerender::folder().unwrap_or_default().display(), self.inactive));
+            ui.label(format!(
+                "This project has {} prerendered file(s) in {}; {} no longer match the project.",
+                self.total,
+                prerender::folder().unwrap_or_default().display(),
+                self.inactive
+            ));
             ui.add_space(6.0);
             if widgets::radio(ui, !self.all, "Delete inactive prerendered video files").clicked() {
                 self.all = false;
@@ -216,7 +269,11 @@ impl CleanPrerender {
         });
         match hit {
             Some(0) => {
-                let files: Vec<PathBuf> = if self.all { prerender::entries().into_iter().map(|e| e.file).collect() } else { prerender::inactive(project).into_iter().map(|e| e.file).collect() };
+                let files: Vec<PathBuf> = if self.all {
+                    prerender::entries().into_iter().map(|e| e.file).collect()
+                } else {
+                    prerender::inactive(project).into_iter().map(|e| e.file).collect()
+                };
                 Some(Some(prerender::remove(&files)))
             }
             Some(_) => Some(None),

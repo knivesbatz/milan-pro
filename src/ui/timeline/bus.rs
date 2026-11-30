@@ -22,7 +22,8 @@ pub const BUS_H: f32 = 48.0;
 pub const AUDIO_BUS_H: f32 = 64.0;
 
 /// The envelopes each kind of bus track takes, as its menu lists them.
-const VIDEO_KINDS: [(&str, EnvKind); 3] = [("&Fade to Color", EnvKind::FadeToColor), ("Motion &Blur Amount", EnvKind::MotionBlur), ("Video &Supersampling", EnvKind::Supersampling)];
+const VIDEO_KINDS: [(&str, EnvKind); 3] =
+    [("&Fade to Color", EnvKind::FadeToColor), ("Motion &Blur Amount", EnvKind::MotionBlur), ("Video &Supersampling", EnvKind::Supersampling)];
 const AUDIO_KINDS: [(&str, EnvKind); 3] = [("&Volume", EnvKind::Volume), ("&Pan", EnvKind::Pan), ("&Mute", EnvKind::Mute)];
 /// R10c: the master's (VEGAS's Master bus track: Volume and Mute).
 const MASTER_KINDS: [(&str, EnvKind); 2] = [("&Volume", EnvKind::Volume), ("&Mute", EnvKind::Mute)];
@@ -84,7 +85,10 @@ fn envs<'a>(project: &'a Project, owner: Option<&str>) -> &'a [Envelope] {
 /// (owner `""` on the Video Bus Track) and, R8c, an audio bus's FX envelopes (`edit::FX_ENV` owners).
 fn shown(project: &Project, owner: Option<&str>, hidden: u16) -> Vec<(String, Envelope)> {
     let visible = |k| EnvView::of(k, owner.is_none()).is_none_or(|v| hidden & v.bit() == 0);
-    let own = envs(project, owner).iter().filter(|e| !e.points.keys.is_empty() && visible(e.kind)).map(|e| (owner.unwrap_or_default().to_string(), e.clone()));
+    let own = envs(project, owner)
+        .iter()
+        .filter(|e| !e.points.keys.is_empty() && visible(e.kind))
+        .map(|e| (owner.unwrap_or_default().to_string(), e.clone()));
     let fx = owner.and_then(|id| bus(project, id)).map_or(Vec::new(), |b| edit::chain_envelopes(&b.id, &b.fx, false));
     own.chain(fx).collect()
 }
@@ -279,7 +283,11 @@ fn show_row(ui: &mut Ui, g: &Geo, project: &mut Project, history: &mut History, 
         menus::sub(ui, "Insert/Remove &Envelope", true, |ui| env_items(ui, project, history, owner));
     });
     if drag.is_some() || hover.is_some() {
-        ui.ctx().set_cursor_icon(if drag.is_some() || hover.as_ref().is_some_and(|h| h.2.is_some()) { CursorIcon::PointingHand } else { CursorIcon::ResizeVertical });
+        ui.ctx().set_cursor_icon(if drag.is_some() || hover.as_ref().is_some_and(|h| h.2.is_some()) {
+            CursorIcon::PointingHand
+        } else {
+            CursorIcon::ResizeVertical
+        });
     }
     ui.data_mut(|d| match &drag {
         Some(dr) => d.insert_temp(sid, dr.clone()),
@@ -295,7 +303,10 @@ fn show_row(ui: &mut Ui, g: &Geo, project: &mut Project, history: &mut History, 
         xs.extend(e.points.keys.iter().map(|k| g.to_x(k.t)).filter(|x| *x > lane.min.x && *x < lane.max.x));
         xs.sort_by(f32::total_cmp);
         let hovered = hover.as_ref().is_some_and(|h| (&h.0, h.1) == (o, e.kind)) || drag.as_ref().is_some_and(|d| (&d.owner, d.kind) == (o, e.kind));
-        pl.add(Shape::line(xs.iter().map(|&x| pos2(x, y_of(lane, e.kind, e.at(g.to_time(x))))).collect(), Stroke::new(if hovered { 2.0_f32 } else { 1.0 }, c)));
+        pl.add(Shape::line(
+            xs.iter().map(|&x| pos2(x, y_of(lane, e.kind, e.at(g.to_time(x))))).collect(),
+            Stroke::new(if hovered { 2.0_f32 } else { 1.0 }, c),
+        ));
         for k in &e.points.keys {
             let r = Rect::from_center_size(pos2(g.to_x(k.t).round(), y_of(lane, e.kind, k.v).round()), vec2(5.0, 5.0));
             pl.rect_filled(r, 0.0, c);
@@ -306,7 +317,12 @@ fn show_row(ui: &mut Ui, g: &Geo, project: &mut Project, history: &mut History, 
     let tip = drag.as_ref().map(|d| (d.owner.clone(), d.kind, d.key)).or_else(|| hover.and_then(|h| Some((h.0, h.1, h.2?))));
     if let Some((o, kind, k)) = tip {
         if let Some(key) = all.iter().find(|e| e.0 == o && e.1.kind == kind).and_then(|e| e.1.points.keys.get(k)) {
-            super::paint_fade_tag(&pl, &t, pos2(g.to_x(key.t) + 6.0, y_of(lane, kind, key.v) - 18.0), envelopes::value_label(project, &o, kind, key.v));
+            super::paint_fade_tag(
+                &pl,
+                &t,
+                pos2(g.to_x(key.t) + 6.0, y_of(lane, kind, key.v) - 18.0),
+                envelopes::value_label(project, &o, kind, key.v),
+            );
         }
     }
 }
@@ -363,7 +379,20 @@ fn bus_controls(ui: &mut Ui, p: &Painter, id: Id, project: &mut Project, history
         let span = groove.span();
         if let Some((mode, _)) = auto {
             let to_v = |np: f32| if pan { np * 2.0 - 1.0 } else { crate::ui::automation::db_of(fader_gain(np)) };
-            crate::ui::automation::slider(ui, &resp, project, history, bid, kind, mode, pos, reset, |q| (q.x - groove.min) / span, |d| d.x / span, to_v);
+            crate::ui::automation::slider(
+                ui,
+                &resp,
+                project,
+                history,
+                bid,
+                kind,
+                mode,
+                pos,
+                reset,
+                |q| (q.x - groove.min) / span,
+                |d| d.x / span,
+                to_v,
+            );
             continue;
         }
         if let Some((undo, np)) = mixer::slider(ui, &resp, pos, reset, |q| (q.x - groove.min) / span, |d| d.x / span) {
@@ -388,7 +417,8 @@ fn master_controls(ui: &mut Ui, p: &Painter, id: Id, project: &mut Project, hist
     mixer::paint_levels(p, meter, &mixer::level(ui.ctx(), mixer::MASTER));
     let cy = head.min.y + 35.0;
     let groove = Rangef::new(head.min.x + 100.0, meter.min.x - 10.0);
-    let auto = crate::ui::automation::control_mode(project, edit::MASTER).map(|m| (m, crate::ui::automation::value(ui.ctx(), project, edit::MASTER, EnvKind::Volume)));
+    let auto = crate::ui::automation::control_mode(project, edit::MASTER)
+        .map(|m| (m, crate::ui::automation::value(ui.ctx(), project, edit::MASTER, EnvKind::Volume)));
     let gain = project.timeline.master.gain;
     let volume = auto.map_or((gain[0] + gain[1]) * 0.5, |(_, v)| crate::ui::automation::gain_of(v));
     let value = format!("{} dB", mixer::gain_text(volume));
@@ -407,7 +437,20 @@ fn master_controls(ui: &mut Ui, p: &Painter, id: Id, project: &mut Project, hist
     let span = groove.span();
     if let Some((mode, _)) = auto {
         let to_v = |np: f32| crate::ui::automation::db_of(fader_gain(np));
-        crate::ui::automation::slider(ui, &resp, project, history, edit::MASTER, EnvKind::Volume, mode, pos, fader_pos(1.0), |q| (q.x - groove.min) / span, |d| d.x / span, to_v);
+        crate::ui::automation::slider(
+            ui,
+            &resp,
+            project,
+            history,
+            edit::MASTER,
+            EnvKind::Volume,
+            mode,
+            pos,
+            fader_pos(1.0),
+            |q| (q.x - groove.min) / span,
+            |d| d.x / span,
+            to_v,
+        );
         return;
     }
     if let Some((undo, np)) = mixer::slider(ui, &resp, pos, fader_pos(1.0), |q| (q.x - groove.min) / span, |d| d.x / span) {

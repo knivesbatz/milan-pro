@@ -66,12 +66,18 @@ impl Plugin {
     /// it: a loaded preset's, a saved project's).
     fn stored_values(&self, fx: &Fx) -> Vec<(u32, f64)> {
         let Some(e) = crate::plugins::eval(fx, 0.0) else { return Vec::new() };
-        self.specs.iter().filter(|(_, i)| fx.params.contains_key(self.info.params[*i].key)).map(|(p, i)| (p.id, to_plug(p, e.f(self.info.params[*i].key)))).collect()
+        self.specs
+            .iter()
+            .filter(|(_, i)| fx.params.contains_key(self.info.params[*i].key))
+            .map(|(p, i)| (p.id, to_plug(p, e.f(self.info.params[*i].key))))
+            .collect()
     }
 
     /// Every parameter of `vals` as (control key, Milan value).
     pub fn to_keys(&self, vals: &[(u32, f64)]) -> Vec<(String, f32)> {
-        vals.iter().filter_map(|(id, v)| self.specs.iter().find(|(p, _)| p.id == *id).map(|(p, i)| (self.info.params[*i].key.to_string(), to_milan(p, *v)))).collect()
+        vals.iter()
+            .filter_map(|(id, v)| self.specs.iter().find(|(p, _)| p.id == *id).map(|(p, i)| (self.info.params[*i].key.to_string(), to_milan(p, *v))))
+            .collect()
     }
 }
 
@@ -79,7 +85,11 @@ impl Plugin {
 fn to_milan(p: &AParam, v: f64) -> f32 {
     if p.steps >= 1 && !p.options.is_empty() || p.steps == 1 {
         // A step index: VST3 normalized steps, CLAP plain steps from min.
-        if p.max <= 1.0 && p.min == 0.0 && p.steps > 1 && p.max - p.min < p.steps as f64 { ((v * p.steps as f64).round().clamp(0.0, p.steps as f64)) as f32 } else { ((v - p.min).round().clamp(0.0, p.steps as f64)) as f32 }
+        if p.max <= 1.0 && p.min == 0.0 && p.steps > 1 && p.max - p.min < p.steps as f64 {
+            ((v * p.steps as f64).round().clamp(0.0, p.steps as f64)) as f32
+        } else {
+            ((v - p.min).round().clamp(0.0, p.steps as f64)) as f32
+        }
     } else {
         v as f32
     }
@@ -189,7 +199,15 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
         let kind: &'static str = if super::ofx::scan::kind_of(&b.path) == "clap" { "CLAP" } else { "VST3" };
         let file = b.path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
         for (_, e) in &b.errors {
-            r.entries.push(Entry { id: String::new(), name: file.clone(), group: String::new(), version: String::new(), kind, binary: b.path.clone(), status: Status::Failed(e.clone()) });
+            r.entries.push(Entry {
+                id: String::new(),
+                name: file.clone(),
+                group: String::new(),
+                version: String::new(),
+                kind,
+                binary: b.path.clone(),
+                status: Status::Failed(e.clone()),
+            });
         }
         for d in &b.audio {
             let id = id_of(d);
@@ -205,14 +223,25 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 lat.entry(id.clone()).or_insert(d.latency);
                 r.usable.insert(id.clone(), Arc::new(Plugin { info, binary: b.path.clone(), desc: d.clone(), specs }));
             }
-            r.entries.push(Entry { id, name: if d.name.is_empty() { d.id.clone() } else { d.name.clone() }, group: d.vendor.clone(), version: d.version.clone(), kind, binary: b.path.clone(), status });
+            r.entries.push(Entry {
+                id,
+                name: if d.name.is_empty() { d.id.clone() } else { d.name.clone() },
+                group: d.vendor.clone(),
+                version: d.version.clone(),
+                kind,
+                binary: b.path.clone(),
+                status,
+            });
         }
     }
     drop(lat);
     *REG.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(r);
     // R50: published to the registry in `milan-core`, which `plugins::find` and `plugins::catalog` read.
     let by_id = reg().usable.iter().filter(|(id, _)| is_ext(id)).map(|(id, p)| (id.clone(), p.info)).collect();
-    crate::plugins::set_hosted(crate::plugins::Hosted::Audio, crate::plugins::HostedSet { by_id, catalogs: crate::plugins::KINDS.iter().map(|&k| (k, catalog(k))).collect() });
+    crate::plugins::set_hosted(
+        crate::plugins::Hosted::Audio,
+        crate::plugins::HostedSet { by_id, catalogs: crate::plugins::KINDS.iter().map(|&k| (k, catalog(k))).collect() },
+    );
     GEN.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -320,12 +349,18 @@ pub fn bypassed_because(id: &str) -> Option<String> {
     Some(match entry.map(|e| &e.status) {
         Some(Status::Disabled) => format!("{name} is turned off in the Plug-In Manager (View › Window › Plug-In Manager). {KEPT}"),
         Some(Status::Failed(why)) => format!("{name} cannot run in Milan Pro: {why}. {KEPT}"),
-        _ => format!("The {fmt} plug-in \"{name}\" is not installed, or its folder is not searched (Preferences › VST Effects; C:\\Program Files\\Common Files\\{fmt} is searched). {KEPT}"),
+        _ => format!(
+            "The {fmt} plug-in \"{name}\" is not installed, or its folder is not searched (Preferences › VST Effects; C:\\Program Files\\Common Files\\{fmt} is searched). {KEPT}"
+        ),
     })
 }
 
 fn fail(p: &Plugin, why: String) {
-    let msg = format!("The {} plug-in {} failed and is bypassed: {why}. Its settings are kept; Rescan in the Plug-In Manager tries it again.", p.desc.format.to_uppercase(), p.info.name);
+    let msg = format!(
+        "The {} plug-in {} failed and is bypassed: {why}. Its settings are kept; Rescan in the Plug-In Manager tries it again.",
+        p.desc.format.to_uppercase(),
+        p.info.name
+    );
     log::warn!("aplug: {} ({}): {why}", p.info.id, p.binary.display());
     lock(&FAILED).insert(p.info.id.to_string(), why);
     lock(&EVENTS).push(msg);
@@ -568,7 +603,13 @@ pub fn load_state(fx: &Fx, state: AState) -> Result<(), String> {
     if let Some(all) = &o.values {
         values.extend(p.to_keys(all));
     }
-    lock(&EDITS).push(Edit { instance: fx.id.clone(), plugin: p.info.id.to_string(), values, gestures: Vec::new(), state: Some((state.component, state.controller)) });
+    lock(&EDITS).push(Edit {
+        instance: fx.id.clone(),
+        plugin: p.info.id.to_string(),
+        values,
+        gestures: Vec::new(),
+        state: Some((state.component, state.controller)),
+    });
     absorb_quiet(&p, &fx.id, &o);
     Ok(())
 }
@@ -583,7 +624,11 @@ fn absorb_quiet(p: &Plugin, instance: &str, o: &AOut) {
 pub fn save_preset(fx: &Fx, path: &Path) -> Result<(), String> {
     let p = find(&fx.plugin).ok_or("the plug-in is not available")?;
     let st = fetch_state(fx)?;
-    let preset = preset::Preset { class_id: p.class().to_string(), component: unb64(st.get(STATE_KEY).map_or("", String::as_str)), controller: unb64(st.get(CSTATE_KEY).map_or("", String::as_str)) };
+    let preset = preset::Preset {
+        class_id: p.class().to_string(),
+        component: unb64(st.get(STATE_KEY).map_or("", String::as_str)),
+        controller: unb64(st.get(CSTATE_KEY).map_or("", String::as_str)),
+    };
     std::fs::write(path, preset::encode(&preset, p.info.name)).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
@@ -614,7 +659,13 @@ pub fn editor(fx: &Fx, op: EditorOp) -> Result<EditorState, String> {
         lock(&EDITORS).remove(&fx.id);
         // What the user did in the editor besides moving parameters lives in the state: keep it with the FX.
         if let Ok(m) = fetch_state(fx) {
-            lock(&EDITS).push(Edit { instance: fx.id.clone(), plugin: p.info.id.to_string(), values: Vec::new(), gestures: Vec::new(), state: Some((m.get(STATE_KEY).cloned().unwrap_or_default(), m.get(CSTATE_KEY).cloned().unwrap_or_default())) });
+            lock(&EDITS).push(Edit {
+                instance: fx.id.clone(),
+                plugin: p.info.id.to_string(),
+                values: Vec::new(),
+                gestures: Vec::new(),
+                state: Some((m.get(STATE_KEY).cloned().unwrap_or_default(), m.get(CSTATE_KEY).cloned().unwrap_or_default())),
+            });
         }
     }
     Ok(st)

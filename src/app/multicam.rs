@@ -30,7 +30,12 @@ impl MeridianApp {
     /// The selected tracks that have multicamera events (Expand to Multiple Tracks works on them).
     pub(super) fn multicam_tracks(&self) -> Vec<String> {
         let tl = &self.project.timeline;
-        self.sel.tracks.iter().filter(|id| tl.video_tracks.iter().chain(&tl.audio_tracks).any(|t| t.id == **id && t.clips.iter().any(edit::is_multicam))).cloned().collect()
+        self.sel
+            .tracks
+            .iter()
+            .filter(|id| tl.video_tracks.iter().chain(&tl.audio_tracks).any(|t| t.id == **id && t.clips.iter().any(edit::is_multicam)))
+            .cloned()
+            .collect()
     }
 
     /// Tools › Multicamera › Create Multicamera Track on the selected events (one undo step); the new events are
@@ -46,7 +51,10 @@ impl MeridianApp {
             Ok(new) => {
                 let n = new.len();
                 self.sel.clips = new;
-                format!("Create Multicamera Track: {n} multicamera event{}. Tools › Multicamera › Enable Multicamera Editing chooses the takes.", if n == 1 { "" } else { "s" })
+                format!(
+                    "Create Multicamera Track: {n} multicamera event{}. Tools › Multicamera › Enable Multicamera Editing chooses the takes.",
+                    if n == 1 { "" } else { "s" }
+                )
             }
             Err(e) => format!("Create Multicamera Track: {e}. Nothing changed."),
         });
@@ -72,7 +80,8 @@ impl MeridianApp {
             video || audio
         });
         if !done && edit::multicam_at(&self.project.timeline, true, t).is_none() {
-            self.message = Some("Multicamera editing: no multicamera event at the cursor (Tools › Multicamera › Create Multicamera Track makes one).".into());
+            self.message =
+                Some("Multicamera editing: no multicamera event at the cursor (Tools › Multicamera › Create Multicamera Track makes one).".into());
         }
     }
 

@@ -32,7 +32,14 @@ impl Welcome {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 let fps = 30.0 * 1000.0 / 1001.0;
-                let settings = ProjectSettings { width: 1920, height: 1080, frame_rate: (fps * 1000.0_f64).round() / 1000.0, sample_rate, resample: crate::project::Resample::Disable, ..Default::default() };
+                let settings = ProjectSettings {
+                    width: 1920,
+                    height: 1080,
+                    frame_rate: (fps * 1000.0_f64).round() / 1000.0,
+                    sample_rate,
+                    resample: crate::project::Resample::Disable,
+                    ..Default::default()
+                };
                 if super::classic_button(ui, "New Project", vec2(120.0, 23.0), true, true).clicked() {
                     out = Some(WelcomeResult::Create(settings.clone(), false));
                 }

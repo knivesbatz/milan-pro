@@ -31,7 +31,15 @@ pub struct ArchiveDlg {
 /// Bytes as the dialog shows them.
 pub fn size_text(bytes: u64) -> String {
     let mb = bytes as f64 / 1_048_576.0;
-    if mb >= 1024.0 { format!("{:.2} GB", mb / 1024.0) } else if mb >= 10.0 { format!("{mb:.0} MB") } else if mb >= 1.0 { format!("{mb:.1} MB") } else { format!("{:.0} KB", bytes as f64 / 1024.0) }
+    if mb >= 1024.0 {
+        format!("{:.2} GB", mb / 1024.0)
+    } else if mb >= 10.0 {
+        format!("{mb:.0} MB")
+    } else if mb >= 1.0 {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    }
 }
 
 impl ArchiveDlg {
@@ -39,7 +47,12 @@ impl ArchiveDlg {
     pub fn new(project: &Project) -> Self {
         let base = project.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_else(documents);
         let name = if project.name.is_empty() { "Project".to_string() } else { project.name.clone() };
-        Self { dir: base.join(format!("{name} Archive")).display().to_string(), opts: Options::default(), items: archive::plan(project), state: State::Idle }
+        Self {
+            dir: base.join(format!("{name} Archive")).display().to_string(),
+            opts: Options::default(),
+            items: archive::plan(project),
+            state: State::Idle,
+        }
     }
 
     fn running(&self) -> bool {
@@ -96,14 +109,26 @@ impl ArchiveDlg {
                 }
             });
             ui.add_space(4.0);
-            widgets::checkbox_enabled(ui, !running, &mut self.opts.trim, "Trim media to the ranges used on the timeline (video is re-encoded; audio is cut losslessly)");
+            widgets::checkbox_enabled(
+                ui,
+                !running,
+                &mut self.opts.trim,
+                "Trim media to the ranges used on the timeline (video is re-encoded; audio is cut losslessly)",
+            );
             super::row(ui, "Handles:", 110.0, !running && self.opts.trim, |ui| {
-                widgets::spin_enabled(ui, !running && self.opts.trim, &mut self.opts.handles, 0.5, |d| d.range(0.0..=60.0).speed(0.1).suffix(" s").fixed_decimals(1));
+                widgets::spin_enabled(ui, !running && self.opts.trim, &mut self.opts.handles, 0.5, |d| {
+                    d.range(0.0..=60.0).speed(0.1).suffix(" s").fixed_decimals(1)
+                });
                 ui.label("extra on either side of each used range");
             });
             ui.add_space(6.0);
             let about = if self.opts.trim && estimate < total { format!("; about {} after trimming", size_text(estimate)) } else { String::new() };
-            ui.label(format!("Media: {} file(s), {}{about}{}", self.items.len(), size_text(total), if online < self.items.len() { format!("; {} offline (left as they are)", self.items.len() - online) } else { String::new() }));
+            ui.label(format!(
+                "Media: {} file(s), {}{about}{}",
+                self.items.len(),
+                size_text(total),
+                if online < self.items.len() { format!("; {} offline (left as they are)", self.items.len() - online) } else { String::new() }
+            ));
             super::field_box(ui, 4, |ui| {
                 ui.set_width(ui.available_width());
                 ScrollArea::vertical().max_height(150.0).auto_shrink([false, false]).show(ui, |ui| {
@@ -143,7 +168,14 @@ impl ArchiveDlg {
                     }
                 }
                 State::Failed(e) => {
-                    ui.colored_label(theme::get().warning_text, if e == "cancelled" { "Archiving cancelled; the folder holds what was copied so far.".to_string() } else { format!("Archiving failed: {e}") });
+                    ui.colored_label(
+                        theme::get().warning_text,
+                        if e == "cancelled" {
+                            "Archiving cancelled; the folder holds what was copied so far.".to_string()
+                        } else {
+                            format!("Archiving failed: {e}")
+                        },
+                    );
                 }
             }
             ui.add_space(8.0);

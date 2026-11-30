@@ -12,80 +12,291 @@ use crate::decode::Quality;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
     // File
-    New, NewEmpty, Open, Close, Save, SaveAs, SaveVersion, RenderAs, ImportMedia, ImportVegas, Properties, Welcome, Exit,
-    ExportVegas, ArchiveProject, ImportMediaFromProject, ImportCamera,
+    New,
+    NewEmpty,
+    Open,
+    Close,
+    Save,
+    SaveAs,
+    SaveVersion,
+    RenderAs,
+    ImportMedia,
+    ImportVegas,
+    Properties,
+    Welcome,
+    Exit,
+    ExportVegas,
+    ArchiveProject,
+    ImportMediaFromProject,
+    ImportCamera,
     // R28/R29: interchange formats (`interchange::Format`).
-    ImportOtio, ImportEdl, ImportXmeml, ImportFcpxml, ExportOtio, ExportEdl, ExportXmeml, ExportFcpxml,
+    ImportOtio,
+    ImportEdl,
+    ImportXmeml,
+    ImportFcpxml,
+    ExportOtio,
+    ExportEdl,
+    ExportXmeml,
+    ExportFcpxml,
     OpenRecent(usize),
     // Edit
-    Undo, Redo, Cut, Copy, Paste, PasteRepeat, PasteInsert, Delete, Trim, TrimStart, TrimEnd, Split, SmartSplit,
-    RenameEvent, SelectAll, SelectNone, NormalTool, NextTool, PrevTool, Group, RemoveFromGroup, ClearGroup,
-    SelectGroup, IgnoreGrouping, NextTake, PrevTake, RippleAffected, RippleBus, RippleAll, AutoRipple, AutoCrossfade,
-    NestedCreate, NestedOpen, NestedParent, RenderToNewTrack, OpenInAudioEditor, Multicam, UndoAll, ClearHistory,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    PasteRepeat,
+    PasteInsert,
+    Delete,
+    Trim,
+    TrimStart,
+    TrimEnd,
+    Split,
+    SmartSplit,
+    RenameEvent,
+    SelectAll,
+    SelectNone,
+    NormalTool,
+    NextTool,
+    PrevTool,
+    Group,
+    RemoveFromGroup,
+    ClearGroup,
+    SelectGroup,
+    IgnoreGrouping,
+    NextTake,
+    PrevTake,
+    RippleAffected,
+    RippleBus,
+    RippleAll,
+    AutoRipple,
+    AutoCrossfade,
+    NestedCreate,
+    NestedOpen,
+    NestedParent,
+    RenderToNewTrack,
+    OpenInAudioEditor,
+    Multicam,
+    UndoAll,
+    ClearHistory,
     EventLock,
     // Playback
-    PlayStop, PlayPause, PlayFromStart, PlayAnyWindow, Stop, Loop, Record, Arm, ShuttleReverse, ShuttlePause,
-    ShuttleForward, PreviewAtCursor, DimMaster, Prerender, RamPreview, ExternalMonitor, CleanPrerender, ClearRamPreview,
+    PlayStop,
+    PlayPause,
+    PlayFromStart,
+    PlayAnyWindow,
+    Stop,
+    Loop,
+    Record,
+    Arm,
+    ShuttleReverse,
+    ShuttlePause,
+    ShuttleForward,
+    PreviewAtCursor,
+    DimMaster,
+    Prerender,
+    RamPreview,
+    ExternalMonitor,
+    CleanPrerender,
+    ClearRamPreview,
     // Cursor
-    GoToStart, GoToEnd, SelOrViewStart, SelOrViewEnd, PrevFrame, NextFrame, PixelLeft, PixelRight, GridLeft,
-    GridRight, PrevMarker, NextMarker, SelectToNextMarker, PrevEditPoint, NextEditPoint, SelEventStart, SelEventEnd,
-    GoTo, Marker(usize), CenterView, CursorToPlayhead, JogLeft, JogRight,
+    GoToStart,
+    GoToEnd,
+    SelOrViewStart,
+    SelOrViewEnd,
+    PrevFrame,
+    NextFrame,
+    PixelLeft,
+    PixelRight,
+    GridLeft,
+    GridRight,
+    PrevMarker,
+    NextMarker,
+    SelectToNextMarker,
+    PrevEditPoint,
+    NextEditPoint,
+    SelEventStart,
+    SelEventEnd,
+    GoTo,
+    Marker(usize),
+    CenterView,
+    CursorToPlayhead,
+    JogLeft,
+    JogRight,
     // Selection
-    SetSelStart, SetSelEnd, SelectLoopRegion, RestoreSelection, SelPrevEvent, SelNextEvent, SelectionToView,
-    SelectionToProject, SelectEventStart, SelectEventEnd, ExpandedEdit,
+    SetSelStart,
+    SetSelEnd,
+    SelectLoopRegion,
+    RestoreSelection,
+    SelPrevEvent,
+    SelNextEvent,
+    SelectionToView,
+    SelectionToProject,
+    SelectEventStart,
+    SelectEventEnd,
+    ExpandedEdit,
     // Event nudge
-    NudgeFrameLeft, NudgeFrameRight, NudgePixelLeft, NudgePixelRight, NudgeTrackUp, NudgeTrackDown, PitchUp,
-    PitchDown, PitchCentUp, PitchCentDown, PitchOctUp, PitchOctDown,
+    NudgeFrameLeft,
+    NudgeFrameRight,
+    NudgePixelLeft,
+    NudgePixelRight,
+    NudgeTrackUp,
+    NudgeTrackDown,
+    PitchUp,
+    PitchDown,
+    PitchCentUp,
+    PitchCentDown,
+    PitchOctUp,
+    PitchOctDown,
     // Markers
-    InsertMarker, InsertRegion, InsertCommand, CdTrack, CdIndex,
+    InsertMarker,
+    InsertRegion,
+    InsertCommand,
+    CdTrack,
+    CdIndex,
     // Tracks
-    InsertAudioTrack, InsertVideoTrack, InsertAdjustmentTrack, MuteTrack, MuteExclusive, SoloTrack, SoloExclusive,
-    GroupMute, GroupSolo, FocusPrevTrack, FocusNextTrack, ToggleListFocus, VolumeEnvelope, PanEnvelope,
-    RemoveVolumeEnvelope, RemovePanEnvelope, NextFxEnvelope, PrevFxEnvelope, ShowEnvelopes,
+    InsertAudioTrack,
+    InsertVideoTrack,
+    InsertAdjustmentTrack,
+    MuteTrack,
+    MuteExclusive,
+    SoloTrack,
+    SoloExclusive,
+    GroupMute,
+    GroupSolo,
+    FocusPrevTrack,
+    FocusNextTrack,
+    ToggleListFocus,
+    VolumeEnvelope,
+    PanEnvelope,
+    RemoveVolumeEnvelope,
+    RemovePanEnvelope,
+    NextFxEnvelope,
+    PrevFxEnvelope,
+    ShowEnvelopes,
     // Snapping
-    Snapping, SnapGrid, SnapMarkers, SnapAllEvents, Quantize,
+    Snapping,
+    SnapGrid,
+    SnapMarkers,
+    SnapAllEvents,
+    Quantize,
     // Zoom
-    ZoomIn, ZoomOut, ZoomSelection, ZoomOutLarge, ZoomFramePerThumb, WaveZoomIn, WaveZoomOut, TracksTaller,
-    TracksShorter, MinimizeTracks, DefaultTrackHeights,
+    ZoomIn,
+    ZoomOut,
+    ZoomSelection,
+    ZoomOutLarge,
+    ZoomFramePerThumb,
+    WaveZoomIn,
+    WaveZoomOut,
+    TracksTaller,
+    TracksShorter,
+    MinimizeTracks,
+    DefaultTrackHeights,
     // View
-    BusTracks, VideoBusTrack, MediaMarkers, TakeInfo, Waveforms, EventButtons, FadeLengths, EdgeFrames, EventHeaders,
-    NextWindow, PrevWindow, PreviewQuality(Quality),
+    BusTracks,
+    VideoBusTrack,
+    MediaMarkers,
+    TakeInfo,
+    Waveforms,
+    EventButtons,
+    FadeLengths,
+    EdgeFrames,
+    EventHeaders,
+    NextWindow,
+    PrevWindow,
+    PreviewQuality(Quality),
     // Docking and layouts
-    ToggleDocks, TopDock, BottomDock, RightDock, CollapseTrackList, MaximizeTimeline, LayoutDefault, LayoutAudio, LayoutColor, LayoutSource, LayoutTimelineTop, LayoutUser(usize), SaveLayoutUser(usize), SaveLayout,
-    SaveLayoutAs, OrganizeLayouts, ReloadLayout,
+    ToggleDocks,
+    TopDock,
+    BottomDock,
+    RightDock,
+    CollapseTrackList,
+    MaximizeTimeline,
+    LayoutDefault,
+    LayoutAudio,
+    LayoutColor,
+    LayoutSource,
+    LayoutTimelineTop,
+    LayoutUser(usize),
+    SaveLayoutUser(usize),
+    SaveLayout,
+    SaveLayoutAs,
+    OrganizeLayouts,
+    ReloadLayout,
     // Windows
-    FocusTimeline, Window(Panel), ShowWindow(Panel), SurroundPanner,
-    DeviceExplorer, Dashboard, MotionTracking, TextToSpeech,
+    FocusTimeline,
+    Window(Panel),
+    ShowWindow(Panel),
+    SurroundPanner,
+    DeviceExplorer,
+    Dashboard,
+    MotionTracking,
+    TextToSpeech,
     // Misc
-    Help, WhatsThis, ContextMenu, RebuildPeaks, MidiTimecode, MidiClock, MidiTrigger, Preferences,
-    KeyboardShortcuts, UnfinishedFeatures, CheckForUpdates, About,
+    Help,
+    WhatsThis,
+    ContextMenu,
+    RebuildPeaks,
+    MidiTimecode,
+    MidiClock,
+    MidiTrigger,
+    Preferences,
+    KeyboardShortcuts,
+    UnfinishedFeatures,
+    CheckForUpdates,
+    About,
     /// R44: Help › Create Diagnostic Report.
     DiagnosticReport,
     /// R46: Help › Roll Back to Previous Version.
     RollBack,
     /// R15: Options › Customize Toolbar, Customize Timeline Toolbar and Customize Keyboard.
-    CustomizeToolbar, CustomizeTimelineToolbar, CustomizeKeyboard,
+    CustomizeToolbar,
+    CustomizeTimelineToolbar,
+    CustomizeKeyboard,
     /// R47: View › Command Palette, Milan Pro's own (VEGAS has none); its key is `palette::KEY`.
     CommandPalette,
     /// R53: Help › Download User Manual (VEGAS 23): the README on GitHub, which links every document.
     UserManual,
     // Context-menu and preference commands without default keys
-    EventOpenInTrimmer, EventSelectInMedia, EventProperties, EventReverse, EventMute, LockEnvelopes,
-    ChooseActiveTake, DeleteActiveTake, DeleteTake,
+    EventOpenInTrimmer,
+    EventSelectInMedia,
+    EventProperties,
+    EventReverse,
+    EventMute,
+    LockEnvelopes,
+    ChooseActiveTake,
+    DeleteActiveTake,
+    DeleteTake,
     /// Edit › Select › Exit (Expanded) Edit Mode; Select All After Cursor; the event menu's Select Events to End.
-    ExitEditMode, SelectAfterCursor, SelectEventsToEnd,
+    ExitEditMode,
+    SelectAfterCursor,
+    SelectEventsToEnd,
     /// Options › Mute All Audio / Mute All Video (playback only).
-    MuteAllAudio, MuteAllVideo,
+    MuteAllAudio,
+    MuteAllVideo,
     /// Switches › Loop; Insert › Empty Event; the event menu's Create Subclip; Edit › (Selectively) Paste Event
     /// Attributes; Group › Cut All / Copy All / Delete All.
-    EventLoop, InsertEmptyEvent, CreateSubclip, PasteAttributes, PasteAttributesSelect, GroupCut, GroupCopy, GroupDelete,
+    EventLoop,
+    InsertEmptyEvent,
+    CreateSubclip,
+    PasteAttributes,
+    PasteAttributesSelect,
+    GroupCut,
+    GroupCopy,
+    GroupDelete,
     /// Video Event Pan/Crop on the focus event; Track Motion on the focus video track.
-    EventPanCrop, TrackMotion,
+    EventPanCrop,
+    TrackMotion,
     /// The FX window on the focus video event, the focus video track or the Video Output.
-    VideoEventFx, TrackFx, VideoOutputFx,
+    VideoEventFx,
+    TrackFx,
+    VideoOutputFx,
     /// The FX window on the focus audio event or the focus audio track; Options › Bypass All Audio FX; Set Default Track
     /// Properties on the focus track (R18b: video tracks too).
-    AudioEventFx, AudioTrackFx, BypassAudioFx, DefaultTrackFx,
+    AudioEventFx,
+    AudioTrackFx,
+    BypassAudioFx,
+    DefaultTrackFx,
     /// Insert/Remove Envelope of this kind on the selected audio tracks (Insert › Audio Envelopes) or video tracks
     /// (Insert › Video Envelopes).
     ToggleEnvelope(crate::project::EnvKind),
@@ -94,10 +305,13 @@ pub enum Command {
     ViewEnvelope(crate::settings::EnvView),
     /// The focus video event's Velocity envelope (Insert › Video Envelopes › Event Velocity, the event menu), Freeze
     /// Frame at Cursor, and its transitions' Transition Progress.
-    EventVelocity, FreezeFrame, TransitionProgress,
+    EventVelocity,
+    FreezeFrame,
+    TransitionProgress,
     /// R8c: Insert/Remove Envelope › Volume, Pan or Mute on the selected audio events (the event menu); View › Show OFX
     /// Effect Envelopes (Beta).
-    EventEnvelope(crate::project::EnvKind), OfxEnvelopes,
+    EventEnvelope(crate::project::EnvKind),
+    OfxEnvelopes,
     /// Edit › Editing Tool items and the transport tool radios.
     Tool(super::EditTool),
     /// Options › Ripple modes and the transport Auto Ripple ▾ list.
@@ -121,17 +335,25 @@ pub enum Command {
     /// Options › Audio Follows Video Velocity (per project, off as in VEGAS).
     AudioFollowsVelocity,
     /// R8a: Insert › Audio Bus and Audio Assignable FX...; Tools › Audio › Remove Assignable FX...
-    InsertAudioBus, InsertAssignableFx, RemoveAssignableFx, InsertInputBus,
+    InsertAudioBus,
+    InsertAssignableFx,
+    RemoveAssignableFx,
+    InsertInputBus,
     /// R8b: Project Properties › Audio (Master Bus Properties, the Mixing Console's Audio Properties...).
     AudioProperties,
     /// R8b: Edit › Post-Edit Ripple › Affected Tracks, Markers, and Regions (not the bus tracks).
     RippleMarkers,
     /// R8b: the audio track header's Show Output Meters, Use Vertical Meters and Channel Width (0-2).
-    OutputMeters, VerticalMeters, MeterWidth(u8),
+    OutputMeters,
+    VerticalMeters,
+    MeterWidth(u8),
     /// R12: Tools › Render Queue...; Tools › Scripting › Batch Render and Render Audio Tracks (VEGAS's bundled scripts).
-    RenderQueue, BatchRender, RenderAudioTracks,
+    RenderQueue,
+    BatchRender,
+    RenderAudioTracks,
     /// R16c: Options › Loudness Meters (also the window's right-click menu); Tools › Generate Loudness Log.
-    Loudness(super::loudness::LoudCmd), GenerateLoudnessLog,
+    Loudness(super::loudness::LoudCmd),
+    GenerateLoudnessLog,
     /// R6a: Tools › Rebuild Offline Nested Audio (every nested timeline read again).
     RebuildNestedAudio,
     /// R17a: Tools › Multicamera › Synchronize Audio / Media Timecode / Date/Time Stamp to Align Events.
@@ -139,21 +361,35 @@ pub enum Command {
     /// R17b: Tools › Multicamera › Create Multicamera Track, Expand to Multiple Tracks..., Edit Multicamera Audio with
     /// Video and Show Full Frame in External Monitor; choosing take N (from 0) in multicamera editing (a click in the
     /// grid or a number key), crossfading into it when true (Ctrl).
-    MulticamCreate, MulticamExpand, MulticamAudio, MulticamFullFrame,
+    MulticamCreate,
+    MulticamExpand,
+    MulticamAudio,
+    MulticamFullFrame,
     MulticamTake(usize, bool),
     /// R18a: View › Event Media Markers › Show Marker Labels; View › Event Length (VEGAS 23); Options › Metronome;
     /// Tools › Open Copy in Audio Editor.
-    MarkerLabels, EventLength, Metronome, OpenCopyInAudioEditor,
+    MarkerLabels,
+    EventLength,
+    Metronome,
+    OpenCopyInAudioEditor,
     /// R18b: Insert › Adjustment Event and Slideshow... (VEGAS 23), Audio Transition... and Time...; Tools › Scripting ›
     /// Resize Generated Media.
-    InsertAdjustmentEvent, InsertSlideshow, InsertAudioTransition, InsertTime, ResizeGenerated,
+    InsertAdjustmentEvent,
+    InsertSlideshow,
+    InsertAudioTransition,
+    InsertTime,
+    ResizeGenerated,
     /// R39: Insert › Subtitles from File... / from Regions; File › Export › Subtitles....
-    InsertSubtitles, InsertSubtitlesRegions, ExportSubtitles,
+    InsertSubtitles,
+    InsertSubtitlesRegions,
+    ExportSubtitles,
     /// R48: View › Interface Scale (Milan Pro's own): a scale in percent, 0 = Auto (the display's own).
     InterfaceScale(u16),
     /// R49: Options › Export Preferences... / Import Preferences... (VEGAS 23), and the track header's Edit Visible
     /// Button Set... (VEGAS 19) of a video (true) or audio track.
-    ExportPrefs, ImportPrefs, EditButtonSet(bool),
+    ExportPrefs,
+    ImportPrefs,
+    EditButtonSet(bool),
 }
 
 use Command::*;
@@ -493,7 +729,13 @@ pub fn conflicts(binds: &Bindings, key: &str, cmd: Command) -> Vec<(Command, Str
 /// A stroke as the table writes it ("Ctrl+Shift+F5", "Alt+,"); `parse` reads it back.
 fn stroke_text(s: Stroke) -> String {
     let sym = s.key.symbol_or_name();
-    let key = if s.key == Key::Minus { "-" } else if sym.len() == 1 && sym != "+" { sym } else { s.key.name() };
+    let key = if s.key == Key::Minus {
+        "-"
+    } else if sym.len() == 1 && sym != "+" {
+        sym
+    } else {
+        s.key.name()
+    };
     let mods = [(s.ctrl, "Ctrl+"), (s.alt, "Alt+"), (s.shift, "Shift+")];
     mods.iter().filter(|m| m.0).map(|m| m.1).collect::<String>() + key
 }
@@ -570,10 +812,32 @@ fn parse(k: &str) -> Option<(Option<Stroke>, Stroke)> {
 fn repeats(cmd: Command) -> bool {
     matches!(
         cmd,
-        PrevFrame | NextFrame | PixelLeft | PixelRight | PrevMarker | NextMarker | PrevEditPoint | NextEditPoint
-            | ZoomIn | ZoomOut | ZoomSelection | ZoomOutLarge | TracksTaller | TracksShorter | Undo | Redo
-            | ShuttleForward | ShuttleReverse | JogLeft | JogRight | NudgeFrameLeft | NudgeFrameRight | NudgePixelLeft
-            | NudgePixelRight | WaveZoomIn | WaveZoomOut
+        PrevFrame
+            | NextFrame
+            | PixelLeft
+            | PixelRight
+            | PrevMarker
+            | NextMarker
+            | PrevEditPoint
+            | NextEditPoint
+            | ZoomIn
+            | ZoomOut
+            | ZoomSelection
+            | ZoomOutLarge
+            | TracksTaller
+            | TracksShorter
+            | Undo
+            | Redo
+            | ShuttleForward
+            | ShuttleReverse
+            | JogLeft
+            | JogRight
+            | NudgeFrameLeft
+            | NudgeFrameRight
+            | NudgePixelLeft
+            | NudgePixelRight
+            | WaveZoomIn
+            | WaveZoomOut
     )
 }
 

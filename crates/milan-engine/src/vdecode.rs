@@ -185,8 +185,24 @@ fn spawn(spec: &DecSpec, media: Arc<str>, has_alpha: bool, proxy: bool, grid: f6
             }
         }
     });
-    let err = std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).last().unwrap_or_default());
-    Ok(VideoStream { media, w: spec.w, h: spec.h, depth, scaler: spec.scaler, proxy, grid, hw: !spec.hwaccel.is_empty(), next_sf: spec.sf, rx, child, err: Some(err), used: Instant::now(), last: None })
+    let err =
+        std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).last().unwrap_or_default());
+    Ok(VideoStream {
+        media,
+        w: spec.w,
+        h: spec.h,
+        depth,
+        scaler: spec.scaler,
+        proxy,
+        grid,
+        hw: !spec.hwaccel.is_empty(),
+        next_sf: spec.sf,
+        rx,
+        child,
+        err: Some(err),
+        used: Instant::now(),
+        last: None,
+    })
 }
 
 /// R40b: `gbrapf32le` planes of `n` pixels as interleaved RGBA f32 (four `Rgba8`s a pixel).
@@ -316,7 +332,26 @@ impl DecoderPool {
         let threads = if proxy.is_none() && (frames.is_some() || (self.seeking && !play)) { seek_threads() } else { 2 };
         let frames = frames.map(|n| n + lead);
         let depth = m.wide.as_ref().map_or(Depth::B8, |i| i.depth);
-        let spec = DecSpec { path, sf, lead, fps_str: &fps_str, fps, w, h, scaler: q.scaler(), hwaccel: &hwaccel, matrix: m.matrix, deint, stream: m.stream, flow: m.flow, threads, frames, pre, input, depth };
+        let spec = DecSpec {
+            path,
+            sf,
+            lead,
+            fps_str: &fps_str,
+            fps,
+            w,
+            h,
+            scaler: q.scaler(),
+            hwaccel: &hwaccel,
+            matrix: m.matrix,
+            deint,
+            stream: m.stream,
+            flow: m.flow,
+            threads,
+            frames,
+            pre,
+            input,
+            depth,
+        };
         spawn(&spec, m.id.clone(), m.has_alpha, proxy.is_some(), m.grid).map_err(|e| crate::proc::tool_error(&e, "ffmpeg"))
     }
 
@@ -400,7 +435,9 @@ impl DecoderPool {
                     let bytes = |c: &Chunk| (c.to - c.from + 1) as usize * c.s.w as usize * c.s.h as usize * 4 * c.s.depth.factor();
                     let keep = |c: &Chunk| same(&c.s) && c.from >= from && c.to <= to;
                     while self.chunks.iter().map(bytes).sum::<usize>() > BACK_BYTES || self.chunks.len() > MAX_STREAMS {
-                        let Some(i) = (0..self.chunks.len()).filter(|&i| !keep(&self.chunks[i])).min_by_key(|&i| self.chunks[i].s.used) else { break };
+                        let Some(i) = (0..self.chunks.len()).filter(|&i| !keep(&self.chunks[i])).min_by_key(|&i| self.chunks[i].s.used) else {
+                            break;
+                        };
                         self.chunks.remove(i);
                     }
                     from
@@ -563,7 +600,26 @@ mod tests {
     use super::*;
 
     fn spec(path: &Path) -> DecSpec<'_> {
-        DecSpec { path, sf: 90, lead: 1, fps_str: "30000/1001", fps: 30000.0 / 1001.0, w: 960, h: 540, scaler: "fast_bilinear", hwaccel: "", matrix: Some("bt709"), deint: "", stream: 0, flow: false, threads: 2, frames: None, pre: "", input: &[], depth: Depth::B8 }
+        DecSpec {
+            path,
+            sf: 90,
+            lead: 1,
+            fps_str: "30000/1001",
+            fps: 30000.0 / 1001.0,
+            w: 960,
+            h: 540,
+            scaler: "fast_bilinear",
+            hwaccel: "",
+            matrix: Some("bt709"),
+            deint: "",
+            stream: 0,
+            flow: false,
+            threads: 2,
+            frames: None,
+            pre: "",
+            input: &[],
+            depth: Depth::B8,
+        }
     }
 
     #[test]
@@ -583,12 +639,21 @@ mod tests {
         let a = args(&DecSpec { threads: 8, frames: Some(31), ..spec(p) }).join(" ");
         assert!(a.starts_with("-v error -threads 8 -ss ") && a.ends_with(",format=rgba -frames:v 31 -f rawvideo -"), "{a}");
         // R40a: the view transform sits between the rate filter and the scaler (the scaler's matrix is then auto).
-        let pre = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.5:desat=0:peak=4.926,zscale=t=bt709:r=pc,format=gbrp,";
+        let pre =
+            "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.5:desat=0:peak=4.926,zscale=t=bt709:r=pc,format=gbrp,";
         let a = args(&DecSpec { pre, matrix: None, ..spec(p) }).join(" ");
-        assert!(a.contains("-vf fps=30000/1001:round=up:start_time=0,zscale=t=linear:npl=203,") && a.contains("format=gbrp,scale=960:540:flags=fast_bilinear:in_color_matrix=auto:out_range=full,format=rgba"), "{a}");
+        assert!(
+            a.contains("-vf fps=30000/1001:round=up:start_time=0,zscale=t=linear:npl=203,")
+                && a.contains("format=gbrp,scale=960:540:flags=fast_bilinear:in_color_matrix=auto:out_range=full,format=rgba"),
+            "{a}"
+        );
         // R41: a transport stream is opened 3 s early (90 frames at 29.97) and the frames before the target dropped.
         let a = args(&spec(Path::new(r"C:\card\001.MTS"))).join(" ");
-        assert!(a.starts_with("-v error -threads 2 -i C:") && a.contains("fps=30000/1001:round=up:start_time=0,trim=start_frame=89,setpts=PTS-STARTPTS,scale="), "{a}");
+        assert!(
+            a.starts_with("-v error -threads 2 -i C:")
+                && a.contains("fps=30000/1001:round=up:start_time=0,trim=start_frame=89,setpts=PTS-STARTPTS,scale="),
+            "{a}"
+        );
         let a = args(&DecSpec { lead: 0, sf: 0, ..spec(Path::new("ten.gif")) }).join(" ");
         assert!(a.contains("-threads 2 -i ten.gif") && a.contains("start_time=0,scale="), "{a}");
         let a = args(&DecSpec { lead: 2, sf: 1, ..spec(Path::new("ten.gif")) }).join(" ");
@@ -600,7 +665,10 @@ mod tests {
         // R38: an image sequence is opened through image2 at its own rate, after the seek.
         let input = ["-f", "image2", "-pattern_type", "sequence", "-start_number", "1", "-framerate", "24"].map(String::from);
         let a = args(&DecSpec { input: &input, path: Path::new(r"C:\shots\shot_%04d.png"), ..spec(p) }).join(" ");
-        assert!(a.contains(r"-ss 2.969633 -f image2 -pattern_type sequence -start_number 1 -framerate 24 -i C:\shots\shot_%04d.png -map 0:v:0 "), "{a}");
+        assert!(
+            a.contains(r"-ss 2.969633 -f image2 -pattern_type sequence -start_number 1 -framerate 24 -i C:\shots\shot_%04d.png -map 0:v:0 "),
+            "{a}"
+        );
     }
 
     /// R20: a chunk is 1 s of frames, or fewer when the chunk and those decoding ahead would pass `BACK_BYTES`.
@@ -665,7 +733,17 @@ mod tests {
     /// One-frame decode at the same -ss, the reference a stream must match.
     fn single(path: &Path, t: f64) -> u8 {
         let mut cmd = crate::proc::ffmpeg();
-        cmd.args(["-v", "error", "-ss", &format!("{t:.6}"), "-i"]).arg(path).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "64x64", "-"]);
+        cmd.args(["-v", "error", "-ss", &format!("{t:.6}"), "-i"]).arg(path).args([
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            "64x64",
+            "-",
+        ]);
         crate::proc::output(&mut cmd).unwrap().stdout[0]
     }
 
@@ -690,7 +768,15 @@ mod tests {
                 .unwrap()
                 .success();
             assert!(ok);
-            let m = MediaRef { id: name.into(), path: path.clone(), w: 64, h: 64, duration: 12.0, fps: if name == "pal.mp4" { 25.0 } else { 30000.0 / 1001.0 }, ..ramp_ref() };
+            let m = MediaRef {
+                id: name.into(),
+                path: path.clone(),
+                w: 64,
+                h: 64,
+                duration: 12.0,
+                fps: if name == "pal.mp4" { 25.0 } else { 30000.0 / 1001.0 },
+                ..ramp_ref()
+            };
             let mut pool = DecoderPool::default();
             let fps = 30000.0 / 1001.0;
             pool.set_rate(fps, "30000/1001");
@@ -731,7 +817,27 @@ mod tests {
 
     /// A 64x64 30 fps video, for the ramp clips.
     fn ramp_ref() -> MediaRef {
-        MediaRef { id: "ramp".into(), path: "".into(), w: 64, h: 64, duration: 1.0, fps: 30.0, still: false, has_alpha: false, matrix: None, codec: None, deint: "", proxy: None, grid: 0.0, offset: 0.0, stream: 0, flow: false, pre: String::new(), input: Vec::new(), wide: None }
+        MediaRef {
+            id: "ramp".into(),
+            path: "".into(),
+            w: 64,
+            h: 64,
+            duration: 1.0,
+            fps: 30.0,
+            still: false,
+            has_alpha: false,
+            matrix: None,
+            codec: None,
+            deint: "",
+            proxy: None,
+            grid: 0.0,
+            offset: 0.0,
+            stream: 0,
+            flow: false,
+            pre: String::new(),
+            input: Vec::new(),
+            wide: None,
+        }
     }
 
     fn gray(p: Pull) -> Option<u8> {

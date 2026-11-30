@@ -12,9 +12,13 @@ pub const MAX_MSG: u32 = 64 << 20;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Req {
     /// Load the binary (once per host) and run each plug-in's load action.
-    Load { binary: PathBuf },
+    Load {
+        binary: PathBuf,
+    },
     /// Describe plug-in `index` of the loaded binary (describe, then describeInContext: Filter, else General).
-    Describe { index: u32 },
+    Describe {
+        index: u32,
+    },
     Render(Render),
     /// A push button of the instance was clicked (its name), or "" to only create the instance and read its values.
     /// No picture: `Render::shm` is unused.
@@ -42,7 +46,10 @@ pub enum Req {
     /// Can this process make a Vulkan device of its own (as Spektrafilm does)? The answer is in `Outcome::messages`.
     GpuCheck,
     /// A4: an AE-format instance's sequence data, flattened (`Outcome::blob`; None when the host has no such instance).
-    AexFlatten { index: u32, instance: String },
+    AexFlatten {
+        index: u32,
+        instance: String,
+    },
     /// A5: the answer to `Reply::NeedFrame` during a render: true when Milan wrote the frame after the output in shared
     /// memory, false for none (the plug-in gets a transparent one).
     Frame(bool),
@@ -136,7 +143,10 @@ pub enum Reply {
     /// A5: in the middle of a render, an AE-format effect checked out layer parameter `layer` at `offset` frames from
     /// the frame being rendered: Milan writes that frame after the output in shared memory and answers `Req::Frame`;
     /// the render's own reply follows.
-    NeedFrame { layer: i32, offset: f64 },
+    NeedFrame {
+        layer: i32,
+        offset: f64,
+    },
     /// An audio instance did something (opened, processed, loaded a state, its editor changed).
     AOut(AOut),
     AStateIs(AState),
@@ -272,7 +282,12 @@ pub struct AOut {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EditorOp {
     /// Open the editor in a top-level window at (x, y); `offscreen`: never shown on a monitor nor activated (tests).
-    Open { x: i32, y: i32, offscreen: bool, title: String },
+    Open {
+        x: i32,
+        y: i32,
+        offscreen: bool,
+        title: String,
+    },
     Close,
     /// Nothing: the reply says how it is (and brings the edits made in it).
     Poll,

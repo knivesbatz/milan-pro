@@ -58,8 +58,11 @@ pub fn draw_status_bar(ui: &mut Ui, rect: Rect, project: &Project, message: Opti
     let left_room = (x - rect.min.x - 18.0).max(0.0);
     message_pane(Rect::from_min_max(pos2(rect.min.x + 2.0, rect.min.y), pos2(rect.min.x + left_room + 8.0, rect.max.y)));
     let lg = p.layout(left, font, color, f32::INFINITY);
-    p.with_clip_rect(Rect::from_min_size(rect.min, vec2(left_room, rect.height())))
-        .galley(pos2(rect.min.x + 6.0, (y - lg.size().y * 0.5).round()), lg, t.text);
+    p.with_clip_rect(Rect::from_min_size(rect.min, vec2(left_room, rect.height()))).galley(
+        pos2(rect.min.x + 6.0, (y - lg.size().y * 0.5).round()),
+        lg,
+        t.text,
+    );
     cancel
 }
 

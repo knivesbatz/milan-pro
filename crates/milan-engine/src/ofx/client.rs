@@ -98,7 +98,10 @@ impl Conn {
             cmd.env("MILAN_HOST_PROBE", "1").env("MILAN_HOST_DESKTOP", "milan-ofx-probe").env("MILAN_HOST_LOG", log);
             let dirs = lock(&PROBE_DLL_DIRS).clone();
             if !dirs.is_empty() {
-                let path = std::env::join_paths(dirs.into_iter().chain(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default())).unwrap_or_default();
+                let path = std::env::join_paths(
+                    dirs.into_iter().chain(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default()),
+                )
+                .unwrap_or_default();
                 cmd.env("PATH", path);
             }
         }

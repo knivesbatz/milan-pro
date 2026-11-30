@@ -112,7 +112,20 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         let (w, b) = ([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
-        Self { name: "Default".into(), font: "Arial".into(), size: 20.0, primary: w, outline_color: b, back: b, bold: false, italic: false, outline: 2.0, shadow: 2.0, alignment: 2, margin: (10.0, 10.0, 10.0) }
+        Self {
+            name: "Default".into(),
+            font: "Arial".into(),
+            size: 20.0,
+            primary: w,
+            outline_color: b,
+            back: b,
+            bold: false,
+            italic: false,
+            outline: 2.0,
+            shadow: 2.0,
+            alignment: 2,
+            margin: (10.0, 10.0, 10.0),
+        }
     }
 }
 
@@ -247,7 +260,12 @@ fn vtt_text(s: &str) -> String {
             _ => {}
         }
     }
-    out.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", "\u{a0}").replace("&lrm;", "\u{200e}").replace("&rlm;", "\u{200f}").replace("&amp;", "&")
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&lrm;", "\u{200e}")
+        .replace("&rlm;", "\u{200f}")
+        .replace("&amp;", "&")
 }
 
 /// SRT: numbered from 1, "-->" between the times, a blank line after each cue.
@@ -337,8 +355,19 @@ fn parse_ass(text: &str) -> Result<Subs, String> {
                 let f = fields(&efmt, value);
                 let (Some(s), Some(e)) = (f.get("start").and_then(|t| parse_time(t)), f.get("end").and_then(|t| parse_time(t))) else { continue };
                 let raw = f.get("text").copied().unwrap_or("");
-                let align = raw.find("\\an").and_then(|i| raw[i + 3..].chars().next()).and_then(|c| c.to_digit(10)).map(|d| d as u8).filter(|d| (1..=9).contains(d));
-                subs.cues.push(Cue { start: s, end: e, text: ass_text(raw), style: f.get("style").map(|s| s.trim_start_matches('*').to_string()), align });
+                let align = raw
+                    .find("\\an")
+                    .and_then(|i| raw[i + 3..].chars().next())
+                    .and_then(|c| c.to_digit(10))
+                    .map(|d| d as u8)
+                    .filter(|d| (1..=9).contains(d));
+                subs.cues.push(Cue {
+                    start: s,
+                    end: e,
+                    text: ass_text(raw),
+                    style: f.get("style").map(|s| s.trim_start_matches('*').to_string()),
+                    align,
+                });
             }
             _ => {}
         }
@@ -464,10 +493,21 @@ pub fn insert(p: &mut Project, subs: &Subs, target: Target, offset: f64, styles:
     let (w, h) = (Some(p.settings.width), Some(p.settings.height));
     let mut ids = Vec::new();
     for cue in subs.cues.iter().filter(|c| c.end > c.start) {
-        let style = styles.then(|| cue.style.as_ref().and_then(|n| subs.styles.iter().find(|s| s.name.eq_ignore_ascii_case(n))).or(subs.styles.first())).flatten();
+        let style = styles
+            .then(|| cue.style.as_ref().and_then(|n| subs.styles.iter().find(|s| s.name.eq_ignore_ascii_case(n))).or(subs.styles.first()))
+            .flatten();
         let fx = title_fx(cue, style, subs.res);
         let name = cue.text.lines().next().unwrap_or("Subtitle").chars().take(40).collect::<String>();
-        let m = MediaItem { id: uuid::Uuid::new_v4().to_string(), name, media_type: MediaType::Image, duration: 86400.0, generator: Some(fx), width: w, height: h, ..Default::default() };
+        let m = MediaItem {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            media_type: MediaType::Image,
+            duration: 86400.0,
+            generator: Some(fx),
+            width: w,
+            height: h,
+            ..Default::default()
+        };
         let mut c = Clip::from_media(&m, (offset + cue.start).max(0.0));
         let len = cue.end - cue.start;
         (c.duration, c.out_point) = (len, len);
@@ -482,7 +522,8 @@ pub fn insert(p: &mut Project, subs: &Subs, target: Target, offset: f64, styles:
 
 /// R39: Insert Subtitles from Regions: each named region as a subtitle (its name the text).
 pub fn regions(p: &Project) -> Subs {
-    let cues = p.timeline.regions.iter().filter(|r| r.end > r.start && !r.name.trim().is_empty()).map(|r| Cue::new(r.start, r.end, &r.name)).collect();
+    let cues =
+        p.timeline.regions.iter().filter(|r| r.end > r.start && !r.name.trim().is_empty()).map(|r| Cue::new(r.start, r.end, &r.name)).collect();
     Subs { format: Format::Srt, cues, ..Default::default() }
 }
 
@@ -548,7 +589,9 @@ pub fn embed(out: &Path, cues: &[Cue], lang: &str) -> Result<(), String> {
     let res = crate::proc::output(&mut cmd);
     let _ = std::fs::remove_file(&srt);
     match res {
-        Ok(o) if o.status.success() => std::fs::rename(&tmp, out).map_err(|e| format!("The subtitles are in {} but could not replace {}: {e}", tmp.display(), out.display())),
+        Ok(o) if o.status.success() => {
+            std::fs::rename(&tmp, out).map_err(|e| format!("The subtitles are in {} but could not replace {}: {e}", tmp.display(), out.display()))
+        }
         Ok(o) => {
             let _ = std::fs::remove_file(&tmp);
             Err(format!("Embedding the subtitles failed: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("ffmpeg failed")))
@@ -611,7 +654,10 @@ mod tests {
         let fx_of = |i: usize| edit::media_of(&p, &p.timeline.video_tracks[0].clips[i]).unwrap().generator.clone().unwrap();
         let v = |fx: &Fx, k: &str| fx.params[k].keys[0].v;
         let first = fx_of(0);
-        assert_eq!((p.timeline.video_tracks[0].clips[0].position, first.text["text"].as_str(), first.text["font"].as_str()), (11.0, "Hello, there\nsecond line", "Arial"));
+        assert_eq!(
+            (p.timeline.video_tracks[0].clips[0].position, first.text["text"].as_str(), first.text["font"].as_str()),
+            (11.0, "Hello, there\nsecond line", "Arial")
+        );
         assert!((v(&first, "size") - 0.05).abs() < 1e-6 && (v(&first, "outline") - 3.0 / 1080.0).abs() < 1e-6 && v(&first, "shadow") == 1.0);
         assert_eq!((v(&first, "align"), v(&first, "color.a")), (1.0, 1.0));
         assert!(v(&first, "y") > 0.85 && v(&first, "y") < 0.97, "bottom centre: {}", v(&first, "y"));
@@ -651,7 +697,10 @@ mod tests {
         assert_eq!(regions(&p).cues, vec![Cue::new(1.0, 2.0, "From a region")]);
         assert_eq!(embed_codec("MP4"), Some("mov_text"));
         let demo = parse(DEMO_ASS, Format::Ass).unwrap();
-        assert_eq!((demo.cues.len(), demo.styles.len(), demo.cues[2].text.as_str()), (4, 2, "with the file's style:\nfont, size, colours and position"));
+        assert_eq!(
+            (demo.cues.len(), demo.styles.len(), demo.cues[2].text.as_str()),
+            (4, 2, "with the file's style:\nfont, size, colours and position")
+        );
         assert_eq!(embed_codec("avi"), None);
     }
 }

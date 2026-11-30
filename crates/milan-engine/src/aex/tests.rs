@@ -14,7 +14,15 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn effect(name: &str, match_name: &str, out_flags: u32) -> pipl::Effect {
-    pipl::Effect { kind: "eFKT".into(), name: name.into(), category: "Cat".into(), entry: "Main".into(), match_name: match_name.into(), out_flags, ..Default::default() }
+    pipl::Effect {
+        kind: "eFKT".into(),
+        name: name.into(),
+        category: "Cat".into(),
+        entry: "Main".into(),
+        match_name: match_name.into(),
+        out_flags,
+        ..Default::default()
+    }
 }
 
 /// A1 acceptance: nothing is searched while the feature is off (the default); when on, the shared folders the registry
@@ -30,7 +38,8 @@ fn scan_is_off_by_default() {
     let on = AexPrefs { enabled: true, folders: vec![r"D:\mine".into(), r"c:\pf\adobe\common\plug-ins\7.0\mediacore\".into()] };
     assert_eq!(
         folders_with(&on, &env, &|| vec![PathBuf::from(r"C:\Reg\MediaCore")]),
-        [r"C:\Reg\MediaCore", r"C:\PF\Adobe\Common\Plug-ins\7.0\MediaCore", r"C:\PF\Adobe\Common\Plugins\7.0\MediaCore", r"D:\mine"].map(PathBuf::from)
+        [r"C:\Reg\MediaCore", r"C:\PF\Adobe\Common\Plug-ins\7.0\MediaCore", r"C:\PF\Adobe\Common\Plugins\7.0\MediaCore", r"D:\mine"]
+            .map(PathBuf::from)
     );
     // The preference is kept with the OFX ones and an old preferences file (no "aex") reads as off.
     let p: ofx::OfxPrefs = serde_json::from_str(r#"{"folders":[]}"#).unwrap();
@@ -71,12 +80,17 @@ fn aex_files_are_found_as_after_effects_finds_them() {
 #[test]
 fn adobe_match_names_are_blocked() {
     assert!(blocked(Path::new(r"D:\fx\a.aex"), "ADBE Gaussian Blur 2").is_some());
-    assert!(blocked(Path::new(r"C:\Program Files\Adobe\Adobe After Effects 2025\Support Files\Plug-ins\Effects\x.aex"), "VEND X").unwrap().contains("application"));
+    assert!(
+        blocked(Path::new(r"C:\Program Files\Adobe\Adobe After Effects 2025\Support Files\Plug-ins\Effects\x.aex"), "VEND X")
+            .unwrap()
+            .contains("application")
+    );
     assert!(blocked(Path::new(r"C:\Program Files\Adobe\Adobe Premiere Pro 2025\Plug-ins\Common\x.aex"), "VEND X").is_some());
     assert!(blocked(Path::new(r"C:\Program Files\Adobe\Common\Plug-ins\7.0\MediaCore\Vendor\x.aex"), "VEND X").is_none());
     assert!(blocked(Path::new(r"D:\fx\a.aex"), "ADBEX not adobe's").is_none());
     let d = temp("blocked");
-    let dll = pipl::tests_support::fake_dll(&[effect("Blur", "ADBE Blur", 0), effect("Sound", "VEND Sound", 1 << 20), effect("Fine", "VEND Fine", 0)]);
+    let dll =
+        pipl::tests_support::fake_dll(&[effect("Blur", "ADBE Blur", 0), effect("Sound", "VEND Sound", 1 << 20), effect("Fine", "VEND Fine", 0)]);
     std::fs::write(d.join("mixed.aex"), &dll).unwrap();
     std::fs::write(d.join("x86.aex"), pipl::tests_support::fake_dll_for(0x14c, &[effect("Old", "VEND Old", 0)])).unwrap();
     std::fs::write(d.join("junk.aex"), b"MZ not really").unwrap();
@@ -111,7 +125,10 @@ pub fn test_plugin_dir() -> PathBuf {
         let target = repo.join("target").join("aex-test-plugin");
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let mut cmd = std::process::Command::new(cargo);
-        cmd.args(["build", "--release", "--offline", "--quiet", "--manifest-path"]).arg(repo.join("tools").join("aex-test-plugin").join("Cargo.toml")).arg("--target-dir").arg(&target);
+        cmd.args(["build", "--release", "--offline", "--quiet", "--manifest-path"])
+            .arg(repo.join("tools").join("aex-test-plugin").join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target);
         let st = crate::proc::output(&mut cmd).expect("cargo runs");
         assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
         let built = target.join("release").join("milan_aex_test.dll");
@@ -168,7 +185,17 @@ fn pipl_of_open_source_plugins_parses() {
         assert!(b.errors.is_empty(), "{}: {:?}", f.display(), b.errors);
         for d in &b.plugins {
             let a = d.aex.as_ref().unwrap();
-            println!("{}: {} / {} / entry {} / flags 0x{:08X} 0x{:08X} / spec {}.{}", f.display(), d.label, a.match_name, a.entry, a.out_flags, a.out_flags2, a.spec.0, a.spec.1);
+            println!(
+                "{}: {} / {} / entry {} / flags 0x{:08X} 0x{:08X} / spec {}.{}",
+                f.display(),
+                d.label,
+                a.match_name,
+                a.entry,
+                a.out_flags,
+                a.out_flags2,
+                a.spec.0,
+                a.spec.1
+            );
             assert!(!a.match_name.is_empty() && !a.entry.is_empty());
         }
     }
@@ -235,7 +262,12 @@ fn picture() -> Rgba8Image {
 
 fn opaque(seed: usize) -> Rgba8Image {
     let (w, h) = (40usize, 24usize);
-    Rgba8Image { size: [w, h], pixels: (0..w * h).map(|i| Rgba8::from_rgb(((i * 7 + seed * 31) % 256) as u8, ((i * 3 + seed) % 256) as u8, ((i / w * 11 + seed * 5) % 256) as u8)).collect() }
+    Rgba8Image {
+        size: [w, h],
+        pixels: (0..w * h)
+            .map(|i| Rgba8::from_rgb(((i * 7 + seed * 31) % 256) as u8, ((i * 3 + seed) % 256) as u8, ((i / w * 11 + seed * 5) % 256) as u8))
+            .collect(),
+    }
 }
 
 fn new_fx(id: &str) -> Fx {
@@ -275,7 +307,20 @@ fn aex_test_plugin_describes() {
     let got: Vec<(&str, &str, &str)> = d.params.iter().map(|p| (p.name.as_str(), p.kind.as_str(), p.parent.as_str())).collect();
     assert_eq!(
         got,
-        [("p10", "Group", ""), ("p1", "Double", "p10"), ("p2", "Integer", "p10"), ("p3", "Double", ""), ("p4", "Double", ""), ("p5", "Boolean", ""), ("p6", "RGB", ""), ("p7", "Double2D", ""), ("p8", "Choice", ""), ("p12", "Choice", ""), ("p13", "Double", ""), ("p14", "Double", "")]
+        [
+            ("p10", "Group", ""),
+            ("p1", "Double", "p10"),
+            ("p2", "Integer", "p10"),
+            ("p3", "Double", ""),
+            ("p4", "Double", ""),
+            ("p5", "Boolean", ""),
+            ("p6", "RGB", ""),
+            ("p7", "Double2D", ""),
+            ("p8", "Choice", ""),
+            ("p12", "Choice", ""),
+            ("p13", "Double", ""),
+            ("p14", "Double", "")
+        ]
     );
     let p = |n: &str| d.params.iter().find(|p| p.name == n).unwrap();
     assert_eq!((p("p1").label.as_str(), p("p1").default.as_slice(), p("p1").max), ("Amount (%)", &[50.0][..], 100.0));
@@ -365,7 +410,10 @@ fn aex_invert_matches_the_builtin_invert() {
 fn aex_gain_is_keyframed_at_t() {
     registered();
     let mut fx = new_fx(GAIN);
-    fx.params.insert("p1".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 3.0, curve: Curve::Linear }] });
+    fx.params.insert(
+        "p1".into(),
+        Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 3.0, curve: Curve::Linear }] },
+    );
     for (t, want) in [(0.0, 50), (1.0, 100), (2.0, 150)] {
         let out = run(&fx, &Rgba8Image::new([8, 8], Rgba8::from_gray(50)), t);
         assert_eq!(out.pixels[0].to_array(), [want, want, want, 255], "t = {t}: {:?}", ofx::failure(GAIN));
@@ -546,7 +594,12 @@ fn render_matches_preview_with_aex_plugins() {
     registered();
     let dir = temp("render");
     let src = dir.join("color.mp4");
-    let ok = crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x406080:s=320x240:r=30:d=1", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]).arg(&src).status().unwrap().success();
+    let ok = crate::proc::ffmpeg()
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x406080:s=320x240:r=30:d=1", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
     assert!(ok);
     let m = crate::media::probe_media(&src).unwrap();
     let mut p = Project::new("aex");
@@ -586,7 +639,12 @@ fn render_matches_preview_with_aex_plugins() {
     drop(wk);
     // The previous frame through the compositor: a source whose frames differ, Previous Frame on its event.
     let moving = dir.join("moving.mp4");
-    let ok = crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=30:d=1", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]).arg(&moving).status().unwrap().success();
+    let ok = crate::proc::ffmpeg()
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=30:d=1", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])
+        .arg(&moving)
+        .status()
+        .unwrap()
+        .success();
     assert!(ok);
     let mm = crate::media::probe_media(&moving).unwrap();
     let mut q = Project::new("prev");
@@ -600,7 +658,8 @@ fn render_matches_preview_with_aex_plugins() {
     let (mut a, mut b) = (Worker::for_render(), Worker::for_render());
     a.set_plan(std::sync::Arc::new(plan::compile(&q)));
     b.set_plan(std::sync::Arc::new(plan::compile(&plain)));
-    let d = |x: &[Rgba8], y: &[Rgba8]| x.iter().zip(y).flat_map(|(p, q)| (0..4).map(move |i| p.to_array()[i].abs_diff(q.to_array()[i]))).max().unwrap();
+    let d =
+        |x: &[Rgba8], y: &[Rgba8]| x.iter().zip(y).flat_map(|(p, q)| (0..4).map(move |i| p.to_array()[i].abs_diff(q.to_array()[i]))).max().unwrap();
     for k in [5i64, 12] {
         let (with, _) = a.frame(k, 160, 120, q.settings.render_quality, None);
         let (prev, _) = b.frame(k - 1, 160, 120, q.settings.render_quality, None);
@@ -618,7 +677,9 @@ fn render_matches_preview_with_aex_plugins() {
 // was written: these tests are unverified, and so is the ABI against third-party binaries (`docs/compat/aex.csv`).
 
 fn open_source_dir() -> PathBuf {
-    std::env::var_os("MILAN_AEX_TEST_DIR").map(PathBuf::from).expect("set MILAN_AEX_TEST_DIR to a folder of open-source .aex plug-ins (docs/AE_PREMIERE_PLUGINS.md §3.2)")
+    std::env::var_os("MILAN_AEX_TEST_DIR")
+        .map(PathBuf::from)
+        .expect("set MILAN_AEX_TEST_DIR to a folder of open-source .aex plug-ins (docs/AE_PREMIERE_PLUGINS.md §3.2)")
 }
 
 /// A2: every open-source plug-in found goes through global and parameter setup; prints its parameters (compare names
@@ -633,7 +694,16 @@ fn open_source_plugins_describe() {
         assert!(b.errors.is_empty(), "{}: {:?}", b.path.display(), b.errors);
         for d in &b.plugins {
             let a = d.aex.as_ref().unwrap();
-            println!("{}: {} ({}): {} parameters {:?}; refused {:?}; {}", b.path.display(), d.label, a.match_name, d.params.len(), d.params.iter().map(|p| &p.label).collect::<Vec<_>>(), a.refused, a.unsupported);
+            println!(
+                "{}: {} ({}): {} parameters {:?}; refused {:?}; {}",
+                b.path.display(),
+                d.label,
+                a.match_name,
+                d.params.len(),
+                d.params.iter().map(|p| &p.label).collect::<Vec<_>>(),
+                a.refused,
+                a.unsupported
+            );
             assert!(a.described && a.unsupported.is_empty(), "{a:?}");
         }
     }
@@ -664,7 +734,13 @@ fn crate_examples_checkout_and_supervisor_render() {
     let cache = scan::scan_all(&[], &[open_source_dir()], &ScanCache::default(), false, &scan::describe_binary);
     ofx::set_registry(&cache, &Default::default());
     for want in ["checkout", "supervisor"] {
-        let d = cache.binaries.iter().filter(|b| b.path.to_string_lossy().to_lowercase().contains(want)).flat_map(|b| &b.plugins).next().unwrap_or_else(|| panic!("no {want} example"));
+        let d = cache
+            .binaries
+            .iter()
+            .filter(|b| b.path.to_string_lossy().to_lowercase().contains(want))
+            .flat_map(|b| &b.plugins)
+            .next()
+            .unwrap_or_else(|| panic!("no {want} example"));
         let id = ofx::id_of(d);
         run(&new_fx(&id), &picture(), 0.0);
         assert!(ofx::failure(&id).is_none(), "{want}: {:?}", ofx::failure(&id));

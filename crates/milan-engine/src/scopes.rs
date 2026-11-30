@@ -47,7 +47,8 @@ pub enum HistMode {
 }
 
 impl HistMode {
-    pub const ALL: [HistMode; 7] = [HistMode::Luminance, HistMode::Red, HistMode::Green, HistMode::Blue, HistMode::Alpha, HistMode::LumaRgb, HistMode::Lab];
+    pub const ALL: [HistMode; 7] =
+        [HistMode::Luminance, HistMode::Red, HistMode::Green, HistMode::Blue, HistMode::Alpha, HistMode::LumaRgb, HistMode::Lab];
 
     pub fn label(self) -> &'static str {
         ["Luminance", "Red", "Green", "Blue", "Alpha", "Luminance/R/G/B", "Lightness/a/b"][self as usize]
@@ -132,10 +133,12 @@ pub fn vec_pos(u: f32, v: f32, magnified: bool) -> (f32, f32) {
 
 /// The vectorscope's targets: where 75 % colour bars land (label, U, V).
 pub fn targets() -> [(&'static str, f32, f32); 6] {
-    [("R", 1.0, 0.0, 0.0), ("Mg", 1.0, 0.0, 1.0), ("B", 0.0, 0.0, 1.0), ("Cy", 0.0, 1.0, 1.0), ("G", 0.0, 1.0, 0.0), ("Yl", 1.0, 1.0, 0.0)].map(|(n, r, g, b)| {
-        let (_, u, v) = yuv(0.75 * r, 0.75 * g, 0.75 * b);
-        (n, u, v)
-    })
+    [("R", 1.0, 0.0, 0.0), ("Mg", 1.0, 0.0, 1.0), ("B", 0.0, 0.0, 1.0), ("Cy", 0.0, 1.0, 1.0), ("G", 0.0, 1.0, 0.0), ("Yl", 1.0, 1.0, 0.0)].map(
+        |(n, r, g, b)| {
+            let (_, u, v) = yuv(0.75 * r, 0.75 * g, 0.75 * b);
+            (n, u, v)
+        },
+    )
 }
 
 /// Hit counts on a `w` × `h` grid, row 0 at the top.
@@ -395,7 +398,15 @@ mod tests {
     #[test]
     fn colour_bars_land_on_the_vectorscope_targets() {
         for studio in [false, true] {
-            let level = |on: bool| if !on { if studio { 16 } else { 0 } } else if studio { (16.0 + 0.75 * 219.0_f32).round() as u8 } else { 191 };
+            let level = |on: bool| {
+                if !on {
+                    if studio { 16 } else { 0 }
+                } else if studio {
+                    (16.0 + 0.75 * 219.0_f32).round() as u8
+                } else {
+                    191
+                }
+            };
             let bars = [(1, 1, 0), (0, 1, 1), (0, 1, 0), (1, 0, 1), (1, 0, 0), (0, 0, 1)];
             let (bw, h) = (10, 4);
             let mut img = solid(Rgba8::BLACK, bw * bars.len(), h);
@@ -487,7 +498,10 @@ mod tests {
     #[ignore]
     fn bench_scopes() {
         for (w, h) in [(480, 270), (960, 540), (1920, 1080)] {
-            let img = Rgba8Image { size: [w, h], pixels: (0..w * h).map(|i| Rgba8::from_rgb((i % 251) as u8, (i % 241) as u8, (i / w % 256) as u8)).collect() };
+            let img = Rgba8Image {
+                size: [w, h],
+                pixels: (0..w * h).map(|i| Rgba8::from_rgb((i % 251) as u8, (i % 241) as u8, (i / w % 256) as u8)).collect(),
+            };
             for (name, want) in [
                 ("waveform", Want { vector: false, parade: false, hist: None, ..all(Levels::default()) }),
                 ("vectorscope", Want { wave: false, parade: false, hist: None, ..all(Levels::default()) }),

@@ -6,7 +6,15 @@ use proto::ParamDesc;
 use std::sync::OnceLock;
 
 fn param(name: &str, kind: &str, default: &[f64]) -> ParamDesc {
-    ParamDesc { name: name.into(), label: name.to_uppercase(), kind: kind.into(), default: default.to_vec(), min: -f64::MAX, max: f64::MAX, ..Default::default() }
+    ParamDesc {
+        name: name.into(),
+        label: name.to_uppercase(),
+        kind: kind.into(),
+        default: default.to_vec(),
+        min: -f64::MAX,
+        max: f64::MAX,
+        ..Default::default()
+    }
 }
 
 fn desc() -> PluginDesc {
@@ -68,7 +76,11 @@ fn parameters_map_both_ways() {
     assert_eq!((get("hidden"), get("blob"), get("empty")), (Some(PVal::N(vec![9.0])), Some(PVal::S(String::new())), Some(PVal::N(vec![0.0]))));
     assert!(get("go").is_none() && get("page").is_none() && get("grp").is_none());
     // A plug-in for Generators only, or 16-bit only, is listed and not run.
-    assert!(unsupported(&PluginDesc { context: String::new(), contexts: vec!["OfxImageEffectContextGenerator".into()], ..d.clone() }).unwrap().contains("Generator"));
+    assert!(
+        unsupported(&PluginDesc { context: String::new(), contexts: vec!["OfxImageEffectContextGenerator".into()], ..d.clone() })
+            .unwrap()
+            .contains("Generator")
+    );
     assert!(unsupported(&PluginDesc { depths: vec!["OfxBitDepthWeird".into()], ..d.clone() }).unwrap().contains("OfxBitDepthWeird"));
     assert!(unsupported(&PluginDesc { depths: vec!["OfxBitDepthHalf".into()], ..d.clone() }).is_none(), "half is given");
     assert!(unsupported(&d).is_none());
@@ -120,7 +132,10 @@ fn test_bundle() -> PathBuf {
         let target = repo.join("target").join("ofx-test-plugin");
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let mut cmd = std::process::Command::new(cargo);
-        cmd.args(["build", "--release", "--offline", "--quiet", "--manifest-path"]).arg(repo.join("tools").join("ofx-test-plugin").join("Cargo.toml")).arg("--target-dir").arg(&target);
+        cmd.args(["build", "--release", "--offline", "--quiet", "--manifest-path"])
+            .arg(repo.join("tools").join("ofx-test-plugin").join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target);
         let st = crate::proc::output(&mut cmd).expect("cargo runs");
         assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
         // One folder for every test run (a host from an earlier run may still hold the file: then a folder of this run's own).
@@ -185,16 +200,25 @@ fn describe_through_the_host() {
     let ids: Vec<String> = b.plugins.iter().map(id_of).collect();
     assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS]);
     assert_eq!(b.plugins[4].context, "OfxImageEffectContextTransition");
-    assert_eq!((b.plugins[5].context.as_str(), b.plugins[5].depths.as_slice()), ("OfxImageEffectContextGenerator", &["OfxBitDepthShort".to_string()][..]));
+    assert_eq!(
+        (b.plugins[5].context.as_str(), b.plugins[5].depths.as_slice()),
+        ("OfxImageEffectContextGenerator", &["OfxBitDepthShort".to_string()][..])
+    );
     assert!(plugins::catalog(PluginKind::Transition).any(|i| i.id == DISSOLVE) && plugins::catalog(PluginKind::Generator).any(|i| i.id == SOLID));
     let params = &b.plugins[6].params;
-    assert_eq!(params.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(), ["Group", "Choice", "Double", "Double", "Double", "Integer", "Choice", "String", "Double", "PushButton", "PushButton", "PushButton"]);
+    assert_eq!(
+        params.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(),
+        ["Group", "Choice", "Double", "Double", "Double", "Integer", "Choice", "String", "Double", "PushButton", "PushButton", "PushButton"]
+    );
     assert!(params[3].secret && params[1].parent == "grp" && params[0].open);
     let gain = &b.plugins[1];
     assert_eq!((gain.label.as_str(), gain.group.as_str(), gain.context.as_str()), ("Test Gain", "Milan Test", "OfxImageEffectContextFilter"));
     assert_eq!(gain.depths, ["OfxBitDepthByte", "OfxBitDepthFloat"]);
     assert_eq!(gain.params.len(), 1);
-    assert_eq!((gain.params[0].name.as_str(), gain.params[0].kind.as_str(), gain.params[0].default.as_slice(), gain.params[0].min, gain.params[0].max), ("gain", "Double", &[1.0][..], 0.0, 4.0));
+    assert_eq!(
+        (gain.params[0].name.as_str(), gain.params[0].kind.as_str(), gain.params[0].default.as_slice(), gain.params[0].min, gain.params[0].max),
+        ("gain", "Double", &[1.0][..], 0.0, 4.0)
+    );
     let info = plugins::find(GAIN).unwrap();
     assert!(plugins::catalog(PluginKind::VideoFx).any(|i| i.id == GAIN), "offered in the Video FX chooser");
     assert_eq!((info.name, info.group, info.params[0].key), ("Test Gain", "Milan Test", "gain"));
@@ -219,7 +243,18 @@ fn invert_matches_the_builtin_invert() {
     let p = find(INVERT).unwrap();
     assert_eq!(p.depth, Depth::Float);
     let mut byte = src.clone();
-    let r = Render { index: p.desc.index, instance: "byte".into(), w: 64, h: 36, depth: Depth::Byte, scale: 1.0, par: 1.0, fps: 30.0, restored: true, ..Default::default() };
+    let r = Render {
+        index: p.desc.index,
+        instance: "byte".into(),
+        w: 64,
+        h: 36,
+        depth: Depth::Byte,
+        scale: 1.0,
+        par: 1.0,
+        fps: 30.0,
+        restored: true,
+        ..Default::default()
+    };
     render(&p, r, &mut byte, None, true).unwrap();
     assert!(max_diff(&byte, &builtin) <= 1, "8-bit: {}", max_diff(&byte, &builtin));
     close_hosts();
@@ -231,7 +266,10 @@ fn invert_matches_the_builtin_invert() {
 fn gain_is_keyframed_at_t() {
     registered();
     let mut fx = plugins::new_fx(plugins::find(GAIN).unwrap(), None);
-    fx.params.insert("gain".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 3.0, curve: Curve::Linear }] });
+    fx.params.insert(
+        "gain".into(),
+        Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 3.0, curve: Curve::Linear }] },
+    );
     for (t, want) in [(0.0, 50), (1.0, 100), (2.0, 150)] {
         let mut img = Rgba8Image::new([8, 8], Rgba8::from_gray(50));
         vfx::apply(&mut img, &eval_at(GAIN, Some(fx.clone()), t, 8.0), 1);
@@ -297,7 +335,12 @@ fn render_matches_preview_with_ofx_plugins() {
     registered();
     let dir = scan::tests::temp("render");
     let src = dir.join("color.mp4");
-    let ok = crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x406080:s=320x240:r=30:d=1", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]).arg(&src).status().unwrap().success();
+    let ok = crate::proc::ffmpeg()
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x406080:s=320x240:r=30:d=1", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
     assert!(ok);
     let m = crate::media::probe_media(&src).unwrap();
     let mut p = Project::new("ofx");
@@ -356,13 +399,37 @@ fn layout_follows_pages_groups_and_state() {
             .map(|r| match r {
                 Row::Group { label, open, .. } => format!("G:{label}{}", if *open { "" } else { "(closed)" }),
                 Row::Heading(h) => format!("H:{h}"),
-                Row::Param { label, enabled, options, .. } => format!("{label}{}{}", if *enabled { "" } else { "(off)" }, options.as_ref().map_or(String::new(), |o| format!("[{}]", o.join(",")))),
+                Row::Param { label, enabled, options, .. } => format!(
+                    "{label}{}{}",
+                    if *enabled { "" } else { "(off)" },
+                    options.as_ref().map_or(String::new(), |o| format!("[{}]", o.join(",")))
+                ),
                 Row::Button { label, .. } => format!("B:{label}"),
             })
             .collect::<Vec<_>>()
     };
     let rows = layout_of(&p, None, &|_, d| d);
-    assert_eq!(names(&rows), ["H:PAGE", "TINT", "G:GRP", "AMOUNT", "COUNT", "H:PAGE2", "FLAG", "MODE[A,B,C]", "POS X", "POS Y", "IDX X", "IDX Y", "IDX Z", "NOTE", "B:GO", "EMPTY[]"]);
+    assert_eq!(
+        names(&rows),
+        [
+            "H:PAGE",
+            "TINT",
+            "G:GRP",
+            "AMOUNT",
+            "COUNT",
+            "H:PAGE2",
+            "FLAG",
+            "MODE[A,B,C]",
+            "POS X",
+            "POS Y",
+            "IDX X",
+            "IDX Y",
+            "IDX Z",
+            "NOTE",
+            "B:GO",
+            "EMPTY[]"
+        ]
+    );
     assert!(rows.iter().any(|r| matches!(r, Row::Param { label, slider: Some((0.0, 4.0)), .. } if label == "AMOUNT")));
     assert!(rows.iter().any(|r| matches!(r, Row::Param { label, slider: Some((lo, hi)), .. } if label == "COUNT" && *lo == -100.0 && *hi == 103.0)));
     // A closed group hides its members; the plug-in's run-time state hides, greys, relabels and refills options.
@@ -382,13 +449,17 @@ fn layout_follows_pages_groups_and_state() {
     // The colour hint: a camera log default on an input colour space choice, once.
     let mut c = desc();
     c.id = "com.example.log".into();
-    c.params.push(ParamDesc { options: ["ARRI LogC4", "sRGB", "Rec.709 Gamma 2.4"].iter().map(|s| s.to_string()).collect(), ..param("inputColorSpace", "Choice", &[0.0]) });
+    c.params.push(ParamDesc {
+        options: ["ARRI LogC4", "sRGB", "Rec.709 Gamma 2.4"].iter().map(|s| s.to_string()).collect(),
+        ..param("inputColorSpace", "Choice", &[0.0])
+    });
     c.params.last_mut().unwrap().label = "Input Color Space".into();
     let info = leak_info(&c);
     let id = info.id;
     {
         let mut r = Registry::default();
-        r.usable.insert(id.to_string(), Arc::new(Plugin { info, binary: PathBuf::new(), desc: c.clone(), depth: Depth::Float, specs: HashMap::new() }));
+        r.usable
+            .insert(id.to_string(), Arc::new(Plugin { info, binary: PathBuf::new(), desc: c.clone(), depth: Depth::Float, specs: HashMap::new() }));
         install(r);
     }
     let fx = plugins::new_fx(info, None);
@@ -480,7 +551,8 @@ fn plug_in_edits_buttons_state_and_messages() {
     assert!(!apply_edits(&mut fx, &ed.edits, true), "applied once");
     // The run-time state: Extra is hidden in Simple mode, shown in Advanced; the layout follows it.
     let rows = |fx: &Fx| layout(PARAMS, &fx.id, &|_, d| d).unwrap();
-    let labels = |rows: &[Row]| rows.iter().filter_map(|r| if let Row::Param { label, .. } = r { Some(label.clone()) } else { None }).collect::<Vec<_>>();
+    let labels =
+        |rows: &[Row]| rows.iter().filter_map(|r| if let Row::Param { label, .. } = r { Some(label.clone()) } else { None }).collect::<Vec<_>>();
     let st = state(&fx.id).expect("reported with the first frame");
     assert!(st["extra"].secret && st["sawScale"].secret);
     assert!(!labels(&rows(&fx)).contains(&"Extra".to_string()));
@@ -524,7 +596,10 @@ fn plug_in_edits_buttons_state_and_messages() {
     let eds = take_edits();
     assert!(eds[0].edits.contains(&("list".to_string(), PVal::N(vec![2.0]))));
     let st = state(&fx.id).unwrap();
-    assert_eq!((st["list"].options.clone(), st["list"].label.as_str(), st["note"].enabled), (vec!["One".to_string(), "Two".into(), "Three".into()], "List (3)", false));
+    assert_eq!(
+        (st["list"].options.clone(), st["list"].label.as_str(), st["note"].enabled),
+        (vec!["One".to_string(), "Two".into(), "Three".into()], "List (3)", false)
+    );
     let r = rows(&fx);
     assert!(r.iter().any(|r| matches!(r, Row::Param { label, options: Some(o), .. } if label == "List (3)" && o.len() == 3)));
     assert!(r.iter().any(|r| matches!(r, Row::Param { label, enabled: false, .. } if label == "Note")));
@@ -551,7 +626,10 @@ fn plug_in_edits_buttons_state_and_messages() {
 fn bench_ofx_roundtrip_1080p() {
     registered();
     let (w, h) = (1920usize, 1080usize);
-    let src = Rgba8Image { size: [w, h], pixels: (0..w * h).map(|i| Rgba8::from_rgba_premultiplied((i % 251) as u8, (i / w % 253) as u8, (i % 97) as u8, 255)).collect() };
+    let src = Rgba8Image {
+        size: [w, h],
+        pixels: (0..w * h).map(|i| Rgba8::from_rgba_premultiplied((i % 251) as u8, (i / w % 253) as u8, (i % 97) as u8, 255)).collect(),
+    };
     let builtin = plugins::eval(&plugins::new_fx(plugins::find("milan.fx.invert").unwrap(), None), 0.0).unwrap();
     let k = std::thread::available_parallelism().map_or(1, |n| n.get());
     let time = |e: &FxEval, k: usize| {
@@ -569,7 +647,18 @@ fn bench_ofx_roundtrip_1080p() {
     assert!(max_diff(&got, &want) <= 1 && failure(INVERT).is_none());
     let p = find(INVERT).unwrap();
     let byte = {
-        let r = Render { index: p.desc.index, instance: "bench8".into(), w: w as u32, h: h as u32, depth: Depth::Byte, scale: 1.0, par: 1.0, fps: 30.0, restored: true, ..Default::default() };
+        let r = Render {
+            index: p.desc.index,
+            instance: "bench8".into(),
+            w: w as u32,
+            h: h as u32,
+            depth: Depth::Byte,
+            scale: 1.0,
+            par: 1.0,
+            fps: 30.0,
+            restored: true,
+            ..Default::default()
+        };
         let mut img = src.clone();
         render(&p, r.clone(), &mut img, None, true).unwrap();
         let t = std::time::Instant::now();
@@ -608,19 +697,23 @@ fn the_host_can_make_a_vulkan_device() {
 #[test]
 #[ignore]
 fn vegas15_compat_report() {
-    let dir = std::env::var_os("MILAN_VEGAS_OFX").map_or_else(|| PathBuf::from(r"C:\Program Files\VEGAS\VEGAS Pro 15.0\OFX Video Plug-Ins"), PathBuf::from);
+    let dir =
+        std::env::var_os("MILAN_VEGAS_OFX").map_or_else(|| PathBuf::from(r"C:\Program Files\VEGAS\VEGAS Pro 15.0\OFX Video Plug-Ins"), PathBuf::from);
     if !dir.is_dir() {
         println!("{} is not there: nothing to test", dir.display());
         return;
     }
-    let out_dir = std::env::var_os("MILAN_COMPAT_OUT").map_or_else(|| std::env::temp_dir().join("milan-agent").join("ofx2").join("compat"), PathBuf::from);
+    let out_dir =
+        std::env::var_os("MILAN_COMPAT_OUT").map_or_else(|| std::env::temp_dir().join("milan-agent").join("ofx2").join("compat"), PathBuf::from);
     std::fs::create_dir_all(&out_dir).unwrap();
     let log = out_dir.join("host-dialogs.log");
     let _ = std::fs::remove_file(&log);
     *lock(&client::PROBE_LOG) = Some(log.clone());
     // `MILAN_COMPAT_DLL_DIRS` (;-separated): folders the probe hosts may load a plug-in's imports from (the VEGAS folder
     // holds ErrorReport.dll, OpenColorIO.dll and proDADMercalli20.dll); Milan Pro itself never adds them.
-    let dll_dirs: Vec<PathBuf> = std::env::var_os("MILAN_COMPAT_DLL_DIRS").map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect()).unwrap_or_default();
+    let dll_dirs: Vec<PathBuf> = std::env::var_os("MILAN_COMPAT_DLL_DIRS")
+        .map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect())
+        .unwrap_or_default();
     *lock(&client::PROBE_DLL_DIRS) = dll_dirs.clone();
     client::DESCRIBE_TIMEOUT_MS.store(10_000, Ordering::Relaxed);
     client::RENDER_TIMEOUT_MS.store(20_000, Ordering::Relaxed);
@@ -629,7 +722,10 @@ fn vegas15_compat_report() {
     set_registry(&cache, &OfxPrefs::default());
     let describe_ms = started.elapsed().as_millis();
     let (w, h) = (96usize, 54usize);
-    let src = Rgba8Image { size: [w, h], pixels: (0..w * h).map(|i| Rgba8::from_rgba_premultiplied((i % w * 255 / w) as u8, (i / w * 255 / h) as u8, 128, 255)).collect() };
+    let src = Rgba8Image {
+        size: [w, h],
+        pixels: (0..w * h).map(|i| Rgba8::from_rgba_premultiplied((i % w * 255 / w) as u8, (i / w * 255 / h) as u8, 128, 255)).collect(),
+    };
     let b_img = Rgba8Image::new([w, h], Rgba8::from_rgba_premultiplied(20, 200, 40, 255));
     let csv_cell = |s: &str| {
         let s = s.replace('\n', " ");
@@ -642,11 +738,38 @@ fn vegas15_compat_report() {
         let file = b.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         for (i, e) in &b.errors {
             let idx = i.map_or(String::new(), |i| i.to_string());
-            rows.push(vec![file.clone(), idx, String::new(), String::new(), String::new(), String::new(), String::new(), String::new(), "0".into(), if i.is_none() { "no".into() } else { "yes".into() }, "no".into(), "no".into(), String::new(), e.clone()]);
+            rows.push(vec![
+                file.clone(),
+                idx,
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "0".into(),
+                if i.is_none() { "no".into() } else { "yes".into() },
+                "no".into(),
+                "no".into(),
+                String::new(),
+                e.clone(),
+            ]);
         }
         for d in &b.plugins {
             let id = id_of(d);
-            let base = vec![file.clone(), d.index.to_string(), d.id.clone(), d.label.clone(), d.group.clone(), d.contexts.iter().map(|c| c.trim_start_matches("OfxImageEffectContext")).collect::<Vec<_>>().join(" "), d.context.trim_start_matches("OfxImageEffectContext").to_string(), d.depths.iter().map(|x| x.trim_start_matches("OfxBitDepth")).collect::<Vec<_>>().join(" "), d.params.len().to_string(), "yes".into(), "yes".into()];
+            let base = vec![
+                file.clone(),
+                d.index.to_string(),
+                d.id.clone(),
+                d.label.clone(),
+                d.group.clone(),
+                d.contexts.iter().map(|c| c.trim_start_matches("OfxImageEffectContext")).collect::<Vec<_>>().join(" "),
+                d.context.trim_start_matches("OfxImageEffectContext").to_string(),
+                d.depths.iter().map(|x| x.trim_start_matches("OfxBitDepth")).collect::<Vec<_>>().join(" "),
+                d.params.len().to_string(),
+                "yes".into(),
+                "yes".into(),
+            ];
             let mut row = base;
             if let Some(why) = unsupported(d) {
                 row.extend(["no".into(), String::new(), why]);
@@ -663,7 +786,9 @@ fn vegas15_compat_report() {
             add_frame_vals(&mut e, &fx.id, false, 0.0, h as f64, 30.0, 1.0);
             let t = std::time::Instant::now();
             let what = match info.kind {
-                PluginKind::Transition => transition(&e, &src, &b_img, 0.5).map(|o| if o.pixels == src.pixels { "renders (SourceFrom passed through)" } else { "renders" }),
+                PluginKind::Transition => {
+                    transition(&e, &src, &b_img, 0.5).map(|o| if o.pixels == src.pixels { "renders (SourceFrom passed through)" } else { "renders" })
+                }
                 PluginKind::Generator => {
                     let o = generate(&e, w as u32, h as u32, 0.0);
                     failure(&id).is_none().then(|| if o.pixels.iter().all(|p| p.a() == 0) { "renders (transparent)" } else { "renders" })
@@ -684,7 +809,8 @@ fn vegas15_compat_report() {
     }
     // Dialogs the hosts' window watcher saw.
     let dialogs = std::fs::read_to_string(&log).unwrap_or_default();
-    let mut csv = String::from("binary,index,identifier,label,grouping,contexts,context_used,depths,params,loads,describes,renders,render_ms,error\n");
+    let mut csv =
+        String::from("binary,index,identifier,label,grouping,contexts,context_used,depths,params,loads,describes,renders,render_ms,error\n");
     for r in &rows {
         csv.push_str(&r.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(","));
         csv.push('\n');
@@ -692,7 +818,12 @@ fn vegas15_compat_report() {
     std::fs::write(out_dir.join("ofx-vegas15.csv"), &csv).unwrap();
     let plugins_n = rows.iter().filter(|r| !r[2].is_empty()).count();
     let rendered = rows.iter().filter(|r| r[11].starts_with("renders")).count();
-    println!("COMPAT binaries={binaries} rows={} plugins={plugins_n} rendered={rendered} describe_ms={describe_ms} total_ms={} dll_dirs={dll_dirs:?} dialogs={:?}", rows.len(), started.elapsed().as_millis(), dialogs.lines().collect::<Vec<_>>());
+    println!(
+        "COMPAT binaries={binaries} rows={} plugins={plugins_n} rendered={rendered} describe_ms={describe_ms} total_ms={} dll_dirs={dll_dirs:?} dialogs={:?}",
+        rows.len(),
+        started.elapsed().as_millis(),
+        dialogs.lines().collect::<Vec<_>>()
+    );
     println!("{}", out_dir.join("ofx-vegas15.csv").display());
     *lock(&client::PROBE_LOG) = None;
     lock(&client::PROBE_DLL_DIRS).clear();

@@ -120,7 +120,15 @@ impl Frame {
     fn of(r: &Render) -> Frame {
         let full = |v: u32| ((v as f64 / r.scale.max(1e-3)).round() as i32).max(1);
         let fps = if r.fps > 0.0 { r.fps } else { 30.0 };
-        Frame { w: r.w as i32, h: r.h as i32, full_w: full(r.w), full_h: full(r.h), time: (r.time.round() as i32).saturating_mul(STEP), scale: (fps * STEP as f64).round() as u32, par: if r.par > 0.0 { r.par } else { 1.0 } }
+        Frame {
+            w: r.w as i32,
+            h: r.h as i32,
+            full_w: full(r.w),
+            full_h: full(r.h),
+            time: (r.time.round() as i32).saturating_mul(STEP),
+            scale: (fps * STEP as f64).round() as u32,
+            par: if r.par > 0.0 { r.par } else { 1.0 },
+        }
     }
 }
 
@@ -138,9 +146,17 @@ impl Module {
         // SAFETY: loading runs the plug-in's initialisers; that is what this isolated process is for. Its own folder is
         // searched for the DLLs it imports (never an Adobe application folder: Milan adds none).
         const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 8;
-        let lib = match unsafe { libloading::os::windows::Library::load_with_flags(binary, if binary.is_absolute() { LOAD_WITH_ALTERED_SEARCH_PATH } else { 0 }) } {
+        let lib = match unsafe {
+            libloading::os::windows::Library::load_with_flags(binary, if binary.is_absolute() { LOAD_WITH_ALTERED_SEARCH_PATH } else { 0 })
+        } {
             Ok(l) => libloading::Library::from(l),
-            Err(e) => return Err(format!("cannot load {}: {e}{}", binary.display(), std::error::Error::source(&e).map_or(String::new(), |s| format!(": {s}")))),
+            Err(e) => {
+                return Err(format!(
+                    "cannot load {}: {e}{}",
+                    binary.display(),
+                    std::error::Error::source(&e).map_or(String::new(), |s| format!(": {s}"))
+                ));
+            }
         };
         let fx = effects
             .into_iter()
@@ -209,7 +225,17 @@ impl Module {
 
     /// Send `c` to effect `index`; its message (if any) goes to `messages`. Err: the plug-in's error, worded.
     #[allow(clippy::too_many_arguments)]
-    fn call(&self, index: usize, c: i32, in_data: &mut InData, out: &mut OutData, params: &mut [*mut ParamDef], output: *mut World, extra: *mut c_void, messages: &mut Vec<String>) -> Result<(), String> {
+    fn call(
+        &self,
+        index: usize,
+        c: i32,
+        in_data: &mut InData,
+        out: &mut OutData,
+        params: &mut [*mut ParamDef],
+        output: *mut World,
+        extra: *mut c_void,
+        messages: &mut Vec<String>,
+    ) -> Result<(), String> {
         let Some(entry) = self.fx[index].entry else { return Err(format!("its entry point {} is not exported", self.fx[index].pipl.entry)) };
         out.return_msg = [0; 256];
         // SAFETY: the plug-in's entry point with structures that live across the call.
@@ -260,8 +286,17 @@ impl Module {
         let mut out = self.out_data(index, std::ptr::null_mut());
         self.call(index, cmd::GLOBAL_SETUP, &mut ind, &mut out, &mut [], std::ptr::null_mut(), std::ptr::null_mut(), &mut msgs)?;
         let (global, out_flags, out_flags2) = (out.global_data, out.out_flags, out.out_flags2);
-        let mut setup = Setup { global, out_flags, out_flags2, defs: Vec::new(), names: Vec::new(), popups: HashMap::new(), desc: PluginDesc::default() };
-        self.fx[index].setup = Some(Ok(Setup { global, out_flags, out_flags2, defs: Vec::new(), names: Vec::new(), popups: HashMap::new(), desc: PluginDesc::default() }));
+        let mut setup =
+            Setup { global, out_flags, out_flags2, defs: Vec::new(), names: Vec::new(), popups: HashMap::new(), desc: PluginDesc::default() };
+        self.fx[index].setup = Some(Ok(Setup {
+            global,
+            out_flags,
+            out_flags2,
+            defs: Vec::new(),
+            names: Vec::new(),
+            popups: HashMap::new(),
+            desc: PluginDesc::default(),
+        }));
         suites::with(|c| c.adding = Some(Vec::new()));
         let mut ind = self.in_data(index, std::ptr::null_mut(), &f, 1);
         let mut out = self.out_data(index, std::ptr::null_mut());
@@ -275,7 +310,10 @@ impl Module {
         let e = &self.fx[index].pipl;
         let mut caps = crate_caps(e.out_flags, e.out_flags2);
         if (out_flags, out_flags2) != (e.out_flags, e.out_flags2) {
-            caps.push(format!("its flags differ from its PiPL (0x{out_flags:08X}/0x{out_flags2:08X} at setup, 0x{:08X}/0x{:08X} in the PiPL)", e.out_flags, e.out_flags2));
+            caps.push(format!(
+                "its flags differ from its PiPL (0x{out_flags:08X}/0x{out_flags2:08X} at setup, 0x{:08X}/0x{:08X} in the PiPL)",
+                e.out_flags, e.out_flags2
+            ));
         }
         let (params, names, popups) = describe_params(&setup.defs);
         if setup.defs.iter().skip(1).any(|a| a.def.param_type == param::ARBITRARY_DATA || a.def.param_type == param::CUSTOM) {
@@ -359,7 +397,12 @@ impl Module {
     }
 
     fn setdown(&self, index: usize, i: Instance) {
-        let mut ind = self.in_data(index, i.seq, &Frame { w: 1, h: 1, full_w: 1, full_h: 1, scale: 30 * STEP as u32, par: 1.0, ..Default::default() }, i.params.len());
+        let mut ind = self.in_data(
+            index,
+            i.seq,
+            &Frame { w: 1, h: 1, full_w: 1, full_h: 1, scale: 30 * STEP as u32, par: 1.0, ..Default::default() },
+            i.params.len(),
+        );
         let mut out = self.out_data(index, i.seq);
         let _ = self.call(index, cmd::SEQUENCE_SETDOWN, &mut ind, &mut out, &mut [], std::ptr::null_mut(), std::ptr::null_mut(), &mut Vec::new());
         if suites::is_handle(out.sequence_data) {
@@ -568,9 +611,15 @@ impl Module {
         for index in 0..self.fx.len() {
             if let Some(Ok(s)) = &self.fx[index].setup {
                 let n = s.defs.len();
-                let mut ind = self.in_data(index, std::ptr::null_mut(), &Frame { w: 1, h: 1, full_w: 1, full_h: 1, scale: 30 * STEP as u32, par: 1.0, ..Default::default() }, n);
+                let mut ind = self.in_data(
+                    index,
+                    std::ptr::null_mut(),
+                    &Frame { w: 1, h: 1, full_w: 1, full_h: 1, scale: 30 * STEP as u32, par: 1.0, ..Default::default() },
+                    n,
+                );
                 let mut out = self.out_data(index, std::ptr::null_mut());
-                let _ = self.call(index, cmd::GLOBAL_SETDOWN, &mut ind, &mut out, &mut [], std::ptr::null_mut(), std::ptr::null_mut(), &mut Vec::new());
+                let _ =
+                    self.call(index, cmd::GLOBAL_SETDOWN, &mut ind, &mut out, &mut [], std::ptr::null_mut(), std::ptr::null_mut(), &mut Vec::new());
             }
         }
         let _ = &self.path;
@@ -626,20 +675,54 @@ fn describe_params(defs: &[Added]) -> (Vec<ParamDesc>, Vec<String>, HashMap<usiz
                 param::FLOAT_SLIDER => {
                     let s = d.u.fs_d;
                     let pct = s.display_flags & DISPLAY_PERCENT != 0;
-                    Some(ParamDesc { kind: "Double".into(), label: if pct { format!("{label} (%)") } else { label }, default: vec![s.dephault as f64], min: s.slider_min as f64, max: s.slider_max as f64, vmin: s.valid_min as f64, vmax: s.valid_max as f64, ..base })
+                    Some(ParamDesc {
+                        kind: "Double".into(),
+                        label: if pct { format!("{label} (%)") } else { label },
+                        default: vec![s.dephault as f64],
+                        min: s.slider_min as f64,
+                        max: s.slider_max as f64,
+                        vmin: s.valid_min as f64,
+                        vmax: s.valid_max as f64,
+                        ..base
+                    })
                 }
                 param::FIX_SLIDER => {
                     let s = d.u.fd;
-                    Some(ParamDesc { kind: "Double".into(), default: vec![unfixed(s.dephault)], min: unfixed(s.slider_min), max: unfixed(s.slider_max), vmin: unfixed(s.valid_min), vmax: unfixed(s.valid_max), ..base })
+                    Some(ParamDesc {
+                        kind: "Double".into(),
+                        default: vec![unfixed(s.dephault)],
+                        min: unfixed(s.slider_min),
+                        max: unfixed(s.slider_max),
+                        vmin: unfixed(s.valid_min),
+                        vmax: unfixed(s.valid_max),
+                        ..base
+                    })
                 }
                 param::SLIDER => {
                     let s = d.u.sd;
-                    Some(ParamDesc { kind: "Integer".into(), default: vec![s.dephault as f64], min: s.slider_min as f64, max: s.slider_max as f64, vmin: s.valid_min as f64, vmax: s.valid_max as f64, ..base })
+                    Some(ParamDesc {
+                        kind: "Integer".into(),
+                        default: vec![s.dephault as f64],
+                        min: s.slider_min as f64,
+                        max: s.slider_max as f64,
+                        vmin: s.valid_min as f64,
+                        vmax: s.valid_max as f64,
+                        ..base
+                    })
                 }
                 param::ANGLE => {
                     let s = d.u.ad;
                     let (lo, hi) = if s.valid_max > s.valid_min { (unfixed(s.valid_min), unfixed(s.valid_max)) } else { (-3600.0, 3600.0) };
-                    Some(ParamDesc { kind: "Double".into(), label: format!("{label} (°)"), default: vec![unfixed(s.dephault)], min: lo.max(-360.0), max: hi.min(360.0), vmin: lo, vmax: hi, ..base })
+                    Some(ParamDesc {
+                        kind: "Double".into(),
+                        label: format!("{label} (°)"),
+                        default: vec![unfixed(s.dephault)],
+                        min: lo.max(-360.0),
+                        max: hi.min(360.0),
+                        vmin: lo,
+                        vmax: hi,
+                        ..base
+                    })
                 }
                 param::CHECKBOX => Some(ParamDesc { kind: "Boolean".into(), default: vec![(d.u.bd.dephault != 0) as u8 as f64], ..base }),
                 param::COLOR => {
@@ -648,7 +731,14 @@ fn describe_params(defs: &[Added]) -> (Vec<ParamDesc>, Vec<String>, HashMap<usiz
                 }
                 param::POINT => {
                     let p = d.u.td;
-                    Some(ParamDesc { kind: "Double2D".into(), label: format!("{label} (%)"), default: vec![unfixed(p.x_dephault), unfixed(p.y_dephault)], min: 0.0, max: 100.0, ..base })
+                    Some(ParamDesc {
+                        kind: "Double2D".into(),
+                        label: format!("{label} (%)"),
+                        default: vec![unfixed(p.x_dephault), unfixed(p.y_dephault)],
+                        min: 0.0,
+                        max: 100.0,
+                        ..base
+                    })
                 }
                 param::POPUP => {
                     let p = d.u.pd;
@@ -665,7 +755,9 @@ fn describe_params(defs: &[Added]) -> (Vec<ParamDesc>, Vec<String>, HashMap<usiz
                     popups.insert(i, map);
                     Some(ParamDesc { kind: "Choice".into(), options, default: vec![default as f64], ..base })
                 }
-                param::LAYER => Some(ParamDesc { kind: "Choice".into(), options: vec!["None".into(), "This event".into()], default: vec![0.0], ..base }),
+                param::LAYER => {
+                    Some(ParamDesc { kind: "Choice".into(), options: vec!["None".into(), "This event".into()], default: vec![0.0], ..base })
+                }
                 param::GROUP_START => {
                     groups.push(name.clone());
                     Some(ParamDesc { kind: "Group".into(), open: d.flags & param_flag::START_COLLAPSED == 0, ..base })
@@ -742,9 +834,19 @@ fn param_state(s: &Setup, params: &[ParamDef]) -> Vec<ParamState> {
         .params
         .iter()
         .filter_map(|p| {
-            let i = s.names.iter().position(|n| *n == p.name).or_else(|| (p.kind == "Group").then(|| s.defs.iter().position(|a| format!("p{}", a.def.uu) == p.name)).flatten())?;
+            let i = s
+                .names
+                .iter()
+                .position(|n| *n == p.name)
+                .or_else(|| (p.kind == "Group").then(|| s.defs.iter().position(|a| format!("p{}", a.def.uu) == p.name)).flatten())?;
             let d = params.get(i)?;
-            Some(ParamState { name: p.name.clone(), secret: d.ui_flags & (pui::INVISIBLE | pui::NO_ECW_UI) != 0, enabled: d.ui_flags & pui::DISABLED == 0, label: p.label.clone(), options: p.options.clone() })
+            Some(ParamState {
+                name: p.name.clone(),
+                secret: d.ui_flags & (pui::INVISIBLE | pui::NO_ECW_UI) != 0,
+                enabled: d.ui_flags & pui::DISABLED == 0,
+                label: p.label.clone(),
+                options: p.options.clone(),
+            })
         })
         .collect()
 }
@@ -766,7 +868,16 @@ mod tests {
     #[test]
     fn parameters_map_both_ways_aex() {
         let mut fs = def(param::FLOAT_SLIDER, 3, "Gain");
-        fs.u.fs_d = FloatSliderDef { value: 1.0, dephault: 1.0, valid_min: 0.0, valid_max: 4.0, slider_min: 0.0, slider_max: 2.0, display_flags: DISPLAY_PERCENT, ..Default::default() };
+        fs.u.fs_d = FloatSliderDef {
+            value: 1.0,
+            dephault: 1.0,
+            valid_min: 0.0,
+            valid_max: 4.0,
+            slider_min: 0.0,
+            slider_max: 2.0,
+            display_flags: DISPLAY_PERCENT,
+            ..Default::default()
+        };
         let mut pd = def(param::POPUP, 4, "Mode");
         pd.u.pd = PopupDef { value: 3, num_choices: 4, dephault: 4, names: std::ptr::null() };
         let mut pt = def(param::POINT, 5, "Center");
@@ -780,10 +891,32 @@ mod tests {
         let bt = def(param::BUTTON, 10, "Go");
         let lay = def(param::LAYER, 0, "Other");
         let a = |d: ParamDef, n: &str| Added { def: d, names: n.into() };
-        let defs = vec![a(def(param::LAYER, 0, "Input"), ""), a(gs, ""), a(fs, ""), a(pd, "A|(-|B|C|ignored"), a(ge, ""), a(pt, ""), a(an, ""), a(cb, ""), a(bt, ""), a(lay, "")];
+        let defs = vec![
+            a(def(param::LAYER, 0, "Input"), ""),
+            a(gs, ""),
+            a(fs, ""),
+            a(pd, "A|(-|B|C|ignored"),
+            a(ge, ""),
+            a(pt, ""),
+            a(an, ""),
+            a(cb, ""),
+            a(bt, ""),
+            a(lay, ""),
+        ];
         let (descs, names, popups) = describe_params(&defs);
         let kinds: Vec<(&str, &str, &str)> = descs.iter().map(|d| (d.name.as_str(), d.kind.as_str(), d.parent.as_str())).collect();
-        assert_eq!(kinds, [("p8", "Group", ""), ("p3", "Double", "p8"), ("p4", "Choice", "p8"), ("p5", "Double2D", ""), ("p6", "Double", ""), ("p7", "Boolean", ""), ("i9", "Choice", "")]);
+        assert_eq!(
+            kinds,
+            [
+                ("p8", "Group", ""),
+                ("p3", "Double", "p8"),
+                ("p4", "Choice", "p8"),
+                ("p5", "Double2D", ""),
+                ("p6", "Double", ""),
+                ("p7", "Boolean", ""),
+                ("i9", "Choice", "")
+            ]
+        );
         assert_eq!(names, ["", "", "p3", "p4", "", "p5", "p6", "p7", "", "i9"]);
         assert_eq!(descs[1].label, "Gain (%)");
         assert_eq!((descs[1].min, descs[1].max, descs[1].vmin, descs[1].vmax), (0.0, 2.0, 0.0, 4.0));

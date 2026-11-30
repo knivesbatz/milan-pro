@@ -18,8 +18,17 @@ mod edit {
 
     fn media_project() -> Project {
         let mut p = Project::new("t");
-        let m = |id: &str, media_type, duration, sample_rate| MediaItem { id: id.into(), path: id.into(), name: id.into(), media_type, duration, sample_rate, ..Default::default() };
-        p.media_pool = vec![m("v", MediaType::Video, 10.0, Some(48_000)), m("i", MediaType::Image, 0.04, None), m("a", MediaType::Audio, 4.0, Some(48_000))];
+        let m = |id: &str, media_type, duration, sample_rate| MediaItem {
+            id: id.into(),
+            path: id.into(),
+            name: id.into(),
+            media_type,
+            duration,
+            sample_rate,
+            ..Default::default()
+        };
+        p.media_pool =
+            vec![m("v", MediaType::Video, 10.0, Some(48_000)), m("i", MediaType::Image, 0.04, None), m("a", MediaType::Audio, 4.0, Some(48_000))];
         p
     }
 
@@ -50,11 +59,24 @@ mod edit {
     fn subclips_play_their_stretch_of_the_file() {
         let mut p = Project::new("t");
         p.settings.frame_rate = 30.0;
-        let m = MediaItem { id: "v".into(), path: "v.mp4".into(), name: "v.mp4".into(), media_type: MediaType::Video, duration: 10.0, width: Some(64), height: Some(64), sample_rate: Some(48_000), ..Default::default() };
+        let m = MediaItem {
+            id: "v".into(),
+            path: "v.mp4".into(),
+            name: "v.mp4".into(),
+            media_type: MediaType::Video,
+            duration: 10.0,
+            width: Some(64),
+            height: Some(64),
+            sample_rate: Some(48_000),
+            ..Default::default()
+        };
         p.media_pool.push(m.clone());
         let sid = create_subclip(&mut p, "v", 2.0, 3.0).unwrap();
         let s = p.media_pool[1].clone();
-        assert_eq!((s.name.as_str(), s.duration, s.path.as_path(), s.subclip.as_ref().map(|x| (x.parent.as_str(), x.start))), ("v.mp4 Subclip 1", 3.0, std::path::Path::new("v.mp4"), Some(("v", 2.0))));
+        assert_eq!(
+            (s.name.as_str(), s.duration, s.path.as_path(), s.subclip.as_ref().map(|x| (x.parent.as_str(), x.start))),
+            ("v.mp4 Subclip 1", 3.0, std::path::Path::new("v.mp4"), Some(("v", 2.0)))
+        );
         // A subclip of the subclip is of the same file, its start counted in the file.
         let s2 = create_subclip(&mut p, &sid, 1.0, 5.0).unwrap();
         let s2 = p.media_pool.iter().find(|x| x.id == s2).unwrap();
@@ -160,8 +182,17 @@ mod edit {
         let tc = |s: &str| crate::sync::parse_timecode(s, 25.0);
         p.media_pool[0].timecode = tc("01:00:02:00");
         p.media_pool[2].timecode = tc("00:59:59:12");
-        let w = MediaItem { id: "w".into(), path: "w".into(), name: "w".into(), media_type: MediaType::Video, duration: 3.0, timecode: tc("01:00:10:06"), ..Default::default() };
-        let none = MediaItem { id: "n".into(), path: "n".into(), name: "n".into(), media_type: MediaType::Video, duration: 3.0, ..Default::default() };
+        let w = MediaItem {
+            id: "w".into(),
+            path: "w".into(),
+            name: "w".into(),
+            media_type: MediaType::Video,
+            duration: 3.0,
+            timecode: tc("01:00:10:06"),
+            ..Default::default()
+        };
+        let none =
+            MediaItem { id: "n".into(), path: "n".into(), name: "n".into(), media_type: MediaType::Video, duration: 3.0, ..Default::default() };
         p.media_pool.extend([w, none]);
         let (ids, skipped) = lay_out_tracks(&mut p, &[0, 1, 2, 3, 4], 1.0, |m| m.timecode);
         assert_eq!((ids.len(), skipped), (4, 2));
@@ -186,7 +217,10 @@ mod project {
     /// R1: 29.97 is 30000/1001 exactly, so frame n lands on n after hours, and an hour holds 107892 frames.
     #[test]
     fn exact_rates_do_not_drift() {
-        assert_eq!([rate_ratio(29.97), rate_ratio(23.976), rate_ratio(59.94), rate_ratio(25.0), rate_ratio(12.5)], [(30000, 1001), (24000, 1001), (60000, 1001), (25, 1), (25, 2)]);
+        assert_eq!(
+            [rate_ratio(29.97), rate_ratio(23.976), rate_ratio(59.94), rate_ratio(25.0), rate_ratio(12.5)],
+            [(30000, 1001), (24000, 1001), (60000, 1001), (25, 1), (25, 2)]
+        );
         assert_eq!(rate_ratio(exact_fps(29.97)), (30000, 1001));
         for n in [0, 1, 107_892, 323_676, 323_677, 1_000_003] {
             let t = frame_time(n, 29.97); // 323 676 is 3 h

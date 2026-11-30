@@ -231,10 +231,20 @@ pub fn draw_rate(ui: &Ui, rect: Rect, playing: bool) -> Option<f32> {
         }
         super::widgets::groove(p, Rangef::new(x0, x1), cy, &t.metal);
         let normal = to_x(1.0);
-        p.add(Shape::convex_polygon(vec![pos2(normal, cy + 6.0), pos2(normal + 4.0, cy + 10.0), pos2(normal - 4.0, cy + 10.0)], t.ink.glyph, Stroke::NONE));
+        p.add(Shape::convex_polygon(
+            vec![pos2(normal, cy + 6.0), pos2(normal + 4.0, cy + 10.0), pos2(normal - 4.0, cy + 10.0)],
+            t.ink.glyph,
+            Stroke::NONE,
+        ));
         super::widgets::thumb(p, Rect::from_center_size(pos2(to_x(rate), cy), vec2(11.0, 17.0)), &t.metal, None);
     }
-    let shown = if rate != 0.0 { rate } else if playing { 1.0 } else { 0.0 };
+    let shown = if rate != 0.0 {
+        rate
+    } else if playing {
+        1.0
+    } else {
+        0.0
+    };
     p.text(pos2(rect.min.x + 6.0, cy), Align2::LEFT_CENTER, format!("Rate: {shown:.2}"), t.font(t.font.ui), t.text);
     dragged
 }

@@ -47,7 +47,19 @@ pub fn pitch(icon: Icon) -> f32 {
 
 /// The transport's playback buttons are round (UI_SPEC.md §5 Transport button).
 pub fn round(icon: Icon) -> bool {
-    matches!(icon, Icon::Record | Icon::Loop | Icon::PlayFromStart | Icon::Play | Icon::Pause | Icon::Stop | Icon::GoToStart | Icon::GoToEnd | Icon::PrevFrame | Icon::NextFrame)
+    matches!(
+        icon,
+        Icon::Record
+            | Icon::Loop
+            | Icon::PlayFromStart
+            | Icon::Play
+            | Icon::Pause
+            | Icon::Stop
+            | Icon::GoToStart
+            | Icon::GoToEnd
+            | Icon::PrevFrame
+            | Icon::NextFrame
+    )
 }
 
 fn paint_state_r(p: &Painter, hit: Rect, resp: &Response, enabled: bool, active: bool, radius: Option<f32>) {
@@ -85,7 +97,13 @@ fn button(ui: &mut Ui, icon: Icon, text: &str, clickable: bool, lit: bool, activ
         let (cell, resp) = ui.allocate_exact_size(vec2(ROUND_PITCH, t.m.button), sense);
         let hit = Rect::from_center_size(cell.center(), Vec2::splat(ROUND));
         paint_state_r(ui.painter(), hit, &resp, clickable, active, Some(ROUND * 0.5));
-        let tint = if !lit { Some(t.icon_disabled) } else if icon == Icon::Record { None } else { Some(t.ink.glyph) };
+        let tint = if !lit {
+            Some(t.icon_disabled)
+        } else if icon == Icon::Record {
+            None
+        } else {
+            Some(t.ink.glyph)
+        };
         paint_icon(ui.painter(), Rect::from_center_size(hit.center(), Vec2::splat(t.m.icon)), icon, tint);
         return tip(resp, text);
     }
@@ -155,9 +173,7 @@ pub fn text_menu(ui: &mut Ui, text: &str, gap: f32, tip_text: &str, add_contents
     let tw = galley.size().x;
     // 4 px pad, text, gap, 5 px ▾, 5 px pad.
     let w = 4.0 + tw + gap + 10.0;
-    let r = ui.scope(|ui| {
-        menu::menu_custom_button(ui, Button::new("").frame(false).min_size(vec2(w, t.m.button)), add_contents)
-    });
+    let r = ui.scope(|ui| menu::menu_custom_button(ui, Button::new("").frame(false).min_size(vec2(w, t.m.button)), add_contents));
     let rect = r.inner.response.rect;
     ui.painter().galley(pos2(rect.min.x + 4.0, rect.center().y - galley.size().y * 0.5), galley, t.text);
     // The ▾ glyph's visible part starts 5.5 px into its 16 px cell.
@@ -286,7 +302,19 @@ impl Bar {
             return ids;
         }
         ids.extend([SEP, "NormalTool", "EnvelopeTool", "SelectionTool", "ZoomTool", SEP, "Delete", "Trim", "TrimStart", "TrimEnd", "Split"]);
-        ids.extend(["SmartSplit", "Lock", SEP, "InsertMarker", "InsertRegion", SEP, "Snapping", "AutoCrossfade", "AutoRipple", "LockEnvelopes", "IgnoreGrouping"]);
+        ids.extend([
+            "SmartSplit",
+            "Lock",
+            SEP,
+            "InsertMarker",
+            "InsertRegion",
+            SEP,
+            "Snapping",
+            "AutoCrossfade",
+            "AutoRipple",
+            "LockEnvelopes",
+            "IgnoreGrouping",
+        ]);
         ids.extend([SEP, "ColorGrading", SEP, "OpenParent", "OpenNested", "CreateNested"]);
         ids
     }

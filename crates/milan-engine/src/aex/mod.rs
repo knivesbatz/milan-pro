@@ -25,7 +25,8 @@ pub const PREFIX: &str = "aex:";
 /// The plug-in kind as the Plug-In Manager labels it (plan §2.5).
 pub const KIND: &str = "AE-format effect";
 /// The trademark notice (plan §2.5): README, About and the Plug-In Manager.
-pub const NOTICE: &str = "Adobe, After Effects and Premiere Pro are trademarks of Adobe Inc. Milan Pro is not affiliated with, endorsed or sponsored by Adobe.";
+pub const NOTICE: &str =
+    "Adobe, After Effects and Premiere Pro are trademarks of Adobe Inc. Milan Pro is not affiliated with, endorsed or sponsored by Adobe.";
 /// Said next to the switch (plan §2.6 (8)).
 pub const NO_SUPPORT: &str = "Adobe does not support third-party hosts of its plug-in interface.";
 /// The switch's label.
@@ -84,7 +85,9 @@ fn registry_paths() -> Vec<PathBuf> {
         let mut buf = vec![0u16; 1024];
         let mut len = (buf.len() * 2) as u32;
         // SAFETY: NUL-terminated names and a buffer of `len` bytes.
-        let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, k.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
+        let r = unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, k.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len)
+        };
         if r == 0 {
             buf.truncate((len as usize / 2).saturating_sub(1));
             let s = String::from_utf16_lossy(&buf);
@@ -261,7 +264,8 @@ pub fn read_static(path: &Path) -> Binary {
 /// hang in an effect's setup costs that effect only (a new host describes the rest), recorded as why it cannot run.
 pub fn describe_binary(path: &Path) -> Binary {
     let mut out = read_static(path);
-    let runnable: Vec<usize> = (0..out.plugins.len()).filter(|&i| out.plugins[i].aex.as_ref().is_some_and(|a| a.blocked.is_empty() && a.unsupported.is_empty())).collect();
+    let runnable: Vec<usize> =
+        (0..out.plugins.len()).filter(|&i| out.plugins[i].aex.as_ref().is_some_and(|a| a.blocked.is_empty() && a.unsupported.is_empty())).collect();
     let mut conn: Option<Conn> = None;
     for i in runnable {
         let index = out.plugins[i].aex.as_ref().map_or(0, |a| a.pipl);

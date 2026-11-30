@@ -146,8 +146,18 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Adjust",
         category: "Color",
         desc: "Adjusts brightness and contrast",
-        params: &[f("brightness", "Brightness", -1.0, 1.0, 0.0), f("contrast", "Contrast", -1.0, 1.0, 0.0), f("center", "Contrast center", 0.0, 1.0, 0.5)],
-        presets: &[DEFAULT, preset("Brighter", &[("brightness", 0.15)]), preset("Darker", &[("brightness", -0.15)]), preset("More Contrast", &[("contrast", 0.3)]), preset("Less Contrast", &[("contrast", -0.3)])],
+        params: &[
+            f("brightness", "Brightness", -1.0, 1.0, 0.0),
+            f("contrast", "Contrast", -1.0, 1.0, 0.0),
+            f("center", "Contrast center", 0.0, 1.0, 0.5),
+        ],
+        presets: &[
+            DEFAULT,
+            preset("Brighter", &[("brightness", 0.15)]),
+            preset("Darker", &[("brightness", -0.15)]),
+            preset("More Contrast", &[("contrast", 0.3)]),
+            preset("Less Contrast", &[("contrast", -0.3)]),
+        ],
     },
     PluginInfo {
         id: "milan.fx.levels",
@@ -211,7 +221,11 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Adjust",
         category: "Color",
         desc: "Shifts hue and scales saturation and luminance",
-        params: &[f("hue", "Add to hue", -180.0, 180.0, 0.0), f("saturation", "Saturation", 0.0, 4.0, 1.0), f("luminance", "Luminance", 0.0, 4.0, 1.0)],
+        params: &[
+            f("hue", "Add to hue", -180.0, 180.0, 0.0),
+            f("saturation", "Saturation", 0.0, 4.0, 1.0),
+            f("luminance", "Luminance", 0.0, 4.0, 1.0),
+        ],
         presets: &[DEFAULT, preset("Desaturate", &[("saturation", 0.5)]), preset("Saturate", &[("saturation", 1.5)])],
     },
     PluginInfo {
@@ -222,7 +236,12 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Adjust",
         category: "Color",
         desc: "Corrects saturation, gamma, gain and offset",
-        params: &[f("saturation", "Saturation", 0.0, 4.0, 1.0), f("gamma", "Gamma", 0.1, 4.0, 1.0), f("gain", "Gain", 0.0, 4.0, 1.0), f("offset", "Offset", -1.0, 1.0, 0.0)],
+        params: &[
+            f("saturation", "Saturation", 0.0, 4.0, 1.0),
+            f("gamma", "Gamma", 0.1, 4.0, 1.0),
+            f("gain", "Gain", 0.0, 4.0, 1.0),
+            f("offset", "Offset", -1.0, 1.0, 0.0),
+        ],
         presets: &[DEFAULT, preset("Punchy", &[("saturation", 1.3), ("gamma", 0.9)])],
     },
     PluginInfo {
@@ -261,7 +280,12 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Stylize",
         category: "Light",
         desc: "Darkens the corners",
-        params: &[f("amount", "Amount", 0.0, 1.0, 0.5), f("size", "Size", 0.0, 1.5, 0.7), f("softness", "Softness", 0.0, 1.0, 0.5), color("color", "Color", BLACK)],
+        params: &[
+            f("amount", "Amount", 0.0, 1.0, 0.5),
+            f("size", "Size", 0.0, 1.5, 0.7),
+            f("softness", "Softness", 0.0, 1.0, 0.5),
+            color("color", "Color", BLACK),
+        ],
         presets: &[DEFAULT, preset("Strong", &[("amount", 1.0)]), preset("White", &[("color.r", 1.0), ("color.g", 1.0), ("color.b", 1.0)])],
     },
     PluginInfo {
@@ -272,7 +296,10 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Stylize",
         category: "Creative",
         desc: "Mirrors the frame",
-        params: &[choice("direction", "Direction", &["Left onto right", "Right onto left", "Top onto bottom", "Bottom onto top"], 0), f("position", "Position", 0.0, 1.0, 0.5)],
+        params: &[
+            choice("direction", "Direction", &["Left onto right", "Right onto left", "Top onto bottom", "Bottom onto top"], 0),
+            f("position", "Position", 0.0, 1.0, 0.5),
+        ],
         presets: &[DEFAULT, preset("Vertical", &[("direction", 2.0)])],
     },
     PluginInfo {
@@ -335,7 +362,11 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Adjust",
         category: "Color",
         desc: "Changes the exposure in stops, in linear light",
-        params: &[f("exposure", "Exposure (stops)", -5.0, 5.0, 0.0), f("offset", "Offset", -0.5, 0.5, 0.0), f("gamma", "Gamma correction", 0.1, 4.0, 1.0)],
+        params: &[
+            f("exposure", "Exposure (stops)", -5.0, 5.0, 0.0),
+            f("offset", "Offset", -0.5, 0.5, 0.0),
+            f("gamma", "Gamma correction", 0.1, 4.0, 1.0),
+        ],
         presets: &[DEFAULT, preset("One Stop Over", &[("exposure", 1.0)]), preset("One Stop Under", &[("exposure", -1.0)])],
     },
     PluginInfo {
@@ -389,7 +420,13 @@ pub static PLUGINS: &[PluginInfo] = &[
             f("x8", "Point 8 X", -1.0, 2.0, 0.3),
             f("y8", "Point 8 Y", -1.0, 2.0, 0.7),
         ],
-        presets: &[DEFAULT, preset("Rectangle", &[("smooth", 0.0), ("x1", 0.2), ("y1", 0.2), ("x2", 0.8), ("y2", 0.2), ("x3", 0.8), ("y3", 0.8), ("x4", 0.2), ("y4", 0.8)])],
+        presets: &[
+            DEFAULT,
+            preset(
+                "Rectangle",
+                &[("smooth", 0.0), ("x1", 0.2), ("y1", 0.2), ("x2", 0.8), ("y2", 0.2), ("x3", 0.8), ("y3", 0.8), ("x4", 0.2), ("y4", 0.8)],
+            ),
+        ],
     },
     PluginInfo {
         id: GRADING,
@@ -482,7 +519,12 @@ pub static PLUGINS: &[PluginInfo] = &[
         category: "Utility",
         desc: "Pushes the outgoing clip out of frame",
         params: &[choice("direction", "Direction", DIRECTIONS, 0)],
-        presets: &[preset("Push Left", &[]), preset("Push Right", &[("direction", 1.0)]), preset("Push Up", &[("direction", 2.0)]), preset("Push Down", &[("direction", 3.0)])],
+        presets: &[
+            preset("Push Left", &[]),
+            preset("Push Right", &[("direction", 1.0)]),
+            preset("Push Up", &[("direction", 2.0)]),
+            preset("Push Down", &[("direction", 3.0)]),
+        ],
     },
     PluginInfo {
         id: "milan.tr.slide",
@@ -493,7 +535,12 @@ pub static PLUGINS: &[PluginInfo] = &[
         category: "Utility",
         desc: "Slides the incoming clip in over the outgoing one",
         params: &[choice("direction", "Direction", DIRECTIONS, 0)],
-        presets: &[preset("Slide Left", &[]), preset("Slide Right", &[("direction", 1.0)]), preset("Slide Up", &[("direction", 2.0)]), preset("Slide Down", &[("direction", 3.0)])],
+        presets: &[
+            preset("Slide Left", &[]),
+            preset("Slide Right", &[("direction", 1.0)]),
+            preset("Slide Up", &[("direction", 2.0)]),
+            preset("Slide Down", &[("direction", 3.0)]),
+        ],
     },
     PluginInfo {
         id: "milan.tr.iris",
@@ -554,7 +601,11 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Color",
         category: "Color",
         desc: "Generates a linear, radial or rectangular gradient",
-        params: &[choice("type", "Type", &["Linear", "Radial", "Rectangle"], 0), f("angle", "Angle", 0.0, 360.0, 0.0), text("stops", "Stops", false, "0:#000000ff;1:#ffffffff")],
+        params: &[
+            choice("type", "Type", &["Linear", "Radial", "Rectangle"], 0),
+            f("angle", "Angle", 0.0, 360.0, 0.0),
+            text("stops", "Stops", false, "0:#000000ff;1:#ffffffff"),
+        ],
         presets: &[
             preset("Linear Black to White", &[]),
             preset("Radial", &[("type", 1.0)]),
@@ -634,7 +685,13 @@ pub static PLUGINS: &[PluginInfo] = &[
         desc: "Scrolls credits over the generated media's length",
         params: &[
             // VEGAS's paste rule: a line starting with a space is a header, a line with a tab two columns (dual item).
-            text("text", "Credits (a leading space: header; a tab: two columns)", true, " Credits\nDirected by\tA. Director\nProduced by\tA. Producer\nThanks for watching").sec("Text"),
+            text(
+                "text",
+                "Credits (a leading space: header; a tab: two columns)",
+                true,
+                " Credits\nDirected by\tA. Director\nProduced by\tA. Producer\nThanks for watching",
+            )
+            .sec("Text"),
             ParamSpec { key: "font", name: "Font", section: "", kind: ParamKind::Font { default: "Arial" } },
             f("header_size", "Header size", 0.01, 0.3, 0.07),
             f("item_size", "Item size", 0.01, 0.3, 0.045),
@@ -655,7 +712,12 @@ pub static PLUGINS: &[PluginInfo] = &[
         category: "Utility",
         desc: "Generates SMPTE bars, colour bars, a grey ramp or a grid",
         params: &[choice("type", "Type", &["SMPTE Bars", "Color Bars", "Grayscale Ramp", "Grid"], 0)],
-        presets: &[preset("SMPTE Bars", &[]), preset("Color Bars", &[("type", 1.0)]), preset("Grayscale Ramp", &[("type", 2.0)]), preset("Grid", &[("type", 3.0)])],
+        presets: &[
+            preset("SMPTE Bars", &[]),
+            preset("Color Bars", &[("type", 1.0)]),
+            preset("Grayscale Ramp", &[("type", 2.0)]),
+            preset("Grid", &[("type", 3.0)]),
+        ],
     },
     // ---- Compositors (the Custom compositing mode; the layer above is the map) ----
     PluginInfo {
@@ -702,8 +764,16 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Audio",
         category: "Audio",
         desc: "Silences the track below a threshold",
-        params: &[f("threshold", "Threshold (dB)", -96.0, 0.0, -96.0), f("attack", "Attack (ms)", 0.1, 100.0, 1.0), f("release", "Release (ms)", 1.0, 2000.0, 100.0)],
-        presets: &[DEFAULT, preset("Light gate (-50 dB)", &[("threshold", -50.0)]), preset("Tight gate (-30 dB)", &[("threshold", -30.0), ("attack", 0.5), ("release", 50.0)])],
+        params: &[
+            f("threshold", "Threshold (dB)", -96.0, 0.0, -96.0),
+            f("attack", "Attack (ms)", 0.1, 100.0, 1.0),
+            f("release", "Release (ms)", 1.0, 2000.0, 100.0),
+        ],
+        presets: &[
+            DEFAULT,
+            preset("Light gate (-50 dB)", &[("threshold", -50.0)]),
+            preset("Tight gate (-30 dB)", &[("threshold", -30.0), ("attack", 0.5), ("release", 50.0)]),
+        ],
     },
     PluginInfo {
         id: "milan.afx.eq",
@@ -775,7 +845,11 @@ pub static PLUGINS: &[PluginInfo] = &[
             f("wet", "Reverb out", 0.0, 1.0, 0.25),
             f("dry", "Dry out", 0.0, 1.0, 1.0),
         ],
-        presets: &[DEFAULT, preset("Small room", &[("room", 0.3), ("wet", 0.15)]), preset("Large hall", &[("room", 0.9), ("damp", 0.3), ("wet", 0.35)])],
+        presets: &[
+            DEFAULT,
+            preset("Small room", &[("room", 0.3), ("wet", 0.15)]),
+            preset("Large hall", &[("room", 0.9), ("damp", 0.3), ("wet", 0.35)]),
+        ],
     },
     PluginInfo {
         id: "milan.afx.delay",
@@ -791,7 +865,11 @@ pub static PLUGINS: &[PluginInfo] = &[
             f("dry", "Dry out", 0.0, 1.0, 1.0),
             f("wet", "Delay out", 0.0, 1.0, 0.5),
         ],
-        presets: &[DEFAULT, preset("Slapback", &[("delay", 100.0), ("feedback", 0.1), ("wet", 0.4)]), preset("Long echo", &[("delay", 500.0), ("feedback", 0.5), ("wet", 0.4)])],
+        presets: &[
+            DEFAULT,
+            preset("Slapback", &[("delay", 100.0), ("feedback", 0.1), ("wet", 0.4)]),
+            preset("Long echo", &[("delay", 500.0), ("feedback", 0.5), ("wet", 0.4)]),
+        ],
     },
     PluginInfo {
         id: "milan.afx.limiter",
@@ -801,7 +879,11 @@ pub static PLUGINS: &[PluginInfo] = &[
         group: "Audio",
         category: "Audio",
         desc: "Keeps peaks under a ceiling (1.5 ms lookahead)",
-        params: &[f("input", "Input gain (dB)", 0.0, 24.0, 0.0), f("ceiling", "Ceiling (dB)", -24.0, 0.0, -1.0), f("release", "Release (ms)", 1.0, 1000.0, 50.0)],
+        params: &[
+            f("input", "Input gain (dB)", 0.0, 24.0, 0.0),
+            f("ceiling", "Ceiling (dB)", -24.0, 0.0, -1.0),
+            f("release", "Release (ms)", 1.0, 1000.0, 50.0),
+        ],
         presets: &[DEFAULT, preset("Louder (+6 dB in)", &[("input", 6.0)]), preset("Broadcast (-2 dB ceiling)", &[("ceiling", -2.0)])],
     },
 ];
@@ -949,9 +1031,13 @@ fn resolve(info: &'static PluginInfo, num: impl Fn(&str) -> Option<f32>, txt: im
         .map(|p| {
             let v = match p.kind {
                 ParamKind::Float { min, max, default } => Val::F(num(p.key).map_or(default, |v| v.clamp(min, max))),
-                ParamKind::Choice { options, default } => Val::F(num(p.key).map_or(default as f32, |v| v.round().clamp(0.0, options.len() as f32 - 1.0))),
+                ParamKind::Choice { options, default } => {
+                    Val::F(num(p.key).map_or(default as f32, |v| v.round().clamp(0.0, options.len() as f32 - 1.0)))
+                }
                 ParamKind::Bool { default } => Val::F(num(p.key).map_or(default, |v| v >= 0.5) as u8 as f32),
-                ParamKind::Color { default } => Val::C(std::array::from_fn(|i| num(&format!("{}.{}", p.key, ["r", "g", "b", "a"][i])).map_or(default[i], |v| v.clamp(0.0, 1.0)))),
+                ParamKind::Color { default } => {
+                    Val::C(std::array::from_fn(|i| num(&format!("{}.{}", p.key, ["r", "g", "b", "a"][i])).map_or(default[i], |v| v.clamp(0.0, 1.0))))
+                }
                 ParamKind::Text { default, .. } | ParamKind::Font { default } => Val::T(txt(p.key).unwrap_or_else(|| default.to_string())),
             };
             (p.key, v)
@@ -976,7 +1062,10 @@ pub fn log_scale(min: f32, max: f32) -> bool {
 
 /// R8c: parameter `key` of `fx`'s plug-in when an FX envelope can automate it (a number, choice or switch).
 pub fn automatable(fx: &Fx, key: &str) -> Option<&'static ParamSpec> {
-    find(&fx.plugin)?.params.iter().find(|p| p.key == key && matches!(p.kind, ParamKind::Float { .. } | ParamKind::Choice { .. } | ParamKind::Bool { .. }))
+    find(&fx.plugin)?
+        .params
+        .iter()
+        .find(|p| p.key == key && matches!(p.kind, ParamKind::Float { .. } | ParamKind::Choice { .. } | ParamKind::Bool { .. }))
 }
 
 /// R8c: a parameter value as an envelope height, 0..=1 of its range (log for log-scale ranges; choices evenly).
@@ -1107,7 +1196,8 @@ mod tests {
             for pr in p.presets {
                 for k in pr.vals.iter().map(|v| v.0).chain(pr.text.iter().map(|v| v.0)) {
                     let base = k.rsplit_once('.').filter(|(_, c)| ["r", "g", "b", "a"].contains(c)).map(|(b, _)| b);
-                    let ok = keys.contains(k) || base.is_some_and(|b| p.params.iter().any(|s| s.key == b && matches!(s.kind, ParamKind::Color { .. })));
+                    let ok =
+                        keys.contains(k) || base.is_some_and(|b| p.params.iter().any(|s| s.key == b && matches!(s.kind, ParamKind::Color { .. })));
                     assert!(ok, "{} preset {}: {k}", p.id, pr.name);
                 }
             }
@@ -1124,7 +1214,10 @@ mod tests {
         // An empty key list is a missing key, not 0.
         fx.params.insert("amount".into(), Keyframes::default());
         assert_eq!(eval(&fx, 0.0).unwrap().f("amount"), 0.5);
-        fx.params.insert("amount".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 1.0, curve: Curve::Linear }] });
+        fx.params.insert(
+            "amount".into(),
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 1.0, curve: Curve::Linear }] },
+        );
         fx.params.insert("color.r".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 7.0, curve: Curve::Linear }] });
         let e = eval(&fx, 1.0).unwrap();
         assert_eq!((e.f("amount"), e.c("color")[0]), (0.5, 1.0)); // keyframed; clamped to the range
@@ -1143,7 +1236,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("milan-presets-{}", std::process::id()));
         let path = dir.join("presets.json");
         let _ = std::fs::remove_dir_all(&dir);
-        let p = UserPreset { plugin: "milan.fx.levels".into(), name: "Mine".into(), params: BTreeMap::from([("gamma".into(), 1.5)]), text: BTreeMap::new() };
+        let p = UserPreset {
+            plugin: "milan.fx.levels".into(),
+            name: "Mine".into(),
+            params: BTreeMap::from([("gamma".into(), 1.5)]),
+            text: BTreeMap::new(),
+        };
         assert_eq!(user_preset_of(&new_user_fx(find("milan.fx.levels").unwrap(), &p), "Mine", 3.0), p);
         write_preset(&path, p.clone()).unwrap();
         write_preset(&path, UserPreset { name: "Other".into(), ..p.clone() }).unwrap();
@@ -1183,7 +1281,10 @@ mod tests {
     fn fx_automation_and_unit_mapping() {
         let eq = find("milan.afx.eq").unwrap();
         let mut fx = new_fx(eq, None);
-        fx.auto.insert("b2.gain".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: -12.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 12.0, curve: Curve::Linear }] });
+        fx.auto.insert(
+            "b2.gain".into(),
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: -12.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 12.0, curve: Curve::Linear }] },
+        );
         assert_eq!((eval(&fx, 1.0).unwrap().f("b2.gain"), eval(&fx, 1.0).unwrap().f("b3.gain")), (0.0, 0.0));
         assert_eq!(eval(&fx, 2.0).unwrap().f("b2.gain"), 12.0);
         assert!(automatable(&fx, "b1.type").is_some() && automatable(&fx, "nope").is_none());

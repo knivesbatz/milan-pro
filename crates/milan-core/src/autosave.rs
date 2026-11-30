@@ -235,8 +235,20 @@ pub fn demo_items(demo: &Project, media_dir: &Path) -> Vec<Recoverable> {
     let _ = std::fs::write(&untitled, serde_json::to_string_pretty(demo).unwrap_or_default());
     let now = SystemTime::now();
     vec![
-        Recoverable { marker: dir.join("4120.json"), name: "Wedding Highlights".into(), path: Some(saved), autosave, saved_at: now - Duration::from_secs(1500) },
-        Recoverable { marker: dir.join("4120.json"), name: "Untitled".into(), path: None, autosave: untitled, saved_at: now - Duration::from_secs(120) },
+        Recoverable {
+            marker: dir.join("4120.json"),
+            name: "Wedding Highlights".into(),
+            path: Some(saved),
+            autosave,
+            saved_at: now - Duration::from_secs(1500),
+        },
+        Recoverable {
+            marker: dir.join("4120.json"),
+            name: "Untitled".into(),
+            path: None,
+            autosave: untitled,
+            saved_at: now - Duration::from_secs(120),
+        },
     ]
 }
 
@@ -282,14 +294,10 @@ impl Autosave {
             std::thread::spawn(move || {
                 // Write then rotate and rename, so a crash mid-write never destroys the previous good backup.
                 let tmp = path.with_extension(format!("{}.tmp", std::process::id())); // two windows never share one
-                let res = path
-                    .parent()
-                    .map_or(Ok(()), std::fs::create_dir_all)
-                    .and_then(|_| std::fs::write(&tmp, json))
-                    .and_then(|_| {
-                        rotate(&path, keep);
-                        std::fs::rename(&tmp, &path)
-                    });
+                let res = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&tmp, json)).and_then(|_| {
+                    rotate(&path, keep);
+                    std::fs::rename(&tmp, &path)
+                });
                 match &res {
                     Ok(()) => log::debug!("autosaved {}", path.display()),
                     Err(e) => log::warn!("autosave {}: {e}", path.display()),
@@ -499,7 +507,12 @@ mod tests {
         };
         assert_eq!(autosaved.projects[0].name, "Milan Demo");
         // Killed by pid, never by image name: only this test's own instance.
-        let killed = std::process::Command::new("taskkill").args(["/F", "/PID", &first.id().to_string()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
+        let killed = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &first.id().to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
         assert!(killed.success());
         let _ = first.wait();
         // 2. What the next start sees: one stale session with the demo project to recover.

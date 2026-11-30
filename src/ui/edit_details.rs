@@ -33,7 +33,9 @@ impl Show {
             Show::Commands => &[Position, Command, Parameter, Comment],
             // shortcut: VEGAS's Timecode In / Out, Tape Name and Snap Offset are left out: Milan Pro keeps no tape names or
             // snap offsets; Timecode In / Out could come from `MediaItem.timecode` (R17a) when they are wanted.
-            Show::Events | Show::SelectedEvents => &[Track, Start, End, Length, Takes, TakeName, TakeStart, FilePath, Select, Mute, Loop, Lock, Normalize],
+            Show::Events | Show::SelectedEvents => {
+                &[Track, Start, End, Length, Takes, TakeName, TakeStart, FilePath, Select, Mute, Loop, Lock, Normalize]
+            }
             Show::Markers => &[Position, Name],
             Show::Regions => &[Start, End, Length, Name],
         }
@@ -200,7 +202,14 @@ pub fn edit_details_toolbar(ui: &mut Ui, v: &mut EditDetails) {
 
 /// The table. Some(ripple) after an edit (one undo step): what Post-Edit Ripple may still apply (empty when Auto
 /// Ripple already did, or for an edit that does not ripple).
-pub fn edit_details(ui: &mut Ui, v: &mut EditDetails, project: &mut Project, history: &mut History, sel: &mut Selection, opts: &EditOpts) -> Option<Vec<RippleOp>> {
+pub fn edit_details(
+    ui: &mut Ui,
+    v: &mut EditDetails,
+    project: &mut Project,
+    history: &mut History,
+    sel: &mut Selection,
+    opts: &EditOpts,
+) -> Option<Vec<RippleOp>> {
     let t = theme::get();
     let cols = v.show.cols();
     let mut rows = rows(project, &sel.clips, v.show);
@@ -263,7 +272,13 @@ pub fn edit_details(ui: &mut Ui, v: &mut EditDetails, project: &mut Project, his
                     }
                     _ => {
                         let clip = cell.shrink2(vec2(2.0, 0.0)).intersect(ui.clip_rect());
-                        ui.painter().with_clip_rect(clip).text(pos2(cell.min.x + 6.0, cell.center().y), Align2::LEFT_CENTER, text, t.font(t.font.ui), color);
+                        ui.painter().with_clip_rect(clip).text(
+                            pos2(cell.min.x + 6.0, cell.center().y),
+                            Align2::LEFT_CENTER,
+                            text,
+                            t.font(t.font.ui),
+                            color,
+                        );
                     }
                 }
             }
@@ -304,7 +319,16 @@ fn rows(p: &Project, sel: &[String], show: Show) -> Vec<Row> {
             .enumerate()
             .map(|(i, c)| {
                 let n = tl.cd_tracks.iter().filter(|o| o.start < c.start).count() + 1;
-                let cells = vec![(n.to_string(), Sort::N(n as f64), Edit::No), time(c.start), time(c.end), len(c.end - c.start), text(&c.name, Edit::Text), text(&c.isrc, Edit::Text), check(c.protect), check(c.emphasis)];
+                let cells = vec![
+                    (n.to_string(), Sort::N(n as f64), Edit::No),
+                    time(c.start),
+                    time(c.end),
+                    len(c.end - c.start),
+                    text(&c.name, Edit::Text),
+                    text(&c.isrc, Edit::Text),
+                    check(c.protect),
+                    check(c.emphasis),
+                ];
                 Row { key: Item::CdTrack(i), cells }
             })
             .collect(),
@@ -312,9 +336,17 @@ fn rows(p: &Project, sel: &[String], show: Show) -> Vec<Row> {
             .commands
             .iter()
             .enumerate()
-            .map(|(i, c)| Row { key: Item::Command(i), cells: vec![time(c.position), text(&c.command, Edit::Text), text(&c.parameter, Edit::Text), text(&c.comment, Edit::Text)] })
+            .map(|(i, c)| Row {
+                key: Item::Command(i),
+                cells: vec![time(c.position), text(&c.command, Edit::Text), text(&c.parameter, Edit::Text), text(&c.comment, Edit::Text)],
+            })
             .collect(),
-        Show::Markers => tl.markers.iter().enumerate().map(|(i, m)| Row { key: Item::Marker(i), cells: vec![time(m.position), text(&m.name, Edit::Text)] }).collect(),
+        Show::Markers => tl
+            .markers
+            .iter()
+            .enumerate()
+            .map(|(i, m)| Row { key: Item::Marker(i), cells: vec![time(m.position), text(&m.name, Edit::Text)] })
+            .collect(),
         Show::Regions => tl
             .regions
             .iter()
@@ -323,11 +355,19 @@ fn rows(p: &Project, sel: &[String], show: Show) -> Vec<Row> {
             .collect(),
         Show::Events | Show::SelectedEvents => {
             let mut out = Vec::new();
-            for (n, (is_video, c)) in tl.video_tracks.iter().map(|t| (true, t)).chain(tl.audio_tracks.iter().map(|t| (false, t))).enumerate().flat_map(|(n, (v, t))| t.clips.iter().map(move |c| (n, (v, c)))) {
+            for (n, (is_video, c)) in tl
+                .video_tracks
+                .iter()
+                .map(|t| (true, t))
+                .chain(tl.audio_tracks.iter().map(|t| (false, t)))
+                .enumerate()
+                .flat_map(|(n, (v, t))| t.clips.iter().map(move |c| (n, (v, c))))
+            {
                 if show == Show::SelectedEvents && !sel.contains(&c.id) {
                     continue;
                 }
-                let file = edit::media_of(p, c).map_or(String::new(), |m| if m.generator.is_some() { String::new() } else { m.path.display().to_string() });
+                let file =
+                    edit::media_of(p, c).map_or(String::new(), |m| if m.generator.is_some() { String::new() } else { m.path.display().to_string() });
                 let takes = c.takes.len() + c.media_id.is_some() as usize;
                 let cells = vec![
                     ((n + 1).to_string(), Sort::N((n + 1) as f64), Edit::Text),
@@ -453,7 +493,11 @@ pub fn apply(p: &mut Project, key: &Item, col: Col, input: Input, opts: &EditOpt
                     // Track numbers count the video tracks, then the audio tracks, from 1; an event stays its kind.
                     let n: usize = text?.parse().ok()?;
                     let nv = p.timeline.video_tracks.len();
-                    let to = if r.is_video { n.checked_sub(1).filter(|&i| i < nv)? } else { n.checked_sub(nv + 1).filter(|&i| i < p.timeline.audio_tracks.len())? };
+                    let to = if r.is_video {
+                        n.checked_sub(1).filter(|&i| i < nv)?
+                    } else {
+                        n.checked_sub(nv + 1).filter(|&i| i < p.timeline.audio_tracks.len())?
+                    };
                     let ids = with_group(p, id, opts);
                     let before = p.clone();
                     edit::move_clips(p, &ids, 0.0, to as isize - r.track_idx as isize, opts.lock_envelopes).then_some(())?;
@@ -494,10 +538,18 @@ fn tracks_of(p: &Project, ids: &[String]) -> Vec<String> {
 fn move_event(p: &mut Project, id: &str, o: &Clip, to: f64, opts: &EditOpts) -> Option<Vec<RippleOp>> {
     let ids = with_group(p, id, opts);
     let before = p.clone();
-    let from = before.find_clips(&ids).iter().map(|r| before.timeline.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].position).fold(f64::INFINITY, f64::min);
+    let from = before
+        .find_clips(&ids)
+        .iter()
+        .map(|r| before.timeline.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].position)
+        .fold(f64::INFINITY, f64::min);
     edit::move_clips(p, &ids, to - o.position, 0, opts.lock_envelopes && opts.ripple.is_none()).then_some(())?;
     let moved = p.clip(id).map_or(0.0, |c| c.position - o.position);
-    let ops = if moved != 0.0 { vec![RippleOp { from, delta: moved, tracks: tracks_of(&before, &ids), exclude: ids.clone(), keys_from: None }] } else { Vec::new() };
+    let ops = if moved != 0.0 {
+        vec![RippleOp { from, delta: moved, tracks: tracks_of(&before, &ids), exclude: ids.clone(), keys_from: None }]
+    } else {
+        Vec::new()
+    };
     Some(finish(p, &before, &ids, ops, opts))
 }
 
@@ -630,8 +682,10 @@ mod tests {
     fn audio_cd_tracks_and_commands_show_and_edit() {
         use crate::project::{CdTrack, CommandMarker};
         let mut p = new();
-        p.timeline.cd_tracks = vec![CdTrack { start: 4.0, end: 6.0, ..Default::default() }, CdTrack { start: 1.0, end: 4.0, name: "One".into(), ..Default::default() }];
-        p.timeline.commands = vec![CommandMarker { position: 2.0, command: "URL".into(), parameter: "https://example.com".into(), comment: String::new() }];
+        p.timeline.cd_tracks =
+            vec![CdTrack { start: 4.0, end: 6.0, ..Default::default() }, CdTrack { start: 1.0, end: 4.0, name: "One".into(), ..Default::default() }];
+        p.timeline.commands =
+            vec![CommandMarker { position: 2.0, command: "URL".into(), parameter: "https://example.com".into(), comment: String::new() }];
         let cd = rows(&p, &[], Show::AudioCd);
         assert_eq!(cd.iter().map(|r| r.cells[0].0.as_str()).collect::<Vec<_>>(), ["2", "1"], "numbered in time order");
         assert_eq!((cd[1].cells[4].0.as_str(), cd[1].cells.len()), ("One", Show::AudioCd.cols().len()));

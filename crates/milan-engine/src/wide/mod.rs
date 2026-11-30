@@ -185,7 +185,8 @@ impl Working {
     /// How source `m` decodes and comes in (`plan::media_ref`): its `Input`, the filters ahead of the scaler, and the
     /// scaler's matrix. `pre8` and `matrix8` are what an 8-bit project decodes it with.
     pub fn source(&self, m: &MediaItem, pre8: &str, matrix8: Option<&'static str>) -> (Input, String, Option<&'static str>) {
-        let float = matches!(m.codec.as_deref(), Some("exr" | "hdr")) || m.transfer.as_deref() == Some("linear") || m.bit_depth.is_some_and(|b| b > 16);
+        let float =
+            matches!(m.codec.as_deref(), Some("exr" | "hdr")) || m.transfer.as_deref() == Some("linear") || m.bit_depth.is_some_and(|b| b > 16);
         let deep = m.bit_depth.is_none_or(|b| b > 8);
         let linear = matches!(m.codec.as_deref(), Some("exr" | "hdr")) || m.transfer.as_deref() == Some("linear");
         let to = |p| conv(p, self.prim);
@@ -198,7 +199,13 @@ impl Working {
                 (Some(Hdr::Hlg), _) => (input(Depth::W16, Tf::Hlg, to(Prim::Rec2020)), String::new(), Some("bt2020")),
                 (Some(Hdr::Sdr2020), _) => (input(Depth::W16, Tf::Video, to(Prim::Rec2020)), String::new(), Some("bt2020")),
                 (None, _) => {
-                    let depth = if float { Depth::F32 } else if deep { Depth::W16 } else { Depth::B8 };
+                    let depth = if float {
+                        Depth::F32
+                    } else if deep {
+                        Depth::W16
+                    } else {
+                        Depth::B8
+                    };
                     (Input { depth, ..self.sdr_input(depth) }, pre8.to_string(), matrix8)
                 }
             };
@@ -208,7 +215,13 @@ impl Working {
             return (input(Depth::F32, Tf::Linear, None), String::new(), None);
         }
         let pre = pre8.replace("format=gbrp,", "format=gbrp16le,");
-        let depth = if float && !linear { Depth::F32 } else if deep || !pre.is_empty() { Depth::W16 } else { Depth::B8 };
+        let depth = if float && !linear {
+            Depth::F32
+        } else if deep || !pre.is_empty() {
+            Depth::W16
+        } else {
+            Depth::B8
+        };
         (Input { depth, ..self.sdr_input(depth) }, pre, matrix8)
     }
 
@@ -353,7 +366,9 @@ impl Depth {
         let matrix = matrix.unwrap_or("auto");
         match self {
             Depth::B8 => format!("scale={w}:{h}:flags={scaler}:in_color_matrix={matrix}:out_range=full,format=rgba"),
-            Depth::W16 => format!("scale={w}:{h}:flags={scaler}+accurate_rnd+full_chroma_int:in_color_matrix={matrix}:out_range=full,format=rgba64le"),
+            Depth::W16 => {
+                format!("scale={w}:{h}:flags={scaler}+accurate_rnd+full_chroma_int:in_color_matrix={matrix}:out_range=full,format=rgba64le")
+            }
             Depth::F32 => {
                 let f = match scaler {
                     "lanczos" => "lanczos",
@@ -445,7 +460,8 @@ impl Input {
                             *o = [c[0] * a, c[1] * a, c[2] * a, a];
                             continue;
                         }
-                        let un = |v: u8| if premultiplied && p[3] < 255 { if p[3] == 0 { 0.0 } else { v as f32 / p[3] as f32 } } else { v as f32 / 255.0 };
+                        let un =
+                            |v: u8| if premultiplied && p[3] < 255 { if p[3] == 0 { 0.0 } else { v as f32 / p[3] as f32 } } else { v as f32 / 255.0 };
                         ([un(p[0]), un(p[1]), un(p[2])], a)
                     }
                     Depth::W16 => {
@@ -608,16 +624,18 @@ fn srgb_eotf(v: f32) -> f32 {
 
 /// ACEScc (S-2014-003).
 pub fn lin_to_cc(v: f32) -> f32 {
-    let l = if v <= 0.0 { 2f32.powi(-16) } else if v < 2f32.powi(-15) { 2f32.powi(-16) + v * 0.5 } else { v };
+    let l = if v <= 0.0 {
+        2f32.powi(-16)
+    } else if v < 2f32.powi(-15) {
+        2f32.powi(-16) + v * 0.5
+    } else {
+        v
+    };
     (l.log2() + 9.72) / 17.52
 }
 
 pub fn cc_to_lin(v: f32) -> f32 {
-    if v < (9.72 - 15.0) / 17.52 {
-        (2f32.powf(v * 17.52 - 9.72) - 2f32.powi(-16)) * 2.0
-    } else {
-        2f32.powf(v * 17.52 - 9.72).min(65504.0)
-    }
+    if v < (9.72 - 15.0) / 17.52 { (2f32.powf(v * 17.52 - 9.72) - 2f32.powi(-16)) * 2.0 } else { 2f32.powf(v * 17.52 - 9.72).min(65504.0) }
 }
 
 /// ACEScct (S-2016-001).
@@ -749,7 +767,9 @@ fn inv_view(c: [f32; 3], out: Out) -> [f32; 3] {
 fn to709(p: Prim) -> M3 {
     match p {
         Prim::Rec709 => IDENTITY,
-        Prim::Rec2020 => [[1.660_491, -0.587_641_1, -0.072_849_9], [-0.124_550_5, 1.132_899_9, -0.008_349_4], [-0.018_150_8, -0.100_578_9, 1.118_729_7]],
+        Prim::Rec2020 => {
+            [[1.660_491, -0.587_641_1, -0.072_849_9], [-0.124_550_5, 1.132_899_9, -0.008_349_4], [-0.018_150_8, -0.100_578_9, 1.118_729_7]]
+        }
         Prim::Ap0 => [[2.521_686, -1.134_131, -0.387_555], [-0.276_479, 1.372_719, -0.096_240], [-0.015_378, -0.152_975, 1.168_353]],
         Prim::Ap1 => [[1.705_051, -0.621_792_1, -0.083_259], [-0.130_256_4, 1.140_804_7, -0.010_548_3], [-0.024_003_4, -0.128_969, 1.152_972_4]],
     }
@@ -781,6 +801,7 @@ fn inv3(m: M3) -> M3 {
     let m = m.map(|r| r.map(|v| v as f64));
     let [[a, b, c], [d, e, f], [g, h, i]] = m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-    let r = [[e * i - f * h, c * h - b * i, b * f - c * e], [f * g - d * i, a * i - c * g, c * d - a * f], [d * h - e * g, b * g - a * h, a * e - b * d]];
+    let r =
+        [[e * i - f * h, c * h - b * i, b * f - c * e], [f * g - d * i, a * i - c * g, c * d - a * f], [d * h - e * g, b * g - a * h, a * e - b * d]];
     r.map(|row| row.map(|v| (v / det) as f32))
 }

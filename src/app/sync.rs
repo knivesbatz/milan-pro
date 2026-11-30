@@ -27,7 +27,19 @@ fn media<'a>(p: &'a Project, c: &Clip) -> Option<&'a MediaItem> {
 fn sound(p: &Project, c: &Clip) -> Option<sync::Event> {
     let m = media(p, c).filter(|m| m.sample_rate.is_some() && m.generator.is_none() && !m.nested && !c.reverse)?;
     let stream = c.stream.min(m.streams(false) - 1);
-    let src = ASrc { path: m.path.clone(), pos: 0.0, dur: c.duration, in_point: m.file_time(c.in_point), rate: c.rate.max(1e-3), reverse: false, stream, pitch: 0.0, nested: None, pair: None, ch: 2 };
+    let src = ASrc {
+        path: m.path.clone(),
+        pos: 0.0,
+        dur: c.duration,
+        in_point: m.file_time(c.in_point),
+        rate: c.rate.max(1e-3),
+        reverse: false,
+        stream,
+        pitch: 0.0,
+        nested: None,
+        pair: None,
+        ch: 2,
+    };
     Some(sync::Event { src, pos: c.position, len: c.duration })
 }
 
@@ -54,7 +66,8 @@ impl MeridianApp {
             _ => media(p, c).and_then(|m| sync::stamp(m, by)).is_some(),
         });
         if units.iter().all(|u| u.reference) {
-            self.message = Some(format!("{what}: select events on two or more tracks. Those on the topmost track stay; the others move to match them."));
+            self.message =
+                Some(format!("{what}: select events on two or more tracks. Those on the topmost track stay; the others move to match them."));
             return;
         }
         if !units.iter().any(|u| u.reference && u.key.is_some()) {
@@ -64,7 +77,8 @@ impl MeridianApp {
         let key = |u: &SyncUnit| u.key.as_deref().and_then(|k| p.clip(k));
         if by == By::Audio {
             let refs = units.iter().filter(|u| u.reference).filter_map(|u| sound(p, key(u)?)).collect();
-            let asked: Vec<(usize, f64)> = units.iter().enumerate().filter(|(_, u)| !u.reference).filter_map(|(k, u)| Some((k, key(u)?.position))).collect();
+            let asked: Vec<(usize, f64)> =
+                units.iter().enumerate().filter(|(_, u)| !u.reference).filter_map(|(k, u)| Some((k, key(u)?.position))).collect();
             let others = asked.iter().filter_map(|&(k, _)| sound(p, key(&units[k])?)).collect();
             let range = p.timeline.loop_region.filter(|(a, b)| b > a);
             self.syncing = Some(Syncing { job: AudioJob::start(refs, others, range, crate::repaint(ctx)), units, asked });
@@ -77,7 +91,11 @@ impl MeridianApp {
             Some((c.position, sync::stamp(m, by)? + m.file_time(c.in_point)))
         };
         let Some(anchor) = units.iter().filter(|u| u.reference).find_map(stamp) else { return };
-        let results = units.iter().filter(|u| !u.reference).map(|u| stamp(u).map(|(pos, s)| anchor.0 + (s - anchor.1) - pos).ok_or_else(|| format!("no {kind}"))).collect();
+        let results = units
+            .iter()
+            .filter(|u| !u.reference)
+            .map(|u| stamp(u).map(|(pos, s)| anchor.0 + (s - anchor.1) - pos).ok_or_else(|| format!("no {kind}")))
+            .collect();
         self.apply_sync(by, &units, results);
     }
 
@@ -90,7 +108,8 @@ impl MeridianApp {
             return;
         }
         let p = &self.project;
-        let mut found: std::collections::HashMap<usize, (f64, Result<f64, String>)> = s.asked.iter().zip(found).map(|(&(k, was), r)| (k, (was, r))).collect();
+        let mut found: std::collections::HashMap<usize, (f64, Result<f64, String>)> =
+            s.asked.iter().zip(found).map(|(&(k, was), r)| (k, (was, r))).collect();
         let results = (0..s.units.len())
             .filter(|&k| !s.units[k].reference)
             .map(|k| {

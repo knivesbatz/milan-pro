@@ -186,7 +186,9 @@ fn notches(c: &Clip, len: f64) -> Vec<f64> {
 fn paint_notches(p: &Painter, ev: &Ev, lane_bg: Color32) {
     // shortcut: notches are placed at the plain rate, so an event with a Velocity envelope gets none; integrate the
     // envelope to place them if users ask.
-    let Some(len) = ev.loop_len.filter(|l| l / ev.clip.rate.max(1e-9) * ev.pps >= 4.0 && crate::engine::velocity::of(ev.clip).is_none()) else { return };
+    let Some(len) = ev.loop_len.filter(|l| l / ev.clip.rate.max(1e-9) * ev.pps >= 4.0 && crate::engine::velocity::of(ev.clip).is_none()) else {
+        return;
+    };
     let (r, vis) = (ev.rect, p.clip_rect());
     let p = p.with_clip_rect(r.intersect(vis));
     for t in notches(ev.clip, len) {
@@ -435,10 +437,12 @@ fn paint_handles(p: &Painter, t: &Theme, ev: &Ev, area: Rect) {
     let xi = (area.min.x + (ev.clip.fade_in * ev.pps) as f32).min(r.max.x);
     let xo = (area.max.x - (ev.clip.fade_out * ev.pps) as f32).max(r.min.x);
     let arc = |c: Pos2, a0: f32, a1: f32| {
-        let pts: Vec<Pos2> = (0..=8).map(|i| {
-            let a = (a0 + (a1 - a0) * i as f32 / 8.0).to_radians();
-            c + vec2(a.cos(), a.sin()) * 5.0
-        }).collect();
+        let pts: Vec<Pos2> = (0..=8)
+            .map(|i| {
+                let a = (a0 + (a1 - a0) * i as f32 / 8.0).to_radians();
+                c + vec2(a.cos(), a.sin()) * 5.0
+            })
+            .collect();
         pr.add(Shape::line(pts, Stroke::new(2.0_f32, t.fade_handle)));
     };
     arc(pos2(xi, r.min.y), 0.0, 90.0);
@@ -535,7 +539,12 @@ mod tests {
     /// reversed from the end; a subclip's markers count from its start.
     #[test]
     fn media_markers_follow_the_event() {
-        let m = crate::project::MediaItem { media_type: crate::project::MediaType::Audio, duration: 8.0, markers: vec![(1.0, "a".into()), (5.0, "b".into())], ..Default::default() };
+        let m = crate::project::MediaItem {
+            media_type: crate::project::MediaType::Audio,
+            duration: 8.0,
+            markers: vec![(1.0, "a".into()), (5.0, "b".into())],
+            ..Default::default()
+        };
         let mut c = Clip::new("c", 10.0, 6.0);
         c.looping = false;
         assert_eq!(media_marks(&c, &m), [(11.0, "a"), (15.0, "b")]);

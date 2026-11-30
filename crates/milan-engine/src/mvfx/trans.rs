@@ -9,7 +9,6 @@ use super::{Kernel, Src, Step, k};
 use crate::composite::Affine;
 use crate::plugins::FxEval;
 
-
 /// R50: the rows live in `milan-core` (`plugins::mvfx::trans`).
 pub use crate::plugins::mvfx::trans::PLUGINS;
 
@@ -277,7 +276,10 @@ fn cube(e: &FxEval, w: usize, h: usize, p: f32) -> Vec<Step> {
         let q = r.map(proj);
         // Facing the camera: the projected corners run clockwise on screen.
         let area: f64 = (0..4).map(|j| q[j].0 * q[(j + 1) % 4].1 - q[(j + 1) % 4].0 * q[j].1).sum();
-        let n = { let (u, v) = ([r[1][0] - r[0][0], r[1][1] - r[0][1], r[1][2] - r[0][2]], [r[3][0] - r[0][0], r[3][1] - r[0][1], r[3][2] - r[0][2]]); [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]] };
+        let n = {
+            let (u, v) = ([r[1][0] - r[0][0], r[1][1] - r[0][1], r[1][2] - r[0][2]], [r[3][0] - r[0][0], r[3][1] - r[0][1], r[3][2] - r[0][2]]);
+            [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        };
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
         let facing = (-n[2] / len).abs();
         let inv = square_to_quad(q).and_then(invert3);
@@ -313,7 +315,17 @@ fn invert3(m: [f64; 9]) -> Option<[f64; 9]> {
         return None;
     }
     let r = 1.0 / det;
-    Some([(e * i - f * h) * r, (c * h - b * i) * r, (b * f - c * e) * r, (f * g - d * i) * r, (a * i - c * g) * r, (c * d - a * f) * r, (d * h - e * g) * r, (b * g - a * h) * r, (a * e - b * d) * r])
+    Some([
+        (e * i - f * h) * r,
+        (c * h - b * i) * r,
+        (b * f - c * e) * r,
+        (f * g - d * i) * r,
+        (a * i - c * g) * r,
+        (c * d - a * f) * r,
+        (d * h - e * g) * r,
+        (b * g - a * h) * r,
+        (a * e - b * d) * r,
+    ])
 }
 
 /// The pieces at p: 12 floats each (inverse affine a b c d tx ty, alpha, source rectangle x0 y0 x1 y1, 0).
@@ -338,7 +350,10 @@ fn explosion(e: &FxEval, w: usize, h: usize, p: f32) -> Vec<Step> {
             let m = Affine::translate(-cx, -cy).then(Affine::scale(s, s)).then(Affine::rotate(rot)).then(Affine::translate(cx + dx, cy + dy));
             let Some(inv) = m.inverse() else { continue };
             let alpha = (1.0 - q * q).clamp(0.0, 1.0);
-            d.extend([inv.a, inv.b, inv.c, inv.d, inv.tx, inv.ty, alpha, i as f64 * pw, j as f64 * ph, (i + 1) as f64 * pw, (j + 1) as f64 * ph, 0.0].map(|v| v as f32));
+            d.extend(
+                [inv.a, inv.b, inv.c, inv.d, inv.tx, inv.ty, alpha, i as f64 * pw, j as f64 * ph, (i + 1) as f64 * pw, (j + 1) as f64 * ph, 0.0]
+                    .map(|v| v as f32),
+            );
         }
     }
     let mut m = M::default();

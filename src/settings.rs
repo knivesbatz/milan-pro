@@ -565,7 +565,9 @@ impl Prefs {
     /// this window's new entries first over the disk's; layouts merge by the `changed` keys (`merge_layouts`).
     pub fn merged(self, disk: Prefs, seen: &Prefs, changed: &BTreeSet<String>) -> Prefs {
         use serde_json::{Value, to_value};
-        let (Ok(Value::Object(mut out)), Ok(Value::Object(s)), Ok(Value::Object(m))) = (to_value(&disk), to_value(seen), to_value(&self)) else { return self };
+        let (Ok(Value::Object(mut out)), Ok(Value::Object(s)), Ok(Value::Object(m))) = (to_value(&disk), to_value(seen), to_value(&self)) else {
+            return self;
+        };
         for (k, v) in m {
             if s.get(&k) != Some(&v) {
                 out.insert(k, v);
@@ -665,7 +667,13 @@ impl SettingsDialog {
 
     /// Draws the dialog; `default`: Preferences' settings for new projects. Some(new default) when OK or Apply changed
     /// it (R49: "Start all new projects with these settings").
-    pub fn show(&mut self, ctx: &egui::Context, project: &mut Project, history: &mut History, default: &Option<ProjectSettings>) -> Option<Option<ProjectSettings>> {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        project: &mut Project,
+        history: &mut History,
+        default: &Option<ProjectSettings>,
+    ) -> Option<Option<ProjectSettings>> {
         let Some((d, buses)) = &mut self.draft else { return None };
         let tab = &mut self.tab;
         let (was_new, start_new) = self.start_new.get_or_insert_with(|| {
@@ -724,12 +732,12 @@ fn video_tab(ui: &mut Ui, d: &mut ProjectSettings, project: &Project, start_new:
     ui.horizontal(|ui| {
         ui.label("Template:");
         widgets::combo(ui, "pp_template", 230.0, current.map_or("(Custom)", |t| t.0), |ui| {
-                for t in TEMPLATES {
-                    if ui.selectable_label(current.is_some_and(|c| c.0 == t.0), t.0).clicked() {
-                        (d.width, d.height, d.frame_rate) = (t.1, t.2, t.3);
-                    }
+            for t in TEMPLATES {
+                if ui.selectable_label(current.is_some_and(|c| c.0 == t.0), t.0).clicked() {
+                    (d.width, d.height, d.frame_rate) = (t.1, t.2, t.3);
                 }
-            });
+            }
+        });
         // Match Media Settings: the first video in the project.
         let first = project.media_pool.iter().find(|m| m.width.is_some() && m.frame_rate.is_some());
         if widgets::push_button_enabled(ui, first.is_some(), "Match Media").on_hover_text("Match Media Settings").clicked() {
@@ -788,7 +796,15 @@ fn video_tab(ui: &mut Ui, d: &mut ProjectSettings, project: &Project, start_new:
     dialogs::row(ui, "Color management:", 175.0, !aces, |ui| {
         use crate::project::ColorManagement;
         if aces {
-            dialogs::fixed_combo(ui, "pp_cm", "HDR kept (view transform)", 200.0, Fixed("with an ACES view transform, HDR and wide-gamut sources come in as scene light and the view transform maps them to the display"));
+            dialogs::fixed_combo(
+                ui,
+                "pp_cm",
+                "HDR kept (view transform)",
+                200.0,
+                Fixed(
+                    "with an ACES view transform, HDR and wide-gamut sources come in as scene light and the view transform maps them to the display",
+                ),
+            );
             return;
         }
         widgets::combo(ui, "pp_cm", 200.0, d.color_management.name(), |ui| {
@@ -807,7 +823,11 @@ fn video_tab(ui: &mut Ui, d: &mut ProjectSettings, project: &Project, start_new:
             None => kinds.push((h.label(), 1)),
         }
     }
-    let found = if kinds.is_empty() { "None: every source is SDR Rec.709".to_string() } else { kinds.iter().map(|(l, n)| format!("{n} {l}")).collect::<Vec<_>>().join(", ") };
+    let found = if kinds.is_empty() {
+        "None: every source is SDR Rec.709".to_string()
+    } else {
+        kinds.iter().map(|(l, n)| format!("{n} {l}")).collect::<Vec<_>>().join(", ")
+    };
     dialogs::row(ui, "HDR / wide-gamut media:", 175.0, true, |ui| {
         ui.label(found);
     });
@@ -900,7 +920,13 @@ fn pixel_rows(ui: &mut Ui, d: &mut ProjectSettings) {
         None
     };
     dialogs::row(ui, "Compositing gamma:", 175.0, gamma_why.is_none(), |ui| match gamma_why {
-        Some(why) => dialogs::fixed_combo(ui, "pp_gamma", if px.aces() && matches!(px.aces_space, AcesSpace::AcesCc | AcesSpace::AcesCct) { "Log (ACES)" } else { px.gamma.name() }, 200.0, why),
+        Some(why) => dialogs::fixed_combo(
+            ui,
+            "pp_gamma",
+            if px.aces() && matches!(px.aces_space, AcesSpace::AcesCc | AcesSpace::AcesCct) { "Log (ACES)" } else { px.gamma.name() },
+            200.0,
+            why,
+        ),
         None => {
             widgets::combo(ui, "pp_gamma", 200.0, px.gamma.name(), |ui| {
                 for g in Gamma::ALL {
@@ -958,7 +984,9 @@ fn pixel_rows(ui: &mut Ui, d: &mut ProjectSettings) {
             }
         });
     }
-    dialogs::row(ui, "Look modification transform:", 175.0, false, |ui| dialogs::fixed_combo(ui, "pp_lmt", "Off", 200.0, Fixed("a look goes on the Video Output FX: Color Grading's look LUT")));
+    dialogs::row(ui, "Look modification transform:", 175.0, false, |ui| {
+        dialogs::fixed_combo(ui, "pp_lmt", "Off", 200.0, Fixed("a look goes on the Video Output FX: Color Grading's look LUT"))
+    });
 }
 
 /// Project Properties › Resample mode, as VEGAS 23 names it.
@@ -987,7 +1015,9 @@ fn ruler_tab(ui: &mut Ui, d: &mut ProjectSettings) {
         });
     });
     ui.add_space(8.0);
-    dialogs::row(ui, "Beats per minute:", 150.0, true, |ui| widgets::spin(ui, &mut d.ruler.tempo, 0.1, |d| d.range(20.0..=500.0).speed(0.1).max_decimals(3)));
+    dialogs::row(ui, "Beats per minute:", 150.0, true, |ui| {
+        widgets::spin(ui, &mut d.ruler.tempo, 0.1, |d| d.range(20.0..=500.0).speed(0.1).max_decimals(3))
+    });
     dialogs::row(ui, "Beats per measure:", 150.0, true, |ui| widgets::spin(ui, &mut d.ruler.beats_per_measure, 1.0, |d| d.range(1..=32)));
     dialogs::row(ui, "Note length (one beat):", 150.0, true, |ui| {
         widgets::combo(ui, "pr_note", 80.0, d.ruler.beat_note.to_string(), |ui| {
@@ -1004,7 +1034,9 @@ fn summary_tab(ui: &mut Ui, d: &mut ProjectSettings) {
     for (label, v) in [("Title:", &mut s.title), ("Artist:", &mut s.artist), ("Engineer:", &mut s.engineer), ("Copyright:", &mut s.copyright)] {
         dialogs::row(ui, label, 80.0, true, |ui| widgets::edit(ui, egui::TextEdit::singleline(v).desired_width(290.0)));
     }
-    dialogs::row(ui, "Comments:", 80.0, true, |ui| widgets::edit(ui, egui::TextEdit::multiline(&mut s.comments).desired_width(290.0).desired_rows(8)));
+    dialogs::row(ui, "Comments:", 80.0, true, |ui| {
+        widgets::edit(ui, egui::TextEdit::multiline(&mut s.comments).desired_width(290.0).desired_rows(8))
+    });
 }
 
 /// `buses`: Number of stereo busses (R8a). Fewer removes the last ones: what went to them goes to the master.
@@ -1068,7 +1100,10 @@ mod tests {
         assert_eq!(old, Prefs { recent_max: 7, ..Default::default() });
         assert!(!json.contains("\"look\""));
         assert_eq!((layout_key("last"), layout_key(1)), ("last".to_string(), "1".to_string()));
-        assert_eq!((d.auto_crossfade, d.auto_ripple, d.ripple_mode, d.ignore_grouping, d.quickfade), (true, false, crate::edit::RippleMode::Affected, false, true));
+        assert_eq!(
+            (d.auto_crossfade, d.auto_ripple, d.ripple_mode, d.ignore_grouping, d.quickfade),
+            (true, false, crate::edit::RippleMode::Affected, false, true)
+        );
         assert!(d.show_envelopes && d.lock_envelopes && !d.auto_proxy);
         assert!(d.fx_favorites.is_empty() && d.cut_overlap == 1.0 && d.default_track_fx.is_none() && d.cursor_preview == 3.0);
         assert!(d.record_input.is_none() && d.record_offset_ms == 0.0);
@@ -1084,7 +1119,14 @@ mod tests {
         // secondary display at 1:1, with frames in the Video Preview window too and the output rotation applied.
         assert!(d.float_dock());
         assert!(d.ext_display.is_none() && !d.ext_fit && d.ext_in_window && d.ext_rotate);
-        let e = Prefs { float_dock: Some(false), ext_display: Some(r"\\.\DISPLAY2".into()), ext_fit: true, ext_in_window: false, ext_rotate: false, ..Default::default() };
+        let e = Prefs {
+            float_dock: Some(false),
+            ext_display: Some(r"\\.\DISPLAY2".into()),
+            ext_fit: true,
+            ext_in_window: false,
+            ext_rotate: false,
+            ..Default::default()
+        };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&e).unwrap()).unwrap(), e);
         assert!(!e.float_dock());
         // R17b: old preferences leave the multicamera audio alone and show the grid on the external monitor too (VEGAS).
@@ -1093,11 +1135,25 @@ mod tests {
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&m).unwrap()).unwrap(), m);
         // R18a: no audio editor chosen; metronome, media markers, their labels and event lengths off (VEGAS).
         assert!(d.audio_editor.is_none() && !d.metronome && !d.media_markers && !d.marker_labels && !d.event_length);
-        let r = Prefs { audio_editor: Some(r"C:\Editors\Sound.exe".into()), metronome: true, media_markers: true, marker_labels: true, event_length: true, ..Default::default() };
+        let r = Prefs {
+            audio_editor: Some(r"C:\Editors\Sound.exe".into()),
+            metronome: true,
+            media_markers: true,
+            marker_labels: true,
+            event_length: true,
+            ..Default::default()
+        };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&r).unwrap()).unwrap(), r);
         // R18b: no video track defaults; saved ones read back.
         assert_eq!(d.default_video_track, crate::project::VideoDefaults::default());
-        let v = Prefs { default_video_track: crate::project::VideoDefaults { height: Some(80.0), composite: Some(crate::project::Composite::Add), fx: Some(Vec::new()) }, ..Default::default() };
+        let v = Prefs {
+            default_video_track: crate::project::VideoDefaults {
+                height: Some(80.0),
+                composite: Some(crate::project::Composite::Add),
+                fx: Some(Vec::new()),
+            },
+            ..Default::default()
+        };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&v).unwrap()).unwrap(), v);
         // R21a: old preferences take the best graphics adapter (automatic); a chosen one, or Off, reads back.
         assert_eq!(d.gpu, "");
@@ -1111,18 +1167,42 @@ mod tests {
         c.keys.insert("Split".into(), vec!["Ctrl+Shift+F5".into()]);
         c.toolbars.insert("toolbar".into(), vec!["Save".into(), "|".into(), "Split".into()]);
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&c).unwrap()).unwrap(), c);
-        assert_eq!(Prefs::parse(Ok(r#"{"keys":{"vp23":5},"toolbars":3,"quantize":false}"#.into())).map(|p| (p.keys.is_empty(), p.toolbars.is_empty(), p.quantize)), Some((true, true, false)));
+        assert_eq!(
+            Prefs::parse(Ok(r#"{"keys":{"vp23":5},"toolbars":3,"quantize":false}"#.into())).map(|p| (
+                p.keys.is_empty(),
+                p.toolbars.is_empty(),
+                p.quantize
+            )),
+            Some((true, true, false))
+        );
         let mine = crate::render::Template { name: "Mine".into(), ..crate::render::BUILTIN[5].clone() };
-        let t = Prefs { render_templates: vec![mine], render_favorites: vec!["Mine".into()], render_recent: vec!["Web 720p".into()], ..Default::default() };
+        let t = Prefs {
+            render_templates: vec![mine],
+            render_favorites: vec!["Mine".into()],
+            render_recent: vec!["Web 720p".into()],
+            ..Default::default()
+        };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&t).unwrap()).unwrap(), t);
         let partial = serde_json::from_str::<crate::render::Template>(r#"{"name":"Old","container":"mov","video":{"codec":"prores_ks"}}"#).unwrap();
-        assert_eq!((partial.video.unwrap().rate, partial.audio.unwrap().codec.as_str()), (crate::render::Rate::Quality(18), "aac"), "missing fields take the defaults");
+        assert_eq!(
+            (partial.video.unwrap().rate, partial.audio.unwrap().codec.as_str()),
+            (crate::render::Rate::Quality(18), "aac"),
+            "missing fields take the defaults"
+        );
         // R9: old preferences play on the Windows default device at its default buffer, as before.
         assert_eq!(d.device(), crate::audio::DeviceConfig::default());
         assert_eq!(d.device_type, crate::audio::DeviceType::SoundMapper);
-        let o = Prefs { device_type: crate::audio::DeviceType::Exclusive, playback_device: Some("Speakers (USB)".into()), buffer_frames: 128, ..Default::default() };
+        let o = Prefs {
+            device_type: crate::audio::DeviceType::Exclusive,
+            playback_device: Some("Speakers (USB)".into()),
+            buffer_frames: 128,
+            ..Default::default()
+        };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&o).unwrap()).unwrap(), o);
-        assert_eq!(Prefs::parse(Ok(r#"{"device_type":"Asio","quantize":false}"#.into())).map(|p| (p.device_type, p.quantize)), Some((crate::audio::DeviceType::SoundMapper, false)));
+        assert_eq!(
+            Prefs::parse(Ok(r#"{"device_type":"Asio","quantize":false}"#.into())).map(|p| (p.device_type, p.quantize)),
+            Some((crate::audio::DeviceType::SoundMapper, false))
+        );
         assert!(!d.snap_grid && !d.snap_all && d.grid == crate::project::GridSpacing::RulerMarks);
         let g = Prefs { snap_grid: true, snap_all: true, grid: crate::project::GridSpacing::Note(16, true), ..Default::default() };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&g).unwrap()).unwrap(), g);
@@ -1378,7 +1458,9 @@ mod tests {
     fn old_prefs_carry_layouts_over() {
         use crate::ui::dock::{Area, Dock, Layout, Panel};
         let t = crate::ui::theme::Theme::new();
-        let raw = |text: &str, key: &str| -> Layout { serde_json::from_value(serde_json::from_str::<serde_json::Value>(text).unwrap()["layouts"][key].clone()).unwrap() };
+        let raw = |text: &str, key: &str| -> Layout {
+            serde_json::from_value(serde_json::from_str::<serde_json::Value>(text).unwrap()["layouts"][key].clone()).unwrap()
+        };
         let load = |text: &str| {
             let p = serde_json::from_str::<Prefs>(text).unwrap();
             let again = serde_json::to_string(&p).unwrap();
@@ -1399,7 +1481,9 @@ mod tests {
         // The window comes back as it was left: Master Bus closed, Trimmer in the right docking area, top area 420 px.
         let mut d = Dock::new(&t);
         d.apply(&p.layouts["last"], &t);
-        assert!(!d.is_open(Panel::MasterBus) && d.groups.iter().any(|g| g.area == Area::Right && g.tabs == [Panel::Trimmer]) && d.height == Some(420.0));
+        assert!(
+            !d.is_open(Panel::MasterBus) && d.groups.iter().any(|g| g.area == Area::Right && g.tabs == [Panel::Trimmer]) && d.height == Some(420.0)
+        );
         assert_eq!(crate::ui::Bar::Main.buttons(&p.toolbars), ["New", "Open", "|", "Render"]);
         assert_eq!(crate::ui::Bar::Timeline.buttons(&p.toolbars), crate::ui::Bar::Timeline.defaults());
 
@@ -1424,7 +1508,14 @@ mod tests {
         assert_eq!(Prefs { overlays_placed: true, ..Default::default() }, p);
 
         // The newer key wins over a 0.8.0 one of the same slot.
-        let m = migrate_look_keys(BTreeMap::from([("last".to_string(), 1), ("c2006:last".into(), 2), ("vp23:last".into(), 3), ("vp23:1".into(), 4), ("c2006:1".into(), 5), ("vp16:2".into(), 6)]));
+        let m = migrate_look_keys(BTreeMap::from([
+            ("last".to_string(), 1),
+            ("c2006:last".into(), 2),
+            ("vp23:last".into(), 3),
+            ("vp23:1".into(), 4),
+            ("c2006:1".into(), 5),
+            ("vp16:2".into(), 6),
+        ]));
         assert_eq!(m, BTreeMap::from([("last".to_string(), 1), ("1".into(), 5)]));
     }
 }

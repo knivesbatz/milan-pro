@@ -162,7 +162,12 @@ mod tests {
         assert!((area - 2000.0).abs() / 2000.0 < 0.005, "{area}");
         let k = 0.5523; // Bezier circle handle length
         let r = 0.3;
-        let circle = vec![[0.5, 0.2, -k * r, 0.0, k * r, 0.0], [0.8, 0.5, 0.0, -k * r, 0.0, k * r], [0.5, 0.8, k * r, 0.0, -k * r, 0.0], [0.2, 0.5, 0.0, k * r, 0.0, -k * r]];
+        let circle = vec![
+            [0.5, 0.2, -k * r, 0.0, k * r, 0.0],
+            [0.8, 0.5, 0.0, -k * r, 0.0, k * r],
+            [0.5, 0.8, k * r, 0.0, -k * r, 0.0],
+            [0.2, 0.5, 0.0, k * r, 0.0, -k * r],
+        ];
         let area: f32 = coverage(&flatten(&circle, 200.0, 200.0), 200, 200).iter().sum();
         let want = std::f32::consts::PI * 60.0 * 60.0;
         assert!((area - want).abs() / want < 0.005, "{area} vs {want}");
@@ -181,7 +186,15 @@ mod tests {
         let soft = mask_values(&[MaskPlan { feather: 0.3, ..pos }], 40, 10, 1);
         assert!(soft[10] > 0.2 && soft[10] < 0.8 && soft[9] > 0.0 && soft[20] == 1.0, "{:?}", &soft[..40]);
         // Positive paths add; a negative one cuts out of them.
-        let two = mask_values(&[MaskPlan { path: square(0.0, 0.0, 0.25, 1.0), negative: false, opacity: 1.0, feather: 0.0 }, MaskPlan { path: square(0.0, 0.0, 0.1, 1.0), negative: true, opacity: 1.0, feather: 0.0 }], 40, 10, 1);
+        let two = mask_values(
+            &[
+                MaskPlan { path: square(0.0, 0.0, 0.25, 1.0), negative: false, opacity: 1.0, feather: 0.0 },
+                MaskPlan { path: square(0.0, 0.0, 0.1, 1.0), negative: true, opacity: 1.0, feather: 0.0 },
+            ],
+            40,
+            10,
+            1,
+        );
         assert_eq!((two[2], two[5], two[20]), (0.0, 1.0, 0.0));
     }
 

@@ -3,22 +3,13 @@ use eframe::egui::{self, *};
 use crate::project::*;
 use super::{ClipRef, theme};
 
-pub fn draw_properties(
-    ui: &mut Ui,
-    project: &Project,
-    selected_clip: &Option<ClipRef>,
-    selected_media: &Option<usize>,
-) {
+pub fn draw_properties(ui: &mut Ui, project: &Project, selected_clip: &Option<ClipRef>, selected_media: &Option<usize>) {
     let accent = theme::get().accent;
     ui.heading(RichText::new("Properties").size(13.0));
     ui.separator();
 
     if let Some(clip_ref) = selected_clip {
-        let tracks = if clip_ref.is_video {
-            &project.timeline.video_tracks
-        } else {
-            &project.timeline.audio_tracks
-        };
+        let tracks = if clip_ref.is_video { &project.timeline.video_tracks } else { &project.timeline.audio_tracks };
         if let Some(track) = tracks.get(clip_ref.track_idx) {
             if let Some(clip) = track.clips.get(clip_ref.clip_idx) {
                 ui.label(RichText::new("Clip Properties").color(accent).size(12.0));
@@ -94,9 +85,13 @@ pub fn draw_properties(
                     let aces = project.settings.pixel.aces() && (item.hdr().is_some() || crate::engine::color::badge(item, cm).is_some());
                     let handling = match crate::engine::color::badge(item, cm) {
                         _ if aces => "Scene light in the ACES color space; the view transform maps it (Project Properties)",
-                        Some(_) if project.settings.pixel.float() && item.hdr().is_none() && item.codec.as_deref() != Some("hdr") =>"Linear light, kept in float (values above 1.0 too)",
+                        Some(_) if project.settings.pixel.float() && item.hdr().is_none() && item.codec.as_deref() != Some("hdr") => {
+                            "Linear light, kept in float (values above 1.0 too)"
+                        }
                         Some("HDR → SDR") => match cm {
-                            crate::project::ColorManagement::SdrClip => "HDR → SDR: Rec.709, highlights clipped (Project Properties › Color management)",
+                            crate::project::ColorManagement::SdrClip => {
+                                "HDR → SDR: Rec.709, highlights clipped (Project Properties › Color management)"
+                            }
                             _ => "HDR → SDR: tone-mapped to Rec.709, reference white 203 cd/m² (Project Properties › Color management)",
                         },
                         Some("BT.2020 → Rec.709") => "BT.2020 → Rec.709 (Project Properties › Color management)",

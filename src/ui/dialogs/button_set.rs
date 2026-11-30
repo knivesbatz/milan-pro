@@ -29,7 +29,11 @@ impl ButtonSet {
     pub fn apply(&self, set: &HeaderButtons) -> HeaderButtons {
         let hidden: Vec<String> = Self::list(self.video).iter().zip(&self.shown).filter(|(_, on)| !**on).map(|((k, _), _)| k.to_string()).collect();
         let mut out = set.clone();
-        if self.video { out.video_hidden = hidden } else { out.audio_hidden = hidden }
+        if self.video {
+            out.video_hidden = hidden
+        } else {
+            out.audio_hidden = hidden
+        }
         out
     }
 
@@ -38,7 +42,10 @@ impl ButtonSet {
         let (video, shown) = (self.video, &mut self.shown);
         let title = if video { "Edit Visible Button Set (Video Tracks)" } else { "Edit Visible Button Set (Audio Tracks)" };
         let (hit, close) = super::modal(ctx, "button_set", title, vec2(340.0, 236.0), |ui| {
-            ui.label(format!("Buttons shown on {} track headers (the others stay in the header's More menu):", if video { "video" } else { "audio" }));
+            ui.label(format!(
+                "Buttons shown on {} track headers (the others stay in the header's More menu):",
+                if video { "video" } else { "audio" }
+            ));
             ui.add_space(4.0);
             super::field_box(ui, 4, |ui| {
                 ui.set_width(ui.available_width());

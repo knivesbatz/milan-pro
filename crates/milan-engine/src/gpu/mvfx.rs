@@ -23,14 +23,21 @@ fn files() -> [(&'static str, &'static [(&'static str, mvfx::Kernel)]); 4] {
 pub(super) struct Pipes(HashMap<&'static str, wgpu::RenderPipeline>);
 
 impl Pipes {
-    pub fn new(device: &wgpu::Device, math: &str, render_to: &dyn Fn(&wgpu::ShaderModule, &str, wgpu::TextureFormat) -> wgpu::RenderPipeline) -> Pipes {
+    pub fn new(
+        device: &wgpu::Device,
+        math: &str,
+        render_to: &dyn Fn(&wgpu::ShaderModule, &str, wgpu::TextureFormat) -> wgpu::RenderPipeline,
+    ) -> Pipes {
         let mut map = HashMap::new();
         for (i, (src, kernels)) in files().into_iter().enumerate() {
             if kernels.is_empty() {
                 continue;
             }
             let code = format!("{math}\n{}\n{src}", include_str!("mvfx_common.wgsl"));
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(["mvfx_looks", "mvfx_optics", "mvfx_temporal", "mvfx_trans"][i]), source: wgpu::ShaderSource::Wgsl(code.into()) });
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(["mvfx_looks", "mvfx_optics", "mvfx_temporal", "mvfx_trans"][i]),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            });
             for (name, _) in kernels {
                 map.insert(*name, render_to(&module, &format!("fs_{name}"), super::FORMAT));
             }
@@ -142,7 +149,6 @@ impl Frame<'_> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     /// Every MVFX WGSL file compiles and has an entry point for each of its kernels (the error, when one does not).
@@ -156,9 +162,13 @@ mod tests {
         let (device, _queue) = super::super::block_on(adapter.request_device(&Default::default(), None)).expect("a device");
         for (src, kernels) in super::files() {
             device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let code = format!("{}
+            let code = format!(
+                "{}
 {}
-{src}", include_str!("math.wgsl"), include_str!("mvfx_common.wgsl"));
+{src}",
+                include_str!("math.wgsl"),
+                include_str!("mvfx_common.wgsl")
+            );
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(code.into()) });
             if let Some(e) = super::super::block_on(device.pop_error_scope()) {
                 panic!("{e}");
@@ -167,7 +177,11 @@ mod tests {
             for (name, _) in kernels {
                 assert!(src.contains(&format!("fn fs_{name}(")), "no fs_{name}");
             }
-            assert!(info.messages.iter().all(|m| m.message_type != wgpu::CompilationMessageType::Error), "{:?}", info.messages.iter().map(|m| &m.message).collect::<Vec<_>>());
+            assert!(
+                info.messages.iter().all(|m| m.message_type != wgpu::CompilationMessageType::Error),
+                "{:?}",
+                info.messages.iter().map(|m| &m.message).collect::<Vec<_>>()
+            );
         }
     }
 }

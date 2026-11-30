@@ -423,7 +423,8 @@ impl Worker {
         for (src, dw, dh) in composite::requests(fp, w as usize, h as usize) {
             let key = src_key(&self.pool, src, dw, q);
             // Generated media render when drawn; there is nothing to open ahead.
-            if src.generator.is_some() || self.sources.touch(&key).is_some() || self.failed.get(&src.m.id).is_some_and(|(_, at)| at.elapsed() < RETRY) {
+            if src.generator.is_some() || self.sources.touch(&key).is_some() || self.failed.get(&src.m.id).is_some_and(|(_, at)| at.elapsed() < RETRY)
+            {
                 continue;
             }
             match src.sf {
@@ -549,7 +550,12 @@ impl Worker {
     /// warms its sources, which the section left idle.
     fn warm_prerender(&mut self, n: i64, ahead: i64, w: u32, h: u32, q: Quality) {
         self.sync_prerender();
-        let soon: Vec<prerender::Entry> = self.pre.iter().filter(|(e, ok)| *ok && ((n + 1..=n + ahead).contains(&e.a) || (n + 1..=n + ahead).contains(&e.b))).map(|(e, _)| e.clone()).collect();
+        let soon: Vec<prerender::Entry> = self
+            .pre
+            .iter()
+            .filter(|(e, ok)| *ok && ((n + 1..=n + ahead).contains(&e.a) || (n + 1..=n + ahead).contains(&e.b)))
+            .map(|(e, _)| e.clone())
+            .collect();
         for e in soon {
             if (n + 1..=n + ahead).contains(&e.a) {
                 self.pool.prewarm(&e.media_ref(), 0, w, h, q, true);
@@ -747,7 +753,8 @@ pub(crate) mod tests {
         let t = &mut p.timeline.video_tracks[0];
         // Half size, sweeping left to right over 2 s.
         let m = |x| Motion { x, w: 0.25, h: 0.25, ..Default::default() };
-        t.motion = Keyframes { keys: vec![Keyframe { t: 0.0, v: m(-0.5), curve: Curve::Linear }, Keyframe { t: 2.0, v: m(0.5), curve: Curve::Linear }] };
+        t.motion =
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: m(-0.5), curve: Curve::Linear }, Keyframe { t: 2.0, v: m(0.5), curve: Curve::Linear }] };
         let mut wk = Worker::new();
         let frame = |wk: &mut Worker, p: &Project| {
             wk.set_plan(Arc::new(plan::compile(p)));
@@ -841,7 +848,8 @@ pub(crate) mod tests {
         });
         let at = SrcAt { m: m.clone(), sf: None, generator: None, nested: None };
         let solid = |c| Arc::new(Rgba8Image { size: [4, 4], pixels: vec![c; 16] });
-        let held: HashMap<HeldKey, Arc<Rgba8Image>> = [((m.id.clone(), 4, 4, 0), solid(Rgba8::RED)), ((m.id.clone(), 4, 4, 1), solid(Rgba8::BLUE))].into();
+        let held: HashMap<HeldKey, Arc<Rgba8Image>> =
+            [((m.id.clone(), 4, 4, 0), solid(Rgba8::RED)), ((m.id.clone(), 4, 4, 1), solid(Rgba8::BLUE))].into();
         let (mut pool, mut sources, mut failed) = (DecoderPool::default(), ByteLru::new(1 << 20), HashMap::new());
         let (tx, rx) = mpsc::channel();
         // The still is already loading in the background: the layers are late.
@@ -878,10 +886,23 @@ pub(crate) mod tests {
             let mut e = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(&path).unwrap()), 8, 8);
             e.set_color(png::ColorType::Rgb);
             e.write_header().unwrap().write_image_data(&rgb.repeat(64)).unwrap();
-            std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(later)).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() + Duration::from_secs(later))
+                .unwrap();
         };
         write([255, 0, 0], 0);
-        let m = MediaItem { id: "png".into(), path: path.clone(), media_type: MediaType::Image, duration: 5.0, width: Some(8), height: Some(8), ..Default::default() };
+        let m = MediaItem {
+            id: "png".into(),
+            path: path.clone(),
+            media_type: MediaType::Image,
+            duration: 5.0,
+            width: Some(8),
+            height: Some(8),
+            ..Default::default()
+        };
         let mut p = Project::new("r");
         p.timeline.video_tracks[0].clips.push(Clip::from_media(&m, 0.0));
         p.media_pool.push(m);
@@ -1083,7 +1104,9 @@ pub(crate) mod tests {
             if !path.exists() {
                 let src = format!("testsrc2=size=1920x1080:rate=30000/1001:duration={secs},hue=h={}", i * 90);
                 let ok = crate::proc::ffmpeg()
-                    .args(["-v", "error", "-y", "-f", "lavfi", "-i", &src, "-c:v", "libx264", "-preset", "veryfast", "-g", "250", "-pix_fmt", "yuv420p"])
+                    .args([
+                        "-v", "error", "-y", "-f", "lavfi", "-i", &src, "-c:v", "libx264", "-preset", "veryfast", "-g", "250", "-pix_fmt", "yuv420p",
+                    ])
                     .arg(&path)
                     .status()
                     .unwrap()
@@ -1123,8 +1146,19 @@ pub(crate) mod tests {
         let s2 = stop.clone();
         let scopes = std::thread::spawn(move || {
             let (w, h) = (960, 540);
-            let img = Rgba8Image { size: [w, h], pixels: (0..w * h).map(|i| crate::Rgba8::from_rgb((i % 251) as u8, (i % 241) as u8, (i / w % 256) as u8)).collect() };
-            let want = Want { wave: true, vector: true, parade: true, hist: Some(HistMode::LumaRgb), levels: Levels::default(), composite: false, magnified: false };
+            let img = Rgba8Image {
+                size: [w, h],
+                pixels: (0..w * h).map(|i| crate::Rgba8::from_rgb((i % 251) as u8, (i % 241) as u8, (i / w % 256) as u8)).collect(),
+            };
+            let want = Want {
+                wave: true,
+                vector: true,
+                parade: true,
+                hist: Some(HistMode::LumaRgb),
+                levels: Levels::default(),
+                composite: false,
+                magnified: false,
+            };
             let mut n = 0;
             while !s2.load(Relaxed) {
                 let t = Instant::now();
@@ -1209,7 +1243,10 @@ pub(crate) mod tests {
         fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
             let [a, b, _] = self.av_ms;
             let (fps, skipped, pct, late, start) = (self.fps, self.skipped, self.drop_pct(), self.late_layers, self.start_ms);
-            write!(f, "{fps:.2} fps real time, {skipped} skipped ({pct:.2} %), {late} late or read-past layer frames, first frame {start:.0} ms, video behind the clock p50 {a:.1} ms p95 {b:.1} ms")
+            write!(
+                f,
+                "{fps:.2} fps real time, {skipped} skipped ({pct:.2} %), {late} late or read-past layer frames, first frame {start:.0} ms, video behind the clock p50 {a:.1} ms p95 {b:.1} ms"
+            )
         }
     }
 
@@ -1417,7 +1454,16 @@ pub(crate) mod tests {
         let vp = plan::compile(&p);
         assert_eq!(plan::work_sections(&vp, 0, 150), [(0, 120)]);
         // A file-backed event: plain unless something is done to it.
-        let m = crate::project::MediaItem { id: "v".into(), path: "v.mp4".into(), media_type: crate::project::MediaType::Video, duration: 10.0, width: Some(64), height: Some(36), frame_rate: Some(30.0), ..Default::default() };
+        let m = crate::project::MediaItem {
+            id: "v".into(),
+            path: "v.mp4".into(),
+            media_type: crate::project::MediaType::Video,
+            duration: 10.0,
+            width: Some(64),
+            height: Some(36),
+            frame_rate: Some(30.0),
+            ..Default::default()
+        };
         let mut q = Project::new("v");
         q.settings.frame_rate = 30.0;
         let mut a = Clip::from_media(&m, 0.0);
@@ -1469,7 +1515,14 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("src.mp4");
-        assert!(crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=4", "-pix_fmt", "yuv420p", "-g", "15"]).arg(&src).status().unwrap().success());
+        assert!(
+            crate::proc::ffmpeg()
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=4", "-pix_fmt", "yuv420p", "-g", "15"])
+                .arg(&src)
+                .status()
+                .unwrap()
+                .success()
+        );
         let m = crate::media::probe_media(&src).unwrap();
         let mut p = Project::new("pre");
         (p.settings.width, p.settings.height, p.settings.frame_rate) = (320, 180, 30.0);
@@ -1485,16 +1538,44 @@ pub(crate) mod tests {
         let vp = prerender::canonical(&p);
         assert_eq!(plan::work_sections(&vp, 0, 120), [(60, 120)]);
         // Render the section as the dialog does.
-        let t = crate::render::Template { audio: None, ..crate::render::BUILTIN.iter().find(|t| t.name == prerender::DEFAULT_TEMPLATE).unwrap().clone() };
+        let t =
+            crate::render::Template { audio: None, ..crate::render::BUILTIN.iter().find(|t| t.name == prerender::DEFAULT_TEMPLATE).unwrap().clone() };
         let hash = plan::range_hash(&vp, 60, 120);
         let file = folder.join(format!("{hash:016x}.{}", t.ext()));
         std::fs::create_dir_all(&folder).unwrap();
-        let job = crate::render::start(&p, &t, file.clone(), (2.0, 4.0), crate::render::Opts { stretch: false, rotate: false, markers: false, loudness_log: None, quickfade: false, multichannel: false, ..crate::render::Opts::default() }, crate::Repaint::default());
+        let job = crate::render::start(
+            &p,
+            &t,
+            file.clone(),
+            (2.0, 4.0),
+            crate::render::Opts {
+                stretch: false,
+                rotate: false,
+                markers: false,
+                loudness_log: None,
+                quickfade: false,
+                multichannel: false,
+                ..crate::render::Opts::default()
+            },
+            crate::Repaint::default(),
+        );
         while job.status() == crate::render::Status::Running {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(job.status(), crate::render::Status::Done);
-        prerender::add(prerender::Entry { file: file.clone(), a: 60, b: 120, fps: vp.fps, fps_str: vp.fps_str.clone(), w: 320, h: 180, hash, template: t.name.clone(), codec: "prores".into(), made: String::new() });
+        prerender::add(prerender::Entry {
+            file: file.clone(),
+            a: 60,
+            b: 120,
+            fps: vp.fps,
+            fps_str: vp.fps_str.clone(),
+            w: 320,
+            h: 180,
+            hash,
+            template: t.name.clone(),
+            codec: "prores".into(),
+            made: String::new(),
+        });
         // Reference frames, composed from the source.
         let mut reference = Worker::new();
         reference.set_plan(Arc::new(plan::compile(&p)));
@@ -1502,7 +1583,14 @@ pub(crate) mod tests {
         drop(reference);
         let gone = dir.join("gone.mp4");
         std::fs::rename(&src, &gone).unwrap();
-        let close = |a: &Rgba8Image, b: &Rgba8Image| a.pixels.iter().zip(&b.pixels).map(|(x, y)| x.r().abs_diff(y.r()) as u64 + x.g().abs_diff(y.g()) as u64 + x.b().abs_diff(y.b()) as u64).sum::<u64>() as f64 / (3 * a.pixels.len()) as f64;
+        let close = |a: &Rgba8Image, b: &Rgba8Image| {
+            a.pixels
+                .iter()
+                .zip(&b.pixels)
+                .map(|(x, y)| x.r().abs_diff(y.r()) as u64 + x.g().abs_diff(y.g()) as u64 + x.b().abs_diff(y.b()) as u64)
+                .sum::<u64>() as f64
+                / (3 * a.pixels.len()) as f64
+        };
         let mut wk = Worker::new();
         wk.set_plan(Arc::new(plan::compile(&p)));
         assert_eq!(crate::preview_bars().prerendered, [(2.0, 4.0)]);
@@ -1575,7 +1663,25 @@ pub(crate) mod tests {
         let path = bench_dir().join("hevc-10.mp4");
         if !path.exists() {
             let ok = crate::proc::ffmpeg()
-                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=10", "-c:v", "libx265", "-preset", "ultrafast", "-g", "250", "-pix_fmt", "yuv420p", "-tag:v", "hvc1"])
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=1920x1080:rate=30:duration=10",
+                    "-c:v",
+                    "libx265",
+                    "-preset",
+                    "ultrafast",
+                    "-g",
+                    "250",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-tag:v",
+                    "hvc1",
+                ])
                 .arg(&path)
                 .status()
                 .unwrap()

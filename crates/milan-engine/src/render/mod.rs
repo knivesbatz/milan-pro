@@ -46,7 +46,8 @@ pub fn loudness_log(project: &Project, range: (f64, f64), quickfade: bool, mode:
         let mut l = Loudness::with_channels(RATE, ch);
         mix_range(&p, range, quickfade, ctl, 1.0, (ch, false), Some(&mut l), |_| true)?;
         let source = p.path.as_ref().map_or_else(|| p.name.clone(), |x| x.display().to_string());
-        let text = l.text(&source, &format!("the project's mix, {RATE} Hz {}, after the master", p.settings.layout.name().to_lowercase()), mode, range);
+        let text =
+            l.text(&source, &format!("the project's mix, {RATE} Hz {}, after the master", p.settings.layout.name().to_lowercase()), mode, range);
         std::fs::write(&out, text).map_err(|e| format!("Cannot write the loudness log {}: {e}", out.display()))?;
         ctl.set_log(out);
         Ok(())
@@ -95,7 +96,9 @@ pub(crate) enum Pipe {
     Rgba8,
     Rgba16,
     /// Planar float, with the alpha plane when the template keeps alpha (no conversion in FFmpeg: its scaler would clip).
-    Float { alpha: bool },
+    Float {
+        alpha: bool,
+    },
 }
 
 impl Pipe {
@@ -167,7 +170,18 @@ pub fn encoder_args(t: &Template, s: &ProjectSettings, rot: u16, f: &Fit, fps: &
     pcm.push("-i".into());
     let mut inputs = 1;
     if t.video.is_some() {
-        a.extend(st(&["-f", "rawvideo", "-pix_fmt", pipe_of(t, s).pix_fmt(), "-s", &format!("{}x{}", f.compose.0, f.compose.1), "-framerate", fps, "-i", "-"]));
+        a.extend(st(&[
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            pipe_of(t, s).pix_fmt(),
+            "-s",
+            &format!("{}x{}", f.compose.0, f.compose.1),
+            "-framerate",
+            fps,
+            "-i",
+            "-",
+        ]));
         if t.audio.is_some() {
             a.extend(pcm);
             a.push(audio.to_string_lossy().into_owned());
@@ -254,7 +268,9 @@ fn render(p: &Project, t: &Template, out: &Path, range: (f64, f64), opts: Opts, 
         // The frames move next to where `out` names the first; a failed move keeps the rest in the .partial folder.
         let dir = out.parent().unwrap_or(Path::new("."));
         let moved = std::fs::read_dir(&part).and_then(|es| es.flatten().try_for_each(|e| std::fs::rename(e.path(), dir.join(e.file_name()))));
-        moved.and_then(|()| std::fs::remove_dir(&part)).map_err(|e| format!("The frames are rendered in {} but could not be moved to {}: {e}", part.display(), dir.display()))
+        moved
+            .and_then(|()| std::fs::remove_dir(&part))
+            .map_err(|e| format!("The frames are rendered in {} but could not be moved to {}: {e}", part.display(), dir.display()))
     } else {
         // A failed rename keeps the finished render under its .partial name rather than losing it.
         std::fs::rename(&part, out).map_err(|e| format!("The render is finished as {} but could not replace {}: {e}", part.display(), out.display()))
@@ -296,7 +312,8 @@ fn subtitles_out(p: &Project, t: &Template, out: &Path, range: (f64, f64), opts:
     }
     let side = |f: Format| {
         let path = out.with_extension(f.ext());
-        std::fs::write(&path, subtitles::write(&cues, f)).map_err(|e| format!("The render is done, but its subtitles {} could not be written: {e}", path.display()))
+        std::fs::write(&path, subtitles::write(&cues, f))
+            .map_err(|e| format!("The render is done, but its subtitles {} could not be written: {e}", path.display()))
     };
     match opts.subs {
         SubsOut::Srt => side(Format::Srt),
@@ -312,13 +329,23 @@ fn ffmpeg_version() -> &'static str {
     V.get_or_init(|| {
         let mut cmd = crate::proc::ffmpeg();
         cmd.arg("-version");
-        let first = |o: std::process::Output| String::from_utf8_lossy(&o.stdout).lines().next().map(|l| l.split(" Copyright").next().unwrap_or(l).to_string());
+        let first = |o: std::process::Output| {
+            String::from_utf8_lossy(&o.stdout).lines().next().map(|l| l.split(" Copyright").next().unwrap_or(l).to_string())
+        };
         crate::proc::output(&mut cmd).ok().and_then(first).unwrap_or_else(|| "unknown".into())
     })
 }
 
 /// `<log_dir>\<yyyymmdd-hhmmss>-<n> <out file name>.log`; None when it cannot be written (the render is not failed for it).
-fn write_log(out: &Path, t: &Template, range: (f64, f64), log: &Log, status: &str, began: std::time::SystemTime, took: std::time::Duration) -> Option<PathBuf> {
+fn write_log(
+    out: &Path,
+    t: &Template,
+    range: (f64, f64),
+    log: &Log,
+    status: &str,
+    began: std::time::SystemTime,
+    took: std::time::Duration,
+) -> Option<PathBuf> {
     static N: AtomicU64 = AtomicU64::new(0);
     let dir = crate::render::log_dir();
     std::fs::create_dir_all(&dir).ok()?;
@@ -346,7 +373,16 @@ fn write_log(out: &Path, t: &Template, range: (f64, f64), log: &Log, status: &st
 }
 
 #[allow(clippy::too_many_arguments)]
-fn encode(p: &Project, t: &Template, (a, b): (f64, f64), opts: Opts, (part, tmp, meta): (&Path, &Path, &Path), ctl: &Ctl, log: &mut Log, mut loud: Option<&mut Loudness>) -> Result<(), String> {
+fn encode(
+    p: &Project,
+    t: &Template,
+    (a, b): (f64, f64),
+    opts: Opts,
+    (part, tmp, meta): (&Path, &Path, &Path),
+    ctl: &Ctl,
+    log: &mut Log,
+    mut loud: Option<&mut Loudness>,
+) -> Result<(), String> {
     let s = &p.settings;
     let rot = if opts.rotate { s.rotation % 360 } else { 0 };
     // Frames are composed at the template's rate (twice it, one per field, when interlaced) and quality.
@@ -362,12 +398,17 @@ fn encode(p: &Project, t: &Template, (a, b): (f64, f64), opts: Opts, (part, tmp,
     if b <= a || frames.is_some_and(|(n0, n1)| n1 <= n0) {
         return Err("Nothing to render: the range is empty".into());
     }
-    let f = t.video.as_ref().map_or(Fit { compose: (2, 2), inner: (2, 2), at: (0, 0), out: (2, 2) }, |v| fit(s, rot, v.size(s, opts.rotate), v.par(s), opts.stretch));
+    let f = t
+        .video
+        .as_ref()
+        .map_or(Fit { compose: (2, 2), inner: (2, 2), at: (0, 0), out: (2, 2) }, |v| fit(s, rot, v.size(s, opts.rotate), v.par(s), opts.stretch));
     if vp.is_some() && t.audio.is_some() {
         let file = std::fs::File::create(tmp).map_err(|e| format!("Cannot create the render's temp audio {}: {e}", tmp.display()))?;
         let (mut file, mut err) = (BufWriter::new(file), None);
         // A refused write (disk full) leaves its error in `err`.
-        mix_range(p, (a, b), opts.quickfade, ctl, AUDIO_SHARE, (mix_channels(t), opts.multichannel), loud.take(), |bytes| file.write_all(bytes).map_err(|e| err = Some(e)).is_ok())?;
+        mix_range(p, (a, b), opts.quickfade, ctl, AUDIO_SHARE, (mix_channels(t), opts.multichannel), loud.take(), |bytes| {
+            file.write_all(bytes).map_err(|e| err = Some(e)).is_ok()
+        })?;
         if let Some(e) = err.or_else(|| file.flush().err()) {
             return Err(format!("Cannot write the render's temp audio {}: {e}", tmp.display()));
         }
@@ -445,7 +486,16 @@ fn summary(lines: &[String]) -> String {
 /// (`surround::convert`); in a surround project the left fader gains the left channels, the right the right ones, the
 /// centre and LFE their mean. With `stems` ("Enable multichannel mapping", stereo projects) the master takes channels
 /// 1 and 2 and each bus that goes to the master the next pair (Bus A on 3 and 4, ...), as far as `out_ch` goes.
-fn mix_range(p: &Project, (a, b): (f64, f64), quickfade: bool, ctl: &Ctl, share: f64, (out_ch, stems): (usize, bool), mut loud: Option<&mut Loudness>, mut write: impl FnMut(&[u8]) -> bool) -> Result<bool, String> {
+fn mix_range(
+    p: &Project,
+    (a, b): (f64, f64),
+    quickfade: bool,
+    ctl: &Ctl,
+    share: f64,
+    (out_ch, stems): (usize, bool),
+    mut loud: Option<&mut Loudness>,
+    mut write: impl FnMut(&[u8]) -> bool,
+) -> Result<bool, String> {
     let stems = stems && p.settings.layout == BusMode::Stereo;
     let plan = plan::AudioPlan { quickfade: if quickfade { plan::QUICKFADE } else { 0.0 }, stems, ..compile_audio(p) };
     let gain = p.timeline.master.gain;
@@ -546,7 +596,15 @@ enum Sent {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn feed_video(vp: VideoPlan, (n0, n1): (i64, i64), (w, h): (u32, u32), q: crate::decode::Quality, (alpha, feed): (bool, Feed), mut stdin: ChildStdin, ctl: &Ctl) -> Result<bool, String> {
+fn feed_video(
+    vp: VideoPlan,
+    (n0, n1): (i64, i64),
+    (w, h): (u32, u32),
+    q: crate::decode::Quality,
+    (alpha, feed): (bool, Feed),
+    mut stdin: ChildStdin,
+    ctl: &Ctl,
+) -> Result<bool, String> {
     let fps = vp.fps;
     let (tx, rx) = mpsc::sync_channel::<Sent>(3);
     let wide = !matches!(feed, Feed::Rgba8);
@@ -620,7 +678,8 @@ mod tests {
     }
 
     fn args(t: &Template, s: &ProjectSettings, out: &Path) -> Vec<String> {
-        let f = t.video.as_ref().map_or(Fit { compose: (2, 2), inner: (2, 2), at: (0, 0), out: (2, 2) }, |v| fit(s, 0, v.size(s, true), v.par(s), false));
+        let f =
+            t.video.as_ref().map_or(Fit { compose: (2, 2), inner: (2, 2), at: (0, 0), out: (2, 2) }, |v| fit(s, 0, v.size(s, true), v.par(s), false));
         encoder_args(t, s, 0, &f, "30000/1001", &std::env::temp_dir().join("milan-render-1234-0.f32"), None, out)
     }
 
@@ -650,13 +709,32 @@ mod tests {
                 (Some(v), au) => {
                     // R40b: an HDR template takes 16-bit frames, even from an 8-bit project.
                     let pipe = if v.color == ColorOut::Sdr { "rgba" } else { "rgba64le" };
-                    assert!(joined.contains(&format!("-f rawvideo -pix_fmt {pipe} -s 1920x1080 -framerate 30000/1001 -i - ")) || v.size.is_some(), "{joined}");
+                    assert!(
+                        joined.contains(&format!("-f rawvideo -pix_fmt {pipe} -s 1920x1080 -framerate 30000/1001 -i - ")) || v.size.is_some(),
+                        "{joined}"
+                    );
                     // R22: a hardware template names the encoder it resolves to (the software one in a test run).
                     let enc = t.resolved().0.video.unwrap().codec;
-                    assert!(joined.contains(&format!("-c:v {enc} ")) && joined.contains(&format!("-pix_fmt {}", v.pix_fmt())), "{}: {joined}", t.name);
-                    assert_eq!(joined.contains(&format!("-f f32le -ar 48000 -ac {} -i {} -map 0:v -map 1:a", mix_in(t), tmp.display())), au.is_some(), "{joined}");
-                    let (m, tags) = if v.color == ColorOut::Sdr { ("bt709", "-colorspace bt709") } else { ("bt2020", "-colorspace bt2020nc -color_primaries bt2020 -color_trc ") };
-                    assert_eq!(joined.contains(&format!("out_color_matrix={m}")) && joined.contains(tags), !crate::render::is_rgb(v.pix_fmt()), "{joined}");
+                    assert!(
+                        joined.contains(&format!("-c:v {enc} ")) && joined.contains(&format!("-pix_fmt {}", v.pix_fmt())),
+                        "{}: {joined}",
+                        t.name
+                    );
+                    assert_eq!(
+                        joined.contains(&format!("-f f32le -ar 48000 -ac {} -i {} -map 0:v -map 1:a", mix_in(t), tmp.display())),
+                        au.is_some(),
+                        "{joined}"
+                    );
+                    let (m, tags) = if v.color == ColorOut::Sdr {
+                        ("bt709", "-colorspace bt709")
+                    } else {
+                        ("bt2020", "-colorspace bt2020nc -color_primaries bt2020 -color_trc ")
+                    };
+                    assert_eq!(
+                        joined.contains(&format!("out_color_matrix={m}")) && joined.contains(tags),
+                        !crate::render::is_rgb(v.pix_fmt()),
+                        "{joined}"
+                    );
                 }
                 (None, _) => {
                     assert!(!joined.contains("rawvideo") && !joined.contains("-map") && !joined.contains(".f32"), "{joined}");
@@ -673,7 +751,10 @@ mod tests {
         assert!(j("YouTube 2160p").contains("-s 3840x2160 "));
         assert!(j("ProRes 4444 (alpha)").contains("-profile:v 4 -pix_fmt yuva444p10le -vendor apl0"));
         assert!(j("MP4 H.265 (HEVC)").contains("-tag:v hvc1"));
-        assert!(j("VP9 WebM").contains("-crf 31 -b:v 0 -deadline good -pix_fmt yuv420p -row-mt 1") && j("VP9 WebM").contains("-c:a libopus -b:a 192k -ar 48000"));
+        assert!(
+            j("VP9 WebM").contains("-crf 31 -b:v 0 -deadline good -pix_fmt yuv420p -row-mt 1")
+                && j("VP9 WebM").contains("-c:a libopus -b:a 192k -ar 48000")
+        );
         assert!(j("FLAC audio").contains("-c:a flac -sample_fmt s16 -ar 44100"));
         assert!(j("AIFF audio").contains("-c:a pcm_s16be") && j("WAV audio only").contains("-c:a pcm_s16le"));
         assert!(j("MXF DNxHR HQ").contains("-profile:v dnxhr_hq") && j("MXF DNxHR HQ").contains("-ar 48000"));
@@ -687,7 +768,11 @@ mod tests {
         // exact rounding (an OpenEXR render takes linear float); an 8-bit project's SDR renders are as before.
         let hdr10 = j("MP4 HEVC HDR10 (PQ)");
         assert!(hdr10.contains("-pix_fmt yuv420p10le -x265-params hdr10=1:repeat-headers=1:master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,1):max-cll=1000,400"), "{hdr10}");
-        assert!(hdr10.contains("-colorspace bt2020nc -color_primaries bt2020 -color_trc smpte2084") && hdr10.contains("scale=out_color_matrix=bt2020:out_range=tv:flags=accurate_rnd+full_chroma_int"), "{hdr10}");
+        assert!(
+            hdr10.contains("-colorspace bt2020nc -color_primaries bt2020 -color_trc smpte2084")
+                && hdr10.contains("scale=out_color_matrix=bt2020:out_range=tv:flags=accurate_rnd+full_chroma_int"),
+            "{hdr10}"
+        );
         assert!(j("MP4 HEVC HLG").contains("-color_trc arib-std-b67") && !j("MP4 HEVC HLG").contains("hdr10=1"));
         assert!(j("ProRes 4444 XQ").contains("-profile:v 5 -pix_fmt yuv444p10le") && j("ProRes 4444 XQ HDR10 (PQ)").contains("-color_trc smpte2084"));
         use crate::project::pixel::{PixelFormat, PixelSettings};
@@ -696,7 +781,10 @@ mod tests {
         assert!(h264.contains("-pix_fmt rgba64le -s 1920x1080") && h264.contains("out_range=tv:flags=accurate_rnd+full_chroma_int"), "{h264}");
         assert!(args(find("OpenEXR sequence"), &float(PixelFormat::FloatFull), Path::new("o")).join(" ").contains("-pix_fmt gbrpf32le -s"));
         assert!(j("MP4 H.264 (AAC)").contains("-pix_fmt rgba -s 1920x1080") && !j("MP4 H.264 (AAC)").contains("accurate_rnd"));
-        let bad = Template { video: Some(VideoEnc { color: ColorOut::Hdr10, ..find("MP4 H.264 (AAC)").video.clone().unwrap() }), ..find("MP4 H.264 (AAC)").clone() };
+        let bad = Template {
+            video: Some(VideoEnc { color: ColorOut::Hdr10, ..find("MP4 H.264 (AAC)").video.clone().unwrap() }),
+            ..find("MP4 H.264 (AAC)").clone()
+        };
         assert!(bad.check().unwrap_err().contains("needs a 10-bit YUV pixel format"));
         // Chapters come in as a third input, mapped.
         let f = fit(&s, 0, (1920, 1080), 1.0, false);
@@ -730,7 +818,10 @@ mod tests {
         let f = fit(&s, 0, (1920, 1080), 1.0, false);
         assert_eq!((f.compose, f.at), ((608, 1080), (656, 0)));
         let vf = video_filter(&t, &s, 0, &f);
-        assert_eq!(vf, "pad=1920:1080:656:0:color=black,setsar=r=1.000000:max=10000,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,interlace=scan=bff:lowpass=0");
+        assert_eq!(
+            vf,
+            "pad=1920:1080:656:0:color=black,setsar=r=1.000000:max=10000,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,interlace=scan=bff:lowpass=0"
+        );
         assert!(t.video_args(&s).join(" ").contains("-flags +ildct+ilme -field_order bb -x264-params bff=1"));
         // Rotation on: the portrait project fills the landscape frame, composed at its own (portrait) shape.
         let f = fit(&s, 90, (1920, 1080), 1.0, false);
@@ -756,15 +847,41 @@ mod tests {
     #[test]
     fn failure_message_keeps_the_cause() {
         let mut lines = vec!["[aac @ 0x1] Specified sample rate 192000 is not supported by the aac encoder".to_string()];
-        lines.extend(["[aac @ 0x1] Supported sample rates are:", "96000", "88200", "64000", "48000", "44100", "32000", "24000", "22050", "16000", "12000", "11025", "8000", "7350"].map(String::from));
+        lines.extend(
+            [
+                "[aac @ 0x1] Supported sample rates are:",
+                "96000",
+                "88200",
+                "64000",
+                "48000",
+                "44100",
+                "32000",
+                "24000",
+                "22050",
+                "16000",
+                "12000",
+                "11025",
+                "8000",
+                "7350",
+            ]
+            .map(String::from),
+        );
         lines.push("[aost#0:0/aac @ 0x2] Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height.".into());
-        lines.extend(["[af#0:0 @ 0x3] Error sending frames to consumers: Invalid argument", "[af#0:0 @ 0x3] Task finished with error code: -22 (Invalid argument)", "[af#0:0 @ 0x3] Terminating thread with return code -22 (Invalid argument)"].map(String::from));
+        lines.extend(
+            [
+                "[af#0:0 @ 0x3] Error sending frames to consumers: Invalid argument",
+                "[af#0:0 @ 0x3] Task finished with error code: -22 (Invalid argument)",
+                "[af#0:0 @ 0x3] Terminating thread with return code -22 (Invalid argument)",
+            ]
+            .map(String::from),
+        );
         lines.push("[out#0/mp4 @ 0x4] Nothing was written into output file, because at least one of its streams received no packets.".into());
         let s = summary(&lines);
         assert!(s.starts_with("[aac @ 0x1] Specified sample rate 192000"), "{s}");
         assert!(s.lines().count() <= 12 && s.contains("Error while opening encoder") && !s.contains("Terminating thread"), "{s}");
         assert_eq!(summary(&["a".into(), "".into(), "b".into()]), "a\nb");
-        let tagged = ["[info] Input #0, lavfi", "[info] Stream mapping:", "[aac @ 0x1] [error] Specified sample rate 192000 is not supported"].map(String::from);
+        let tagged = ["[info] Input #0, lavfi", "[info] Stream mapping:", "[aac @ 0x1] [error] Specified sample rate 192000 is not supported"]
+            .map(String::from);
         assert_eq!(summary(&tagged), "[aac @ 0x1] Specified sample rate 192000 is not supported");
     }
 
@@ -776,10 +893,16 @@ mod tests {
         let file = |name: &str, age_h: u64| {
             let p = dir.join(name);
             std::fs::write(&p, b"x").unwrap();
-            std::fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(age_h * 3600)).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(age_h * 3600))
+                .unwrap();
             p
         };
-        let (old, meta, fresh, other) = (file("milan-render-1-0.f32", 30), file("milan-render-1-1.ffmeta", 30), file("milan-render-2-0.f32", 0), file("other-0.f32", 30));
+        let (old, meta, fresh, other) =
+            (file("milan-render-1-0.f32", 30), file("milan-render-1-1.ffmeta", 30), file("milan-render-2-0.f32", 0), file("other-0.f32", 30));
         clean_temp(&dir);
         assert!(!old.exists() && !meta.exists() && fresh.exists() && other.exists());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -832,7 +955,14 @@ mod tests {
             let expr: Vec<String> = hz[..n].iter().map(|f| format!("0.25*sin(2*PI*{f}*t)")).collect();
             let path = dir.join(name);
             let src = format!("aevalsrc={}:c={layout}:s=48000:d=2", expr.join("|"));
-            assert!(crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", &src, "-c:a", "pcm_f32le"]).arg(&path).status().unwrap().success());
+            assert!(
+                crate::proc::ffmpeg()
+                    .args(["-v", "error", "-y", "-f", "lavfi", "-i", &src, "-c:a", "pcm_f32le"])
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
             crate::media::probe_media(&path).unwrap()
         };
         let project = |m: &MediaItem, mode: BusMode, layout: AudioLayout| {
@@ -975,7 +1105,10 @@ mod tests {
         hw::force_unavailable(true);
         let (t, note) = hevc.resolved();
         assert_eq!(t.video.as_ref().unwrap().codec, "libx265");
-        assert!(note.as_deref().is_some_and(|n| n.contains("HEVC (hardware) is not available") && n.ends_with("rendering with HEVC in software.")), "{note:?}");
+        assert!(
+            note.as_deref().is_some_and(|n| n.contains("HEVC (hardware) is not available") && n.ends_with("rendering with HEVC in software.")),
+            "{note:?}"
+        );
         assert!(hevc.check().is_ok(), "a template that falls back still renders");
         // A concrete device encoder in a user template: kept while it passed, software otherwise; its quality scale
         // (Media Foundation's runs upwards) is not carried over.
@@ -1017,7 +1150,14 @@ mod tests {
             return;
         };
         let path = dir.join("src.mp4");
-        assert!(crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=1:s=1280x720:r=30", "-pix_fmt", "yuv420p"]).arg(&path).status().unwrap().success());
+        assert!(
+            crate::proc::ffmpeg()
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=1:s=1280x720:r=30", "-pix_fmt", "yuv420p"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
         let m = crate::media::probe_media(&path).unwrap();
         let mut p = Project::new("hw");
         (p.settings.width, p.settings.height, p.settings.frame_rate) = (1280, 720, 30.0);
@@ -1049,7 +1189,15 @@ mod tests {
     fn decoded_frame(path: &Path, k: i64) -> Vec<u8> {
         let mut cmd = crate::proc::ffmpeg();
         cmd.args(["-v", "error", "-i"]).arg(path);
-        cmd.args(["-vf", &format!("select=eq(n\\,{k}),scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=rgba"), "-frames:v", "1", "-f", "rawvideo", "-"]);
+        cmd.args([
+            "-vf",
+            &format!("select=eq(n\\,{k}),scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=rgba"),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-",
+        ]);
         crate::proc::output(&mut cmd).unwrap().stdout
     }
 
@@ -1104,7 +1252,10 @@ mod tests {
         // on the middle track and a transition out to nothing on the top event's fade-out.
         {
             use crate::project::{Curve, EnvKind, Envelope, Keyframe, Keyframes, Transition};
-            let env = |kind, keys: &[(f64, f32, Curve)]| Envelope { kind, points: Keyframes { keys: keys.iter().map(|&(t, v, curve)| Keyframe { t, v, curve }).collect() } };
+            let env = |kind, keys: &[(f64, f32, Curve)]| Envelope {
+                kind,
+                points: Keyframes { keys: keys.iter().map(|&(t, v, curve)| Keyframe { t, v, curve }).collect() },
+            };
             let vel = env(EnvKind::Velocity, &[(0.0, 1.0, Curve::Linear), (1.5, 0.5, Curve::Hold), (2.0, 0.0, Curve::Hold)]);
             p.timeline.video_tracks[2].clips[0].envelopes.push(vel);
             p.timeline.video_tracks[1].envelopes.push(env(EnvKind::FadeToColor, &[(0.5, 0.0, Curve::Linear), (2.5, -1.0, Curve::Linear)]));
@@ -1113,13 +1264,20 @@ mod tests {
             (t.fade_out, t.transition_out) = (1.0, Some(Transition { plugin: "milan.tr.linear_wipe".into(), ..Default::default() }));
             // R7: a feathered negative mask on the top event and a 2D Glow on its track; Hard Light on the middle track;
             // the bottom track moving under a Video Bus Track Motion Blur Amount.
-            let path = vec![[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.4, 0.0, 0.0, 0.0, 0.0, 0.0], [0.3, 1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]];
-            let mask = crate::project::Mask { path: Keyframes { keys: vec![Keyframe { t: 0.0, v: path, curve: Curve::Linear }] }, mode: crate::project::MaskMode::Negative, opacity: 1.0, feather: 0.05 };
+            let path =
+                vec![[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.4, 0.0, 0.0, 0.0, 0.0, 0.0], [0.3, 1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]];
+            let mask = crate::project::Mask {
+                path: Keyframes { keys: vec![Keyframe { t: 0.0, v: path, curve: Curve::Linear }] },
+                mode: crate::project::MaskMode::Negative,
+                opacity: 1.0,
+                feather: 0.05,
+            };
             p.timeline.video_tracks[0].clips[0].masks = vec![mask];
             p.timeline.video_tracks[0].glow.on = true;
             p.timeline.video_tracks[1].composite = crate::project::Composite::HardLight;
             let m = |x| crate::project::Motion { x, w: 0.8, h: 0.8, ..Default::default() };
-            p.timeline.video_tracks[2].motion = Keyframes { keys: vec![Keyframe { t: 0.0, v: m(-0.1), curve: Curve::Linear }, Keyframe { t: 3.0, v: m(0.1), curve: Curve::Linear }] };
+            p.timeline.video_tracks[2].motion =
+                Keyframes { keys: vec![Keyframe { t: 0.0, v: m(-0.1), curve: Curve::Linear }, Keyframe { t: 3.0, v: m(0.1), curve: Curve::Linear }] };
             p.timeline.master.video_envelopes = vec![env(EnvKind::MotionBlur, &[(0.0, 0.1, Curve::Linear)])];
         }
         assert_eq!(content_end(&p), 3.0);
@@ -1186,7 +1344,7 @@ mod tests {
         p.timeline.master.audio_fx = vec![crate::afx::test_fx("milan.afx.eq", &[]), crate::afx::test_fx("milan.afx.compressor", &[])];
         let half = pcm(&run(&p, &BUILTIN[3], "half.wav", (0.0, 3.0)));
         let peak = |v: &[f32]| v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-        assert!(peak(&full) > 0.05 &&(peak(&half) / peak(&full) - 0.5).abs() < 0.01, "{} vs {}", peak(&half), peak(&full));
+        assert!(peak(&full) > 0.05 && (peak(&half) / peak(&full) - 0.5).abs() < 0.01, "{} vs {}", peak(&half), peak(&full));
         // R8a: the audio track through Bus A at -6 dB (plus a pre-volume send to a reverb chain) renders as playback mixes
         // it: the playback mixer over the same range gives the rendered samples (within 16-bit WAV rounding).
         let mut bused = p.clone();
@@ -1220,7 +1378,9 @@ mod tests {
         let mut autod = bused.clone();
         {
             use crate::project::{Curve, EnvKind, Envelope, Keyframe, Keyframes};
-            let ramp = |a: f32, b: f32| Keyframes { keys: vec![Keyframe { t: 0.0, v: a, curve: Curve::Linear }, Keyframe { t: 3.0, v: b, curve: Curve::Linear }] };
+            let ramp = |a: f32, b: f32| Keyframes {
+                keys: vec![Keyframe { t: 0.0, v: a, curve: Curve::Linear }, Keyframe { t: 3.0, v: b, curve: Curve::Linear }],
+            };
             let t = &mut autod.timeline.audio_tracks[0];
             let mut eq = crate::afx::test_fx("milan.afx.eq", &[("b2.freq", 440.0)]);
             eq.auto.insert("b2.gain".into(), ramp(-12.0, 12.0));
@@ -1245,13 +1405,24 @@ mod tests {
         // R16c: Save loudness log next to media file writes `<name>_loud.txt` measuring what was rendered, and Tools ›
         // Generate Loudness Log measures the same mix.
         let out = dir.join("loud.wav");
-        let job = start(&p, &BUILTIN[3], out.clone(), (0.0, 3.0), Opts { loudness_log: Some(Mode::Ebu), ..Opts::default() }, crate::Repaint::default());
+        let job =
+            start(&p, &BUILTIN[3], out.clone(), (0.0, 3.0), Opts { loudness_log: Some(Mode::Ebu), ..Opts::default() }, crate::Repaint::default());
         assert_eq!(wait(&job), Status::Done);
-        let integrated = |t: &str| t.lines().find(|l| l.starts_with("Integrated loudness:")).and_then(|l| l.split_whitespace().nth(2)).and_then(|v| v.parse::<f64>().ok()).unwrap();
+        let integrated = |t: &str| {
+            t.lines()
+                .find(|l| l.starts_with("Integrated loudness:"))
+                .and_then(|l| l.split_whitespace().nth(2))
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap()
+        };
         let text = std::fs::read_to_string(dir.join("loud_loud.txt")).unwrap();
         let mut m = crate::loudness::Meter::new(48_000, false);
         m.feed(&pcm(&out));
-        assert!(m.integrated() > -40.0 && (integrated(&text) - m.integrated()).abs() < 0.11 && text.contains("EBU R 128"), "{}\n{text}", m.integrated());
+        assert!(
+            m.integrated() > -40.0 && (integrated(&text) - m.integrated()).abs() < 0.11 && text.contains("EBU R 128"),
+            "{}\n{text}",
+            m.integrated()
+        );
         let tool = dir.join("timeline_loud.txt");
         assert_eq!(wait(&loudness_log(&p, (0.0, 3.0), true, Mode::Atsc, tool.clone(), crate::Repaint::default())), Status::Done);
         let again = std::fs::read_to_string(&tool).unwrap();
@@ -1294,7 +1465,28 @@ mod tests {
             assert!(crate::proc::ffmpeg().args(["-v", "error", "-y"]).args(args).arg(&path).status().unwrap().success());
             crate::media::probe_media(&path).unwrap()
         };
-        let a = make("a.mov", &["-f", "lavfi", "-i", "testsrc2=d=3:s=320x240:r=30", "-f", "lavfi", "-i", "sine=f=440:d=3:r=48000", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", "-c:a", "pcm_s16le", "-shortest"]);
+        let a = make(
+            "a.mov",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=d=3:s=320x240:r=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=3:r=48000",
+                "-c:v",
+                "libx264",
+                "-qp",
+                "0",
+                "-pix_fmt",
+                "yuv444p",
+                "-c:a",
+                "pcm_s16le",
+                "-shortest",
+            ],
+        );
         let bars = make("bars.mp4", &["-f", "lavfi", "-i", "smptebars=d=4:s=320x240:r=30", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]);
         let clip = |m: &MediaItem, pos: f64, inp: f64, dur: f64| {
             let mut c = Clip::from_media(m, pos);
@@ -1319,7 +1511,13 @@ mod tests {
         // Child 2 (sound only in the parent): 1 s long (a solid fills it), `a`'s 1.0..1.8 s at 0.1 s, -6 dB.
         let mut child2 = new("child2");
         let solid = crate::plugins::find("milan.gen.solid").unwrap();
-        let g = MediaItem { id: "g".into(), media_type: crate::project::MediaType::Image, duration: 86400.0, generator: Some(crate::plugins::new_fx(solid, None)), ..Default::default() };
+        let g = MediaItem {
+            id: "g".into(),
+            media_type: crate::project::MediaType::Image,
+            duration: 86400.0,
+            generator: Some(crate::plugins::new_fx(solid, None)),
+            ..Default::default()
+        };
         child2.timeline.video_tracks[0].clips.push(clip(&g, 0.0, 0.0, 1.0));
         let mut s2 = clip(&a, 0.1, 1.0, 0.8);
         s2.gain_db = -6.0;
@@ -1365,7 +1563,8 @@ mod tests {
         // Reversed, the child's quickfade ramps land one sample off the flat event's (a fade-out's last sample is a
         // fade-in's first), within 10 ms of the reversed event's edges at 0.3 s and 1.1 s.
         let edge = |i: usize| [14_400usize, 52_800].iter().any(|&e| i / 2 + 480 >= e && i / 2 < e + 480);
-        let worst = |at_edge: bool| sn.iter().zip(&sf).enumerate().filter(|(i, _)| edge(*i) == at_edge).fold(0.0f32, |m, (_, (a, b))| m.max((a - b).abs()));
+        let worst =
+            |at_edge: bool| sn.iter().zip(&sf).enumerate().filter(|(i, _)| edge(*i) == at_edge).fold(0.0f32, |m, (_, (a, b))| m.max((a - b).abs()));
         assert!(worst(false) < 2.0 / 32768.0, "nested and flat sound differ by {}", worst(false));
         assert!(worst(true) < 1e-3, "at the quickfades: {}", worst(true));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1383,7 +1582,35 @@ mod tests {
         let make = |name: &str, color: &str, hz: u32| {
             let path = dir.join(name);
             let (v, a) = (format!("color=c={color}:d=3:s=320x240:r=30"), format!("sine=f={hz}:d=3:r=48000"));
-            assert!(crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", &v, "-f", "lavfi", "-i", &a, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", "-c:a", "pcm_s16le", "-shortest"]).arg(&path).status().unwrap().success());
+            assert!(
+                crate::proc::ffmpeg()
+                    .args([
+                        "-v",
+                        "error",
+                        "-y",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &v,
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &a,
+                        "-c:v",
+                        "libx264",
+                        "-qp",
+                        "0",
+                        "-pix_fmt",
+                        "yuv444p",
+                        "-c:a",
+                        "pcm_s16le",
+                        "-shortest"
+                    ])
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
             crate::media::probe_media(&path).unwrap()
         };
         let (a, b) = (make("a.mov", "red", 440), make("b.mov", "blue", 880));
@@ -1397,7 +1624,8 @@ mod tests {
             p.timeline.audio_tracks[k].clips.push(Clip { id: format!("audio{k}"), ..c });
         }
         p.media_pool = vec![a, b];
-        let ids: Vec<String> = p.timeline.video_tracks.iter().chain(&p.timeline.audio_tracks).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+        let ids: Vec<String> =
+            p.timeline.video_tracks.iter().chain(&p.timeline.audio_tracks).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
         crate::edit::create_multicam(&mut p, &ids).unwrap();
         assert!(crate::edit::switch_take(&mut p, true, 1.0, None, 1) && crate::edit::switch_take(&mut p, false, 1.0, None, 1));
         assert_eq!((p.timeline.video_tracks.len(), p.timeline.audio_tracks.len()), (1, 1));
@@ -1444,7 +1672,28 @@ mod tests {
             assert!(crate::proc::ffmpeg().args(["-v", "error", "-y"]).args(args).arg(&path).status().unwrap().success());
             crate::media::probe_media(&path).unwrap()
         };
-        let a = make("a.mov", &["-f", "lavfi", "-i", "testsrc2=d=3:s=320x240:r=30", "-f", "lavfi", "-i", "sine=f=440:d=3:r=48000", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", "-c:a", "pcm_s16le", "-shortest"]);
+        let a = make(
+            "a.mov",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=d=3:s=320x240:r=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=3:r=48000",
+                "-c:v",
+                "libx264",
+                "-qp",
+                "0",
+                "-pix_fmt",
+                "yuv444p",
+                "-c:a",
+                "pcm_s16le",
+                "-shortest",
+            ],
+        );
         let bars = make("bars.mp4", &["-f", "lavfi", "-i", "smptebars=d=4:s=320x240:r=30", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]);
         let clip = |m: &MediaItem, pos: f64, inp: f64, dur: f64| {
             let mut c = Clip::from_media(m, pos);
@@ -1455,7 +1704,8 @@ mod tests {
         (p.settings.width, p.settings.height, p.settings.frame_rate) = (320, 240, 30.0);
         p.timeline.video_tracks = vec![Track::new("Top", TrackKind::Video), Track::new("Bars", TrackKind::Video)];
         let motion = crate::project::Motion { w: 0.6, h: 0.6, x: 30.0, ..Default::default() };
-        p.timeline.video_tracks[0].motion = crate::project::Keyframes { keys: vec![crate::project::Keyframe { t: 0.0, v: motion, curve: crate::project::Curve::Linear }] };
+        p.timeline.video_tracks[0].motion =
+            crate::project::Keyframes { keys: vec![crate::project::Keyframe { t: 0.0, v: motion, curve: crate::project::Curve::Linear }] };
         p.timeline.video_tracks[1].clips.push(clip(&bars, 0.0, 0.0, 3.5));
         let mut v = clip(&a, 0.5, 0.5, 1.2);
         v.fade_in = 0.4;
@@ -1474,7 +1724,10 @@ mod tests {
             out
         };
         let (pf, sf) = (run(&p, &BUILTIN[2], "before.mov"), pcm(&run(&p, &BUILTIN[3], "before.wav")));
-        let ids: Vec<String> = [&p.timeline.video_tracks[0], &p.timeline.audio_tracks[0], &p.timeline.audio_tracks[1]].iter().flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+        let ids: Vec<String> = [&p.timeline.video_tracks[0], &p.timeline.audio_tracks[0], &p.timeline.audio_tracks[1]]
+            .iter()
+            .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
+            .collect();
         let child = dir.join("parent_Untitled Timeline.mnle");
         assert_eq!(crate::edit::nested_file_name(&dir.join("parent.mnle")), child);
         let new = crate::edit::create_nested(&mut p, &ids, &child, &[], crate::nested::probe).unwrap();
@@ -1499,7 +1752,10 @@ mod tests {
         let peaks = crate::nested::peaks(&child, 100.0);
         assert!(peaks.len() == 2 && peaks[0].len() >= 240 && peak(&peaks[0]) > 0.1, "{}", peaks[0].len());
         let at = |t: f64| crate::nested::frame(&child, t, 160, 120, crate::decode::Quality::Good).unwrap();
-        assert!(at(1.0).pixels.iter().all(|p| p.a() == 255) && at(1.8).pixels.iter().all(|p| p.a() == 0), "the child's picture, transparent between its events");
+        assert!(
+            at(1.0).pixels.iter().all(|p| p.a() == 255) && at(1.8).pixels.iter().all(|p| p.a() == 0),
+            "the child's picture, transparent between its events"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1581,7 +1837,10 @@ mod tests {
         q.remove(&c);
         drop(q);
         let back = crate::render::RenderQueue::load(dir.join("queue.json"));
-        assert_eq!(back.jobs.iter().map(|j| (&j.id, &j.state)).collect::<Vec<_>>(), [(&a, &crate::render::JobState::Done), (&b, &crate::render::JobState::Done)]);
+        assert_eq!(
+            back.jobs.iter().map(|j| (&j.id, &j.state)).collect::<Vec<_>>(),
+            [(&a, &crate::render::JobState::Done), (&b, &crate::render::JobState::Done)]
+        );
         drop(back);
         std::fs::remove_dir(dir.join("queue")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1660,7 +1919,11 @@ mod tests {
         };
         let mut table = String::from("| Template | Format | Video | Audio | Checked with ffprobe |\n|---|---|---|---|---|\n");
         for t in BUILTIN.iter() {
-            let first = if t.sequence() { format!("{}_000000.{}", t.name.replace(' ', "_"), t.ext()) } else { format!("{}.{}", t.name.replace([' ', '(', ')'], "_"), t.ext()) };
+            let first = if t.sequence() {
+                format!("{}_000000.{}", t.name.replace(' ', "_"), t.ext())
+            } else {
+                format!("{}.{}", t.name.replace([' ', '(', ')'], "_"), t.ext())
+            };
             let (status, out, log) = render(&p, t, &first, (0.0, 2.0), Opts::default());
             assert_eq!(status, Status::Done, "{}: {}", t.name, log.map(|l| std::fs::read_to_string(l).unwrap()).unwrap_or_default());
             assert!(!partial(&out).exists(), "{}", t.name);
@@ -1689,7 +1952,11 @@ mod tests {
                 let (w, h) = v.size(s, true);
                 assert_eq!((vs["width"].as_u64(), vs["height"].as_u64()), (Some(w as u64), Some(h as u64)), "{}", t.name);
                 if t.sequence() {
-                    let n = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&t.name.replace(' ', "_"))).count();
+                    let n = std::fs::read_dir(&dir)
+                        .unwrap()
+                        .flatten()
+                        .filter(|e| e.file_name().to_string_lossy().starts_with(&t.name.replace(' ', "_")))
+                        .count();
                     assert_eq!(n, 60, "{}: frames", t.name);
                     for k in 0..60 {
                         let _ = std::fs::remove_file(dir.join(format!("{}_{k:06}.{}", t.name.replace(' ', "_"), t.ext())));
@@ -1717,7 +1984,14 @@ mod tests {
                 std::fs::remove_file(&out).unwrap();
             }
             let line = |x: Option<String>| x.unwrap_or_else(|| "-".into());
-            table += &format!("| {} | {} | {} | {} | {} |\n", t.name, t.format(), line(t.video_line(&p.settings, true)), line(t.audio_line(&p.settings)), seen.join("; "));
+            table += &format!(
+                "| {} | {} | {} | {} | {} |\n",
+                t.name,
+                t.format(),
+                line(t.video_line(&p.settings, true)),
+                line(t.audio_line(&p.settings)),
+                seen.join("; ")
+            );
         }
 
         // Interlaced MPEG-2 (upper field first) at 29.97 from the 30p project: woven fields, conformed rate.
@@ -1728,14 +2002,27 @@ mod tests {
         assert_eq!(st, Status::Done);
         let j = probe(&out);
         let vs = stream(&j, "video").unwrap();
-        assert_eq!((vs["field_order"].as_str(), vs["r_frame_rate"].as_str(), vs["width"].as_u64()), (Some("tt"), Some("30000/1001"), Some(720)), "{j}");
+        assert_eq!(
+            (vs["field_order"].as_str(), vs["r_frame_rate"].as_str(), vs["width"].as_u64()),
+            (Some("tt"), Some("30000/1001"), Some(720)),
+            "{j}"
+        );
         let mut idet = crate::proc::ffmpeg();
         idet.args(["-hide_banner", "-i"]).arg(&out).args(["-vf", "idet", "-f", "null", "-"]);
         let said = String::from_utf8_lossy(&crate::proc::output(&mut idet).unwrap().stderr).into_owned();
         // ffmpeg reports idet twice (its first, empty report is from probing): the larger count.
-        let tff: u32 = said.lines().filter(|l| l.contains("Multi frame detection")).filter_map(|l| l.split("TFF:").nth(1)?.split_whitespace().next()?.parse().ok()).max().unwrap_or(0);
+        let tff: u32 = said
+            .lines()
+            .filter(|l| l.contains("Multi frame detection"))
+            .filter_map(|l| l.split("TFF:").nth(1)?.split_whitespace().next()?.parse().ok())
+            .max()
+            .unwrap_or(0);
         assert!(tff > 30, "the fields move (testsrc2 scrolls): {said}");
-        table += &format!("| (custom) MPEG-2 TS 720x480 29.97i | MPEG-2 Transport Stream | upper field first | AC-3 | {} {} fields, TFF frames by idet {tff} |\n", vs["codec_name"].as_str().unwrap(), vs["field_order"].as_str().unwrap());
+        table += &format!(
+            "| (custom) MPEG-2 TS 720x480 29.97i | MPEG-2 Transport Stream | upper field first | AC-3 | {} {} fields, TFF frames by idet {tff} |\n",
+            vs["codec_name"].as_str().unwrap(),
+            vs["field_order"].as_str().unwrap()
+        );
 
         // Rotation 90 with a project-size template renders portrait; Stretch off letterboxes into a fixed frame.
         let mut r = p.clone();
@@ -1769,7 +2056,15 @@ mod tests {
         assert_eq!(stream(&probe(&out), "video").unwrap()["pix_fmt"], "yuva444p12le", "ProRes 4444 decodes as 12-bit with alpha");
         let alpha_of = |k: i64| {
             let mut cmd = crate::proc::ffmpeg();
-            cmd.args(["-v", "error", "-i"]).arg(&out).args(["-vf", &format!("select=eq(n\\,{k}),format=rgba"), "-frames:v", "1", "-f", "rawvideo", "-"]);
+            cmd.args(["-v", "error", "-i"]).arg(&out).args([
+                "-vf",
+                &format!("select=eq(n\\,{k}),format=rgba"),
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-",
+            ]);
             let px = crate::proc::output(&mut cmd).unwrap().stdout;
             px[(120 * 320 + 160) * 4 + 3]
         };
@@ -1800,7 +2095,12 @@ mod tests {
             .replace("HDR output (an HDR timeline and HDR render) is R40b.", "An HDR timeline and HDR renders are R40b's (below the render table).");
         let (a, b) = ("<!-- render-table:start -->", "<!-- render-table:end -->");
         const FLOAT: &str = "\n**10-bit, HDR and float (R40b).** In a 32-bit floating point project (Project Properties › Video › Pixel format) 10-bit and wider sources decode at 16 bits and OpenEXR / float TIFF in float (values above 1.0 kept), frames compose in float and go to the encoder at 16 bits (OpenEXR: linear float), so the 10-bit templates (ProRes, DNxHR HQX / 444, CineForm, HEVC Main10, FFV1 10-bit) keep 10 bits; an 8-bit project renders as before. HDR10 (HEVC: Rec.2020, PQ, mastering display and content light level SEI; ProRes 4444 XQ: tagged) and HLG templates write the project's HDR view transform, or an SDR project with SDR white at 203 cd/m². ACES: the AP0 / AP1 color spaces and ACEScc / ACEScct are exact, the ACES SDR output transforms are a fitted curve; OpenColorIO itself is not available (C++ with no Rust port), so an exact OCIO transform is baked into a .cube LUT and chosen as the view transform.\n";
-        let body = format!("{a}\nGenerated by `render_templates_e2e` ({}), {} UTC: 2 s of a 320x240 30 fps, {} Hz project.\n\n{table}{FLOAT}{b}", ffmpeg_version(), utc(std::time::SystemTime::now()), p.settings.sample_rate);
+        let body = format!(
+            "{a}\nGenerated by `render_templates_e2e` ({}), {} UTC: 2 s of a 320x240 30 fps, {} Hz project.\n\n{table}{FLOAT}{b}",
+            ffmpeg_version(),
+            utc(std::time::SystemTime::now()),
+            p.settings.sample_rate
+        );
         let new = match (text.find(a), text.find(b)) {
             (Some(i), Some(k)) => format!("{}{body}{}", &text[..i], &text[k + b.len()..]),
             _ => format!("{text}{body}\n"),

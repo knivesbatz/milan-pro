@@ -94,7 +94,15 @@ impl FileDrop {
 
     /// R18b: Insert › Slideshow: import the pictures `paths` once probed and lay them out from `time` on video track
     /// `track` (the first one when None) as `show` says, as one undo step.
-    pub fn slideshow(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, track: Option<String>, time: f64, show: edit::Slideshow, pool: &[MediaItem]) {
+    pub fn slideshow(
+        &mut self,
+        ctx: &egui::Context,
+        paths: Vec<PathBuf>,
+        track: Option<String>,
+        time: f64,
+        show: edit::Slideshow,
+        pool: &[MediaItem],
+    ) {
         self.hover(ctx, &paths, pool);
         self.pending.push(Pending { paths, place: Some((track, time, edit::DropMode::AcrossTime)), slideshow: Some(show) });
     }
@@ -131,7 +139,8 @@ impl FileDrop {
         let before = project.clone();
         // R41: a folder stands for the clips its scan found (each under the clip's own path); R38: a still opened as
         // its sequence stands for the sequence item (its first file, which is not the still).
-        let key = |p: &PathBuf, r: &Result<MediaItem, String>| r.as_ref().map_or_else(|_| (p.clone(), false), |m| (m.path.clone(), m.sequence.is_some()));
+        let key =
+            |p: &PathBuf, r: &Result<MediaItem, String>| r.as_ref().map_or_else(|_| (p.clone(), false), |m| (m.path.clone(), m.sequence.is_some()));
         let results: Vec<((PathBuf, bool), Option<&Result<MediaItem, String>>)> = d
             .paths
             .iter()
@@ -140,7 +149,9 @@ impl FileDrop {
                 None => vec![(self.probed.get(p).map_or_else(|| (p.clone(), false), |r| key(p, r)), self.probed.get(p))],
             })
             .collect();
-        let find = |pool: &[MediaItem], (p, seq): &(PathBuf, bool)| pool.iter().position(|m| m.path == *p && m.subclip.is_none() && m.sequence.is_some() == *seq && !m.is_offline());
+        let find = |pool: &[MediaItem], (p, seq): &(PathBuf, bool)| {
+            pool.iter().position(|m| m.path == *p && m.subclip.is_none() && m.sequence.is_some() == *seq && !m.is_offline())
+        };
         let usable = |k: &(PathBuf, bool)| find(&project.media_pool, k).is_some();
         let errors: Vec<String> = results.iter().filter(|(k, _)| !usable(k)).filter_map(|(_, r)| (*r)?.as_ref().err().cloned()).collect();
         let new: Vec<MediaItem> = results.iter().filter(|(k, _)| !usable(k)).filter_map(|(_, r)| (*r)?.as_ref().ok().cloned()).collect();
@@ -195,7 +206,15 @@ mod tests {
     use crate::project::MediaType;
 
     fn probed(path: &str) -> (PathBuf, Result<MediaItem, String>) {
-        let m = MediaItem { id: path.into(), path: path.into(), name: path.into(), media_type: MediaType::Audio, duration: 4.0, sample_rate: Some(48_000), ..Default::default() };
+        let m = MediaItem {
+            id: path.into(),
+            path: path.into(),
+            name: path.into(),
+            media_type: MediaType::Audio,
+            duration: 4.0,
+            sample_rate: Some(48_000),
+            ..Default::default()
+        };
         (path.into(), Ok(m))
     }
 
@@ -232,7 +251,6 @@ mod tests {
         assert_eq!(p.clip(&first).map(|c| (c.media_id.clone(), c.takes.len())), Some((Some("b.wav".into()), 1)));
     }
 
-
     #[test]
     fn an_import_only_drop_reuses_the_probe_and_a_locked_track_is_reported() {
         let mut p = Project::new("t");
@@ -254,7 +272,13 @@ mod tests {
     #[test]
     fn an_offline_pool_item_is_probed_again() {
         let mut p = Project::new("t");
-        p.media_pool.push(MediaItem { id: "old".into(), path: "a.wav".into(), name: "a.wav".into(), media_type: MediaType::Video, ..Default::default() });
+        p.media_pool.push(MediaItem {
+            id: "old".into(),
+            path: "a.wav".into(),
+            name: "a.wav".into(),
+            media_type: MediaType::Video,
+            ..Default::default()
+        });
         let mut fd = FileDrop::new();
         fd.drop(vec!["a.wav".into()], Some((None, 0.0, edit::DropMode::AcrossTime)));
         assert!(fd.poll(&mut p, 5.0, false).is_none(), "waits for the probe");
@@ -271,9 +295,22 @@ mod tests {
     fn an_overlay_drop_makes_a_blended_track_in_one_undo_step() {
         use crate::overlays::{Index, Pack, blend_new_tracks};
         use crate::project::Composite;
-        let ix = Index { packs: vec![Pack { name: "Light Leaks".into(), path: r"C:\Lib\Light Leaks".into(), linked: false, blend: None }], ..Default::default() };
+        let ix = Index {
+            packs: vec![Pack { name: "Light Leaks".into(), path: r"C:\Lib\Light Leaks".into(), linked: false, blend: None }],
+            ..Default::default()
+        };
         let file = PathBuf::from(r"C:\Lib\Light Leaks\leak.mp4");
-        let m = MediaItem { id: "m".into(), path: file.clone(), name: "leak.mp4".into(), media_type: MediaType::Video, duration: 4.0, width: Some(1280), height: Some(720), frame_rate: Some(24.0), ..Default::default() };
+        let m = MediaItem {
+            id: "m".into(),
+            path: file.clone(),
+            name: "leak.mp4".into(),
+            media_type: MediaType::Video,
+            duration: 4.0,
+            width: Some(1280),
+            height: Some(720),
+            frame_rate: Some(24.0),
+            ..Default::default()
+        };
         let (mut p, mut h) = (Project::new("t"), crate::history::History::default());
         let v1 = p.timeline.video_tracks[0].id.clone();
         let mut fd = FileDrop::new();
@@ -286,7 +323,10 @@ mod tests {
         h.push(before);
         let r = p.find_clip(&placed.ids[0]).unwrap();
         assert!(r.is_video && p.timeline.video_tracks.len() == 2 && p.timeline.video_tracks[r.track_idx].id != v1);
-        assert_eq!((p.timeline.video_tracks[r.track_idx].composite, p.timeline.video_tracks[0].composite), (Composite::Screen, Composite::SourceAlpha));
+        assert_eq!(
+            (p.timeline.video_tracks[r.track_idx].composite, p.timeline.video_tracks[0].composite),
+            (Composite::Screen, Composite::SourceAlpha)
+        );
         assert_eq!(h.lens(), (1, 0));
         h.undo(&mut p);
         assert!(p.timeline.video_tracks.len() == 1 && p.media_pool.is_empty(), "one undo takes the track, its mode and the media");

@@ -16,7 +16,8 @@ pub const OFF: &str = "Off";
 /// The decoder paths tried, in the order Automatic prefers them when they measure alike.
 pub const HWACCELS: [&str; 3] = ["d3d11va", "cuda", "qsv"];
 /// The encoder families tried (the suffix of ffmpeg's encoder name) and their labels.
-pub const DEVICES: [(&str, &str); 4] = [("nvenc", "NVIDIA NVENC"), ("qsv", "Intel Quick Sync Video"), ("amf", "AMD AMF"), ("mf", "Windows Media Foundation")];
+pub const DEVICES: [(&str, &str); 4] =
+    [("nvenc", "NVIDIA NVENC"), ("qsv", "Intel Quick Sync Video"), ("amf", "AMD AMF"), ("mf", "Windows Media Foundation")];
 /// The codecs tested, as ffmpeg names them.
 pub const CODECS: [&str; 3] = ["h264", "hevc", "av1"];
 /// Frames in each test clip and encode (1920x1080 at 30 fps): long enough that the decoder's start-up (about 150 ms
@@ -102,7 +103,8 @@ struct State {
     round: u64,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { table: None, status: String::new(), decode_pref: String::new(), encode_pref: String::new(), round: 0 });
+static STATE: Mutex<State> =
+    Mutex::new(State { table: None, status: String::new(), decode_pref: String::new(), encode_pref: String::new(), round: 0 });
 
 fn lock() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -112,7 +114,13 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 
 /// The methods `ffmpeg -hwaccels` prints after its heading.
 pub fn parse_hwaccels(out: &str) -> Vec<String> {
-    out.lines().map(str::trim).skip_while(|l| !l.starts_with("Hardware acceleration methods")).skip(1).filter(|l| !l.is_empty() && !l.contains(' ')).map(String::from).collect()
+    out.lines()
+        .map(str::trim)
+        .skip_while(|l| !l.starts_with("Hardware acceleration methods"))
+        .skip(1)
+        .filter(|l| !l.is_empty() && !l.contains(' '))
+        .map(String::from)
+        .collect()
 }
 
 /// The hardware video encoders `ffmpeg -encoders` lists: a `V` flag column and a name `<codec>_<device>` for the
@@ -182,7 +190,9 @@ fn run_timed(cmd: &mut std::process::Command) -> (bool, f64, String) {
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     let lines = said.join().unwrap_or_default();
     // A hwaccel that could not start falls back to software with a warning: that is a failed test, not a pass.
-    let fell_back = lines.iter().any(|l| l.contains("Failed setup for format") || l.contains("hwaccel initialisation returned error") || l.contains("Failed to initialise"));
+    let fell_back = lines
+        .iter()
+        .any(|l| l.contains("Failed setup for format") || l.contains("hwaccel initialisation returned error") || l.contains("Failed to initialise"));
     let last = lines.last().cloned().unwrap_or_default();
     match status {
         Some(s) if s.success() && !fell_back => (true, ms, String::new()),
@@ -200,7 +210,19 @@ fn clip(dir: &Path, codec: &str) -> Option<PathBuf> {
     std::fs::create_dir_all(dir).ok()?;
     let partial = dir.join(format!("probe-{codec}.partial.mp4"));
     let mut cmd = crate::proc::ffmpeg();
-    cmd.args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("testsrc2=size=1920x1080:rate=30:duration={}", FRAMES as f64 / 30.0), "-pix_fmt", "yuv420p", "-c:v", software_for(codec)]);
+    cmd.args([
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("testsrc2=size=1920x1080:rate=30:duration={}", FRAMES as f64 / 30.0),
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        software_for(codec),
+    ]);
     match codec {
         "h264" | "hevc" => cmd.args(["-preset", "ultrafast", "-g", "15"]),
         _ => cmd.args(["-preset", "12"]),
@@ -236,7 +258,19 @@ fn decode_ms(clip: &Path, hwaccel: Option<&str>) -> (bool, f64, String) {
 /// One encode of `FRAMES` generated 1920x1080 frames with `encoder`.
 fn encode_test(encoder: &str) -> (bool, f64, String) {
     let mut cmd = crate::proc::ffmpeg();
-    cmd.args(["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=size=1920x1080:rate=30:duration={},format=yuv420p", FRAMES as f64 / 30.0), "-c:v", encoder, "-f", "null", "-"]);
+    cmd.args([
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("testsrc2=size=1920x1080:rate=30:duration={},format=yuv420p", FRAMES as f64 / 30.0),
+        "-c:v",
+        encoder,
+        "-f",
+        "null",
+        "-",
+    ]);
     run_timed(&mut cmd)
 }
 
@@ -245,14 +279,20 @@ fn ffmpeg_version() -> String {
     let mut cmd = crate::proc::ffmpeg();
     cmd.arg("-version");
     let out = crate::proc::output(&mut cmd).ok();
-    out.and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|l| l.split(" Copyright").next().unwrap_or(l).trim().to_string())).unwrap_or_else(|| "unknown".into())
+    out.and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|l| l.split(" Copyright").next().unwrap_or(l).trim().to_string()))
+        .unwrap_or_else(|| "unknown".into())
 }
 
 /// The graphics adapters and their drivers, as Vulkan reports them: a driver update means a new table.
 fn driver_key() -> String {
     std::panic::catch_unwind(|| {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
-        let mut v: Vec<String> = instance.enumerate_adapters(wgpu::Backends::VULKAN).iter().map(|a| a.get_info()).map(|i| format!("{} ({} {})", i.name, i.driver, i.driver_info)).collect();
+        let mut v: Vec<String> = instance
+            .enumerate_adapters(wgpu::Backends::VULKAN)
+            .iter()
+            .map(|a| a.get_info())
+            .map(|i| format!("{} ({} {})", i.name, i.driver, i.driver_info))
+            .collect();
         v.sort();
         v.dedup();
         v.join("; ")
@@ -263,7 +303,8 @@ fn driver_key() -> String {
 /// Build the table: what FFmpeg lists, then a timed test of every decoder path and encoder, with the clips in `dir`.
 /// `progress` is told what is being tested.
 pub fn probe(dir: &Path, mut progress: impl FnMut(&str)) -> Table {
-    let mut t = Table { ffmpeg: ffmpeg_version(), driver: driver_key(), built: crate::render::utc(std::time::SystemTime::now()), ..Default::default() };
+    let mut t =
+        Table { ffmpeg: ffmpeg_version(), driver: driver_key(), built: crate::render::utc(std::time::SystemTime::now()), ..Default::default() };
     let list = |flag: &str| {
         let mut cmd = crate::proc::ffmpeg();
         cmd.args(["-hide_banner", flag]);
@@ -453,7 +494,9 @@ pub fn encoder_ok(encoder: &str) -> bool {
 /// Preferences › Video: one line per test, for the page.
 pub fn summary() -> Vec<String> {
     let s = lock();
-    let Some(t) = &s.table else { return vec![if s.status.is_empty() { "Hardware acceleration has not been tested.".into() } else { s.status.clone() }] };
+    let Some(t) = &s.table else {
+        return vec![if s.status.is_empty() { "Hardware acceleration has not been tested.".into() } else { s.status.clone() }];
+    };
     let mut v = Vec::new();
     for h in HWACCELS {
         let rows: Vec<&Decode> = t.decode.iter().filter(|d| d.hwaccel == h).collect();
@@ -463,7 +506,16 @@ pub fn summary() -> Vec<String> {
             }
             continue;
         }
-        let parts: Vec<String> = rows.iter().map(|d| if d.ok { format!("{} {:.0} ms (software {:.0} ms)", codec_label(&d.codec), d.ms, d.software_ms) } else { format!("{} failed", codec_label(&d.codec)) }).collect();
+        let parts: Vec<String> = rows
+            .iter()
+            .map(|d| {
+                if d.ok {
+                    format!("{} {:.0} ms (software {:.0} ms)", codec_label(&d.codec), d.ms, d.software_ms)
+                } else {
+                    format!("{} failed", codec_label(&d.codec))
+                }
+            })
+            .collect();
         v.push(format!("{h}: {}", parts.join(", ")));
     }
     for (dev, label) in DEVICES {
@@ -471,7 +523,16 @@ pub fn summary() -> Vec<String> {
         if rows.is_empty() {
             continue;
         }
-        let parts: Vec<String> = rows.iter().map(|e| format!("{} {}", codec_label(e.encoder.split('_').next().unwrap_or("")), if e.ok { format!("{:.0} ms", e.ms) } else { "failed".into() })).collect();
+        let parts: Vec<String> = rows
+            .iter()
+            .map(|e| {
+                format!(
+                    "{} {}",
+                    codec_label(e.encoder.split('_').next().unwrap_or("")),
+                    if e.ok { format!("{:.0} ms", e.ms) } else { "failed".into() }
+                )
+            })
+            .collect();
         v.push(format!("{label}: {}", parts.join(", ")));
     }
     v.push(format!("Tested {} with {}; drivers: {}.", t.built, t.ffmpeg, if t.driver.is_empty() { "none" } else { t.driver.as_str() }));
@@ -507,7 +568,23 @@ pub(crate) mod tests {
     #[test]
     fn parses_hardware_encoders() {
         let v = parse_encoders(ENCODERS_OUT);
-        assert_eq!(v, ["av1_nvenc", "av1_qsv", "av1_amf", "av1_mf", "h264_amf", "h264_mf", "h264_nvenc", "h264_qsv", "hevc_amf", "hevc_mf", "hevc_nvenc", "hevc_qsv"]);
+        assert_eq!(
+            v,
+            [
+                "av1_nvenc",
+                "av1_qsv",
+                "av1_amf",
+                "av1_mf",
+                "h264_amf",
+                "h264_mf",
+                "h264_nvenc",
+                "h264_qsv",
+                "hevc_amf",
+                "hevc_mf",
+                "hevc_nvenc",
+                "hevc_qsv"
+            ]
+        );
         // Software, audio, vaapi (no Windows device) and mjpeg rows are not hardware video encoders of a tested family.
         for n in ["libx264", "aac_mf", "h264_vaapi", "mjpeg_qsv", "av1_d3d12va"] {
             assert!(!is_hardware_encoder(n), "{n}");
@@ -518,7 +595,14 @@ pub(crate) mod tests {
 
     /// A table as this machine's probe gives it (an AMD iGPU: d3d11va decodes, AMF and MF encode, nothing NVIDIA or Intel).
     pub(crate) fn amd_table() -> Table {
-        let dec = |h: &str, c: &str, ok: bool, ms: f64, sw: f64| Decode { hwaccel: h.into(), codec: c.into(), ok, ms, software_ms: sw, error: if ok { String::new() } else { "failed".into() } };
+        let dec = |h: &str, c: &str, ok: bool, ms: f64, sw: f64| Decode {
+            hwaccel: h.into(),
+            codec: c.into(),
+            ok,
+            ms,
+            software_ms: sw,
+            error: if ok { String::new() } else { "failed".into() },
+        };
         let enc = |e: &str, ok: bool| Encode { encoder: e.into(), ok, ms: 120.0, error: String::new() };
         Table {
             ffmpeg: "ffmpeg version 9.0.2".into(),
@@ -537,7 +621,20 @@ pub(crate) mod tests {
                 dec("qsv", "hevc", false, 30.0, 180.0),
                 dec("qsv", "av1", false, 30.0, 150.0),
             ],
-            encode: vec![enc("h264_nvenc", false), enc("hevc_nvenc", false), enc("av1_nvenc", false), enc("h264_qsv", false), enc("hevc_qsv", false), enc("av1_qsv", false), enc("h264_amf", true), enc("hevc_amf", true), enc("av1_amf", false), enc("h264_mf", true), enc("hevc_mf", true), enc("av1_mf", false)],
+            encode: vec![
+                enc("h264_nvenc", false),
+                enc("hevc_nvenc", false),
+                enc("av1_nvenc", false),
+                enc("h264_qsv", false),
+                enc("hevc_qsv", false),
+                enc("av1_qsv", false),
+                enc("h264_amf", true),
+                enc("hevc_amf", true),
+                enc("av1_amf", false),
+                enc("h264_mf", true),
+                enc("hevc_mf", true),
+                enc("av1_mf", false),
+            ],
         }
     }
 
@@ -611,7 +708,15 @@ pub(crate) mod tests {
         std::fs::write(dir.join("hw.json"), serde_json::to_string_pretty(&t).unwrap()).unwrap();
         println!("ffmpeg: {}\ndrivers: {}\nhwaccels: {:?}\nencoders built in: {:?}", t.ffmpeg, t.driver, t.hwaccels, t.encoders);
         for d in &t.decode {
-            println!("decode {} {}: {} {:.0} ms (software {:.0} ms) {}", d.hwaccel, d.codec, if d.ok { "ok" } else { "FAILED" }, d.ms, d.software_ms, d.error);
+            println!(
+                "decode {} {}: {} {:.0} ms (software {:.0} ms) {}",
+                d.hwaccel,
+                d.codec,
+                if d.ok { "ok" } else { "FAILED" },
+                d.ms,
+                d.software_ms,
+                d.error
+            );
             println!("BENCH hwdecode hwaccel={} codec={} ok={} ms={:.0} software_ms={:.0}", d.hwaccel, d.codec, d.ok, d.ms, d.software_ms);
         }
         for e in &t.encode {

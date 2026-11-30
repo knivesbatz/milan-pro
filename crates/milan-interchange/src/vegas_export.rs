@@ -105,7 +105,13 @@ pub fn export(p: &Project) -> (VegasExport, Vec<String>) {
                         notes.push(format!("{where_}: a generated-media take was left out"));
                         continue;
                     }
-                    ev.takes.push(VTake { path: tm.path.display().to_string(), offset: tk.in_point, reverse: false, name: tk.name.clone(), stream: 0 });
+                    ev.takes.push(VTake {
+                        path: tm.path.display().to_string(),
+                        offset: tk.in_point,
+                        reverse: false,
+                        name: tk.name.clone(),
+                        stream: 0,
+                    });
                 }
                 if video {
                     ev.pan_crop = c.pan_crop.keys.iter().map(|k| pan_key(k, (sw, sh))).collect();
@@ -115,8 +121,12 @@ pub fn export(p: &Project) -> (VegasExport, Vec<String>) {
                     ev.fx = c.fx.iter().filter_map(|f| fx_to_vegas(f, &format!("{where_}: event FX"), &mut notes)).collect();
                     for e in &c.envelopes {
                         match e.kind {
-                            EnvKind::Velocity => ev.envelopes.push(VEnvelope { kind: "Velocity".into(), neutral: 1.0, points: points(&e.points, |v| v as f64) }),
-                            EnvKind::Opacity if e.points.keys.len() > 1 => notes.push(format!("{where_}: an Opacity envelope with several points is exported as its first value")),
+                            EnvKind::Velocity => {
+                                ev.envelopes.push(VEnvelope { kind: "Velocity".into(), neutral: 1.0, points: points(&e.points, |v| v as f64) })
+                            }
+                            EnvKind::Opacity if e.points.keys.len() > 1 => {
+                                notes.push(format!("{where_}: an Opacity envelope with several points is exported as its first value"))
+                            }
                             _ => {}
                         }
                     }
@@ -275,7 +285,11 @@ fn pan_key(k: &Keyframe<PanCrop>, (sw, sh): (f64, f64)) -> VPanKey {
 
 /// `Fx.params` component keys (`Color.r`, `Center.x`) gathered back into one VEGAS parameter each, typed by their
 /// suffixes; a parameter with keyframes carries them.
-fn unflatten(params: &BTreeMap<String, Keyframes<f32>>, text: &BTreeMap<String, String>, kind_of: &dyn Fn(&str) -> Option<&'static str>) -> Vec<VParam> {
+fn unflatten(
+    params: &BTreeMap<String, Keyframes<f32>>,
+    text: &BTreeMap<String, String>,
+    kind_of: &dyn Fn(&str) -> Option<&'static str>,
+) -> Vec<VParam> {
     let mut groups: BTreeMap<String, Vec<(&str, &Keyframes<f32>)>> = BTreeMap::new();
     for (k, kf) in params {
         let (base, sfx) = match k.rsplit_once('.') {
@@ -286,7 +300,13 @@ fn unflatten(params: &BTreeMap<String, Keyframes<f32>>, text: &BTreeMap<String, 
     }
     let mut out = Vec::new();
     for (name, mut comps) in groups {
-        let order = |s: &str| ["", "r", "g", "b", "a"].iter().position(|x| *x == s).or_else(|| ["x", "y", "z"].iter().position(|x| *x == s).map(|i| i + 10)).unwrap_or(99);
+        let order = |s: &str| {
+            ["", "r", "g", "b", "a"]
+                .iter()
+                .position(|x| *x == s)
+                .or_else(|| ["x", "y", "z"].iter().position(|x| *x == s).map(|i| i + 10))
+                .unwrap_or(99)
+        };
         comps.sort_by_key(|c| order(c.0));
         let colour = comps.iter().any(|c| ["r", "g", "b", "a"].contains(&c.0));
         let kind = kind_of(&name).unwrap_or(match comps.len() {
@@ -309,7 +329,13 @@ fn unflatten(params: &BTreeMap<String, Keyframes<f32>>, text: &BTreeMap<String, 
         // Keys are per component in Milan; VEGAS keys hold the whole value, so each component's key times line up
         // by index (they do when the keys came from VEGAS or Milan's FX window, which keys all components at once).
         let keys = if n > 1 && !matches!(kind, "Boolean" | "Choice" | "Integer") {
-            (0..n).map(|i| VKey { t: comps[0].1.keys.get(i).map_or(0.0, |k| k.t), v: val(i), curve: curve_name(comps[0].1.keys.get(i).map_or(Curve::Linear, |k| k.curve)).into() }).collect()
+            (0..n)
+                .map(|i| VKey {
+                    t: comps[0].1.keys.get(i).map_or(0.0, |k| k.t),
+                    v: val(i),
+                    curve: curve_name(comps[0].1.keys.get(i).map_or(Curve::Linear, |k| k.curve)).into(),
+                })
+                .collect()
         } else {
             Vec::new()
         };
@@ -329,7 +355,13 @@ pub fn fx_to_vegas(fx: &Fx, at: &str, notes: &mut Vec<String>) -> Option<VFx> {
     if let Some(vid) = vegas_map::from_placeholder(&fx.plugin) {
         // A placeholder's Boolean / Choice parameters were stored as 0/1 and indexes; the importer sets them by the
         // parameter's own type.
-        return Some(VFx { id: format!("{{Svfx:{vid}}}"), name: String::new(), bypass: !fx.enabled, preset: String::new(), params: unflatten(&fx.params, &fx.text, &|_| None) });
+        return Some(VFx {
+            id: format!("{{Svfx:{vid}}}"),
+            name: String::new(),
+            bypass: !fx.enabled,
+            preset: String::new(),
+            params: unflatten(&fx.params, &fx.text, &|_| None),
+        });
     }
     let Some(m) = vegas_map::to_vegas(&fx.plugin) else {
         notes.push(format!("{at}: {display} has no VEGAS counterpart and was left out"));
@@ -398,7 +430,13 @@ pub fn fx_to_vegas(fx: &Fx, at: &str, notes: &mut Vec<String>) -> Option<VFx> {
             _ => return None,
         })
     };
-    Some(VFx { id: format!("{{Svfx:{}}}", m.vegas), name: display.to_string(), bypass: !fx.enabled, preset: String::new(), params: unflatten(&params, &text, &kind_of) })
+    Some(VFx {
+        id: format!("{{Svfx:{}}}", m.vegas),
+        name: display.to_string(),
+        bypass: !fx.enabled,
+        preset: String::new(),
+        params: unflatten(&params, &text, &kind_of),
+    })
 }
 
 /// Plain text as the RTF VEGAS's Titles & Text expects.
@@ -421,7 +459,15 @@ fn rtf(text: &str, font: &str) -> String {
 
 fn transition_to_vegas(t: &Transition, at: &str, notes: &mut Vec<String>) -> Option<VFx> {
     let params = t.params.iter().map(|(k, v)| (k.clone(), Keyframes { keys: vec![Keyframe { t: 0.0, v: *v, curve: Curve::Linear }] })).collect();
-    let fx = Fx { id: String::new(), plugin: t.plugin.clone(), enabled: true, params, text: BTreeMap::new(), auto: BTreeMap::new(), blob: BTreeMap::new() };
+    let fx = Fx {
+        id: String::new(),
+        plugin: t.plugin.clone(),
+        enabled: true,
+        params,
+        text: BTreeMap::new(),
+        auto: BTreeMap::new(),
+        blob: BTreeMap::new(),
+    };
     if !t.progress.is_empty() {
         notes.push(format!("{at}: the Transition Progress envelope is not exported"));
     }
@@ -456,24 +502,76 @@ pub(crate) mod tests {
     /// A project with one of everything the export carries.
     pub(crate) fn sample() -> Project {
         let mut p = Project::new("Round Trip");
-        p.settings = ProjectSettings { width: 1920, height: 1080, frame_rate: 25.0, sample_rate: 48000, field_order: FieldOrder::Upper, par: 1.2121, bit_depth: 24, ..Default::default() };
-        let item = |name: &str, t, w| MediaItem { id: name.into(), path: format!(r"C:\m\{name}").into(), name: name.into(), media_type: t, duration: 60.0, width: w, height: w.map(|_| 1080), sample_rate: Some(48000), audio_streams: 2, ..Default::default() };
+        p.settings = ProjectSettings {
+            width: 1920,
+            height: 1080,
+            frame_rate: 25.0,
+            sample_rate: 48000,
+            field_order: FieldOrder::Upper,
+            par: 1.2121,
+            bit_depth: 24,
+            ..Default::default()
+        };
+        let item = |name: &str, t, w| MediaItem {
+            id: name.into(),
+            path: format!(r"C:\m\{name}").into(),
+            name: name.into(),
+            media_type: t,
+            duration: 60.0,
+            width: w,
+            height: w.map(|_| 1080),
+            sample_rate: Some(48000),
+            audio_streams: 2,
+            ..Default::default()
+        };
         let solid = new_fx(find("milan.gen.solid").unwrap(), find("milan.gen.solid").unwrap().presets.iter().find(|p| p.name == "Red"));
-        let generated = MediaItem { id: "gen".into(), name: "Red".into(), media_type: MediaType::Image, duration: 2.0, generator: Some(solid), width: Some(1920), height: Some(1080), ..Default::default() };
-        p.media_pool = vec![item("a.mp4", MediaType::Video, Some(1920)), item("b.mp4", MediaType::Video, Some(1920)), item("t.wav", MediaType::Audio, None), generated];
+        let generated = MediaItem {
+            id: "gen".into(),
+            name: "Red".into(),
+            media_type: MediaType::Image,
+            duration: 2.0,
+            generator: Some(solid),
+            width: Some(1920),
+            height: Some(1080),
+            ..Default::default()
+        };
+        p.media_pool = vec![
+            item("a.mp4", MediaType::Video, Some(1920)),
+            item("b.mp4", MediaType::Video, Some(1920)),
+            item("t.wav", MediaType::Audio, None),
+            generated,
+        ];
         let tl = &mut p.timeline;
         let mut v = Track::new("Parent", TrackKind::Video);
         (v.volume, v.composite, v.muted) = (0.5, Composite::Screen, true);
         let mut blur = new_fx(find("milan.fx.gaussian_blur").unwrap(), None);
-        blur.params.insert("h_range".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.012, curve: Curve::Linear }, Keyframe { t: 2.0, v: 0.0, curve: Curve::Hold }] });
+        blur.params.insert(
+            "h_range".into(),
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.012, curve: Curve::Linear }, Keyframe { t: 2.0, v: 0.0, curve: Curve::Hold }] },
+        );
         blur.params.insert("v_range".into(), one(0.002));
-        let mut grain = Fx { plugin: "ofx:com.sonycreativesoftware:radialpixelate@1".into(), enabled: false, ..new_fx(find("milan.fx.invert").unwrap(), None) };
-        grain.params = BTreeMap::from([("Amount".to_string(), one(0.3)), ("Tint.r".into(), one(1.0)), ("Tint.g".into(), one(0.5)), ("Tint.b".into(), one(0.25)), ("Tint.a".into(), one(1.0))]);
+        let mut grain =
+            Fx { plugin: "ofx:com.sonycreativesoftware:radialpixelate@1".into(), enabled: false, ..new_fx(find("milan.fx.invert").unwrap(), None) };
+        grain.params = BTreeMap::from([
+            ("Amount".to_string(), one(0.3)),
+            ("Tint.r".into(), one(1.0)),
+            ("Tint.g".into(), one(0.5)),
+            ("Tint.b".into(), one(0.25)),
+            ("Tint.a".into(), one(1.0)),
+        ]);
         grain.text.insert("Label".into(), "grainy".into());
         v.fx = vec![blur, grain, new_fx(find("milan.fx.exposure").unwrap(), None)];
-        v.motion = Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion::default(), curve: Curve::Smooth }, Keyframe { t: 2.0, v: Motion { x: 0.1, y: 0.1, w: 0.5, h: 0.5, rot: -10.0, ..Default::default() }, curve: Curve::Linear }] };
+        v.motion = Keyframes {
+            keys: vec![
+                Keyframe { t: 0.0, v: Motion::default(), curve: Curve::Smooth },
+                Keyframe { t: 2.0, v: Motion { x: 0.1, y: 0.1, w: 0.5, h: 0.5, rot: -10.0, ..Default::default() }, curve: Curve::Linear },
+            ],
+        };
         v.parent_mode = Composite::Multiply;
-        v.envelopes.push(Envelope { kind: EnvKind::CompositeLevel, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 0.25, curve: Curve::Hold }] } });
+        v.envelopes.push(Envelope {
+            kind: EnvKind::CompositeLevel,
+            points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 2.0, v: 0.25, curve: Curve::Hold }] },
+        });
         let mut c = Clip::from_media(&p.media_pool[0], 1.0);
         (c.duration, c.in_point, c.rate, c.out_point) = (2.0, 3.5, 2.0, 7.5);
         (c.fade_in, c.fade_out, c.fade_in_curve, c.fade_out_curve) = (0.4, 0.2, Curve::Fast, Curve::Sharp);
@@ -482,10 +580,26 @@ pub(crate) mod tests {
         c.group = Some("g1".into());
         c.name = "Take A".into();
         c.takes.push(Take { media_id: "b.mp4".into(), in_point: 1.0, name: "B".into() });
-        c.pan_crop = Keyframes { keys: vec![Keyframe { t: 0.0, v: PanCrop { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Smooth }, Keyframe { t: 0.4, v: PanCrop { cx: 0.6, cy: 0.4, w: 0.3, h: 0.7, rot: 30.0 }, curve: Curve::Hold }] };
-        c.envelopes.push(Envelope { kind: EnvKind::Velocity, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 1.0, v: 0.0, curve: Curve::Hold }] } });
-        c.transition = Some(Transition { plugin: "milan.tr.push".into(), params: BTreeMap::from([("direction".to_string(), 1.0)]), progress: Keyframes::default() });
-        c.transition_out = Some(Transition { plugin: "milan.tr.fade_to_color".into(), params: BTreeMap::from([("additive".to_string(), 1.0), ("color.r".into(), 1.0), ("color.g".into(), 1.0), ("color.b".into(), 0.0)]), progress: Keyframes::default() });
+        c.pan_crop = Keyframes {
+            keys: vec![
+                Keyframe { t: 0.0, v: PanCrop { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Smooth },
+                Keyframe { t: 0.4, v: PanCrop { cx: 0.6, cy: 0.4, w: 0.3, h: 0.7, rot: 30.0 }, curve: Curve::Hold },
+            ],
+        };
+        c.envelopes.push(Envelope {
+            kind: EnvKind::Velocity,
+            points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Linear }, Keyframe { t: 1.0, v: 0.0, curve: Curve::Hold }] },
+        });
+        c.transition = Some(Transition {
+            plugin: "milan.tr.push".into(),
+            params: BTreeMap::from([("direction".to_string(), 1.0)]),
+            progress: Keyframes::default(),
+        });
+        c.transition_out = Some(Transition {
+            plugin: "milan.tr.fade_to_color".into(),
+            params: BTreeMap::from([("additive".to_string(), 1.0), ("color.r".into(), 1.0), ("color.g".into(), 1.0), ("color.b".into(), 0.0)]),
+            progress: Keyframes::default(),
+        });
         let mut crop = new_fx(find("milan.fx.crop").unwrap(), None);
         crop.params = BTreeMap::from([("left".to_string(), one(0.5)), ("top".into(), one(0.5))]);
         c.fx.push(crop);
@@ -499,8 +613,16 @@ pub(crate) mod tests {
         (a.volume, a.pan, a.solo) = (0.5, -0.25, true);
         a.fx = vec![new_fx(find("milan.afx.eq").unwrap(), None), Fx { enabled: false, ..new_fx(find("milan.afx.compressor").unwrap(), None) }];
         a.envelopes = vec![
-            Envelope { kind: EnvKind::Volume, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: -6.0, curve: Curve::Smooth }, Keyframe { t: 1.0, v: 6.0, curve: Curve::Linear }] } },
-            Envelope { kind: EnvKind::Mute, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Hold }, Keyframe { t: 1.0, v: 0.0, curve: Curve::Hold }] } },
+            Envelope {
+                kind: EnvKind::Volume,
+                points: Keyframes {
+                    keys: vec![Keyframe { t: 0.0, v: -6.0, curve: Curve::Smooth }, Keyframe { t: 1.0, v: 6.0, curve: Curve::Linear }],
+                },
+            },
+            Envelope {
+                kind: EnvKind::Mute,
+                points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 1.0, curve: Curve::Hold }, Keyframe { t: 1.0, v: 0.0, curve: Curve::Hold }] },
+            },
             Envelope { kind: EnvKind::Pan, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.5, curve: Curve::Linear }] } },
         ];
         let mut ac = Clip::from_media(&p.media_pool[2], 1.0);
@@ -547,10 +669,21 @@ pub(crate) mod tests {
         assert_eq!(v.envelopes, v0.envelopes);
         assert!(q.timeline.video_tracks[1].child && q.timeline.video_tracks[1].composite == Composite::Add);
         let (c, c0) = (&v.clips[0], &v0.clips[0]);
-        for (a, b) in [(c.position, c0.position), (c.duration, c0.duration), (c.in_point, c0.in_point), (c.rate, c0.rate), (c.out_point, c0.out_point), (c.fade_in, c0.fade_in), (c.fade_out, c0.fade_out)] {
+        for (a, b) in [
+            (c.position, c0.position),
+            (c.duration, c0.duration),
+            (c.in_point, c0.in_point),
+            (c.rate, c0.rate),
+            (c.out_point, c0.out_point),
+            (c.fade_in, c0.fade_in),
+            (c.fade_out, c0.fade_out),
+        ] {
             assert!(close(a, b), "{a} {b}");
         }
-        assert_eq!((c.fade_in_curve, c.fade_out_curve, c.opacity(), c.muted, c.locked, c.looping, c.stream), (Curve::Fast, Curve::Sharp, 0.5, true, true, false, 1));
+        assert_eq!(
+            (c.fade_in_curve, c.fade_out_curve, c.opacity(), c.muted, c.locked, c.looping, c.stream),
+            (Curve::Fast, Curve::Sharp, 0.5, true, true, false, 1)
+        );
         assert_eq!((c.name.as_str(), c.takes.len(), c.takes[0].in_point, c.takes[0].name.as_str()), ("Take A", 1, 1.0, "B"));
         assert_eq!(q.media_pool.iter().find(|m| Some(&m.id) == c.takes.first().map(|t| &t.media_id)).unwrap().path, PathBuf::from(r"C:\m\b.mp4"));
         // Pan/Crop keys come back (through VEGAS's corner form) within float precision.
@@ -561,7 +694,10 @@ pub(crate) mod tests {
                 assert!((a - b).abs() < 1e-4, "{:?} vs {:?}", k.v, k0.v);
             }
         }
-        assert_eq!(c.envelopes.iter().find(|e| e.kind == EnvKind::Velocity).unwrap().points, c0.envelopes.iter().find(|e| e.kind == EnvKind::Velocity).unwrap().points);
+        assert_eq!(
+            c.envelopes.iter().find(|e| e.kind == EnvKind::Velocity).unwrap().points,
+            c0.envelopes.iter().find(|e| e.kind == EnvKind::Velocity).unwrap().points
+        );
         assert_eq!(c.transition, c0.transition);
         // The yellow Flash-like Fade to Color goes out as VEGAS's Flash and comes back as Milan's own Flash (MVFX), its
         // colour as the tint.
@@ -576,11 +712,17 @@ pub(crate) mod tests {
         assert_eq!(c.group.is_some(), true);
         // The generated event.
         let g = q.media_pool.iter().find(|m| Some(&m.id) == v.clips[1].media_id.as_ref()).unwrap();
-        assert_eq!((g.name.as_str(), g.generator.as_ref().unwrap().plugin.as_str(), g.generator.as_ref().unwrap().params["color.r"].keys[0].v), ("Red", "milan.gen.solid", 1.0));
+        assert_eq!(
+            (g.name.as_str(), g.generator.as_ref().unwrap().plugin.as_str(), g.generator.as_ref().unwrap().params["color.r"].keys[0].v),
+            ("Red", "milan.gen.solid", 1.0)
+        );
         // Audio.
         let (a, a0) = (&q.timeline.audio_tracks[0], &p.timeline.audio_tracks[0]);
         assert_eq!((a.name.as_str(), a.solo, a.volume, a.pan), ("Music", true, 0.5, -0.25));
-        assert_eq!(a.fx.iter().map(|f| (f.plugin.as_str(), f.enabled)).collect::<Vec<_>>(), [("milan.afx.eq", true), ("milan.afx.compressor", false)]);
+        assert_eq!(
+            a.fx.iter().map(|f| (f.plugin.as_str(), f.enabled)).collect::<Vec<_>>(),
+            [("milan.afx.eq", true), ("milan.afx.compressor", false)]
+        );
         for (e, e0) in a.envelopes.iter().zip(&a0.envelopes) {
             assert_eq!(e.kind, e0.kind);
             for (k, k0) in e.points.keys.iter().zip(&e0.points.keys) {
@@ -621,7 +763,9 @@ pub(crate) mod tests {
         assert_eq!((push.id.as_str(), dir.kind.as_str(), dir.v.as_i64()), ("{Svfx:com.sonycreativesoftware:push}", "Choice", Some(3)));
         assert_eq!(e.tracks[2].fx[0].name, "VEGAS Track EQ");
         assert_eq!(e.project.field_order, "UpperFieldFirst");
-        assert!(rtf("Hi {x}\nthere", "Georgia").contains("\\fcharset0 Georgia;") && rtf("Hi {x}\nthere", "Georgia").contains("Hi \\{x\\}\\par\nthere"));
+        assert!(
+            rtf("Hi {x}\nthere", "Georgia").contains("\\fcharset0 Georgia;") && rtf("Hi {x}\nthere", "Georgia").contains("Hi \\{x\\}\\par\nthere")
+        );
         assert_eq!(rtf_plain(&rtf("Hi {x}\nthere é", "Georgia")).unwrap(), ("Hi {x}\nthere é".to_string(), Some("Georgia".to_string())));
     }
 }

@@ -396,7 +396,8 @@ fn run_ffmpeg(argv: impl FnOnce() -> Vec<String> + Send + 'static, feed: Option<
             std::thread::spawn(move || f(stdin));
         }
         let (mut out, err) = (child.stdout.take().expect("piped stdout"), child.stderr.take().expect("piped stderr"));
-        let last = std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).last().unwrap_or_default());
+        let last =
+            std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).last().unwrap_or_default());
         {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             if g.0 {
@@ -769,7 +770,15 @@ struct Line {
 /// `src` (frames `ch` wide) delayed by `d` frames through the line `key` (made when needed), in `scratch`; `src`
 /// itself when `d` is 0.
 #[allow(clippy::too_many_arguments)]
-fn delayed<'a>(lines: &mut HashMap<String, Line>, key: &str, d: usize, round: u64, src: &'a [f32], scratch: &'a mut Vec<f32>, ch: usize) -> &'a [f32] {
+fn delayed<'a>(
+    lines: &mut HashMap<String, Line>,
+    key: &str,
+    d: usize,
+    round: u64,
+    src: &'a [f32],
+    scratch: &'a mut Vec<f32>,
+    ch: usize,
+) -> &'a [f32] {
     if d == 0 {
         return src;
     }
@@ -792,7 +801,16 @@ fn delayed<'a>(lines: &mut HashMap<String, Line>, key: &str, d: usize, round: u6
 /// R10a: `fx` over every stereo pair of `buf` (frames `ch` wide) through the chains keyed `<id>#<pair>` (taken from
 /// `old`, put in `new`); a stereo buffer through the chain keyed `id`, as before.
 #[allow(clippy::too_many_arguments)]
-fn run_wide(old: &mut HashMap<String, Chain>, new: &mut HashMap<String, Chain>, id: &str, fx: &[crate::project::Fx], t: f64, buf: &mut [f32], ch: usize, scratch: &mut Vec<f32>) {
+fn run_wide(
+    old: &mut HashMap<String, Chain>,
+    new: &mut HashMap<String, Chain>,
+    id: &str,
+    fx: &[crate::project::Fx],
+    t: f64,
+    buf: &mut [f32],
+    ch: usize,
+    scratch: &mut Vec<f32>,
+) {
     if ch == 2 {
         let mut chain = old.remove(id).unwrap_or_default();
         chain.run(fx, t, buf);
@@ -831,7 +849,16 @@ fn balance(s: i8, p: f32) -> f32 {
 /// differ), each frame times `g(i)` and Balance 0 dB at pan `p(i)` by the destination channel's side (a stereo
 /// destination: channel 0 left, 1 right). Fed to `lv`.
 #[allow(clippy::too_many_arguments)]
-fn route(src: &[f32], sch: usize, dst: &mut [f32], dch: usize, conv: &mut Vec<f32>, g: impl Fn(usize) -> f32, p: impl Fn(usize) -> f32, lv: &mut Level) {
+fn route(
+    src: &[f32],
+    sch: usize,
+    dst: &mut [f32],
+    dch: usize,
+    conv: &mut Vec<f32>,
+    g: impl Fn(usize) -> f32,
+    p: impl Fn(usize) -> f32,
+    lv: &mut Level,
+) {
     let src: &[f32] = if sch == dch {
         src
     } else {
@@ -1078,7 +1105,16 @@ impl Mixer {
     /// in after another take of it on the track (`was`: a take switch heard late) crossfades from that take over the
     /// quickfade, so the switch does not click.
     #[allow(clippy::too_many_arguments)]
-    fn standby(&mut self, e: &crate::plan::AEvent, track: &str, (a, b, ps): (i64, i64, i64), was: Option<&(PathBuf, u32)>, fresh: bool, qf: f64, pcm: &mut [f32]) {
+    fn standby(
+        &mut self,
+        e: &crate::plan::AEvent,
+        track: &str,
+        (a, b, ps): (i64, i64, i64),
+        was: Option<&(PathBuf, u32)>,
+        fresh: bool,
+        qf: f64,
+        pcm: &mut [f32],
+    ) {
         let r = RATE as f64;
         let mut sb = std::mem::take(&mut self.sb);
         for src in &e.standby {
@@ -1182,7 +1218,8 @@ impl Mixer {
             self.bus_fx = HashMap::new();
         }
         // Chains of events, tracks and busses no longer playing are dropped with these.
-        let (mut ev_old, mut tr_old, mut bus_old) = (std::mem::take(&mut self.ev_fx), std::mem::take(&mut self.tr_fx), std::mem::take(&mut self.bus_fx));
+        let (mut ev_old, mut tr_old, mut bus_old) =
+            (std::mem::take(&mut self.ev_fx), std::mem::take(&mut self.tr_fx), std::mem::take(&mut self.bus_fx));
         let (mut tr_last, mut ev_last) = (std::mem::take(&mut self.tr_last), std::mem::take(&mut self.ev_last));
         let mut send_last = std::mem::take(&mut self.send_last);
         let heard_old = std::mem::take(&mut self.heard);
@@ -1622,7 +1659,16 @@ pub type Block = (i64, f64, Vec<f32>);
 /// within the channel's depth) and sent with its start frame, looping over `lp` (frames). It never ends by itself:
 /// past the content end it plays silence until the app stops it there, so an edit that extends the content is heard.
 /// A `rate` other than 1 at the start is a shuttle (`shuttle`), which reads `rate` again each block.
-pub fn run(slot: &Mutex<Arc<AudioPlan>>, mut mixer: Mixer, from: i64, lp: Option<(i64, i64)>, rate: &AtomicU64, tx: &SyncSender<Block>, quit: &AtomicBool, mut on_error: impl FnMut(String)) {
+pub fn run(
+    slot: &Mutex<Arc<AudioPlan>>,
+    mut mixer: Mixer,
+    from: i64,
+    lp: Option<(i64, i64)>,
+    rate: &AtomicU64,
+    tx: &SyncSender<Block>,
+    quit: &AtomicBool,
+    mut on_error: impl FnMut(String),
+) {
     if f64::from_bits(rate.load(Relaxed)) != 1.0 {
         return shuttle(slot, mixer, from, rate, tx, quit, on_error);
     }
@@ -1677,7 +1723,15 @@ pub fn run(slot: &Mutex<Arc<AudioPlan>>, mut mixer: Mixer, from: i64, lp: Option
 /// below 0 backwards), varispeed, so the pitch follows the speed as a tape's does (VEGAS's shuttle). Backwards, the
 /// timeline is mixed a chunk at a time before what was heard, each chunk's decoders opened afresh. Playback only: no
 /// loop, and it ends backwards at 0.
-fn shuttle(slot: &Mutex<Arc<AudioPlan>>, mut mixer: Mixer, from: i64, rate: &AtomicU64, tx: &SyncSender<Block>, quit: &AtomicBool, mut on_error: impl FnMut(String)) {
+fn shuttle(
+    slot: &Mutex<Arc<AudioPlan>>,
+    mut mixer: Mixer,
+    from: i64,
+    rate: &AtomicU64,
+    tx: &SyncSender<Block>,
+    quit: &AtomicBool,
+    mut on_error: impl FnMut(String),
+) {
     let mut rs = Resampler::new(slot.lock().unwrap().taps);
     // Mixed timeline frames lo .. lo + held.len() / 2.
     let (mut lo, mut held) = (from, Vec::<f32>::new());
@@ -2002,7 +2056,10 @@ pub(crate) mod tests {
     /// runs backwards; a freeze is silent; past the media without Loop it is silent.
     #[test]
     fn velocity_plays_audio_varispeed() {
-        let vel = |keys: &[(f64, f32, Curve)]| crate::project::Envelope { kind: EnvKind::Velocity, points: Keyframes { keys: keys.iter().map(|&(t, v, curve)| Keyframe { t, v, curve }).collect() } };
+        let vel = |keys: &[(f64, f32, Curve)]| crate::project::Envelope {
+            kind: EnvKind::Velocity,
+            points: Keyframes { keys: keys.iter().map(|&(t, v, curve)| Keyframe { t, v, curve }).collect() },
+        };
         let mut p = solo_track();
         let c = &mut p.timeline.audio_tracks[0].clips[0];
         c.duration = 1.0;
@@ -2291,7 +2348,9 @@ pub(crate) mod tests {
         // Each block's level over its second half (the detector settled).
         let levels = |p: &Project| {
             let mut m = ones();
-            (0..blocks).map(|b| mix(p, &mut m, (b * BLOCK) as i64, BLOCK)[BLOCK..].iter().map(|v| v.abs()).sum::<f32>() / BLOCK as f32).collect::<Vec<f32>>()
+            (0..blocks)
+                .map(|b| mix(p, &mut m, (b * BLOCK) as i64, BLOCK)[BLOCK..].iter().map(|v| v.abs()).sum::<f32>() / BLOCK as f32)
+                .collect::<Vec<f32>>()
         };
         let auto = levels(&p);
         assert!(auto.windows(2).all(|w| w[1] < w[0]), "the reduction grows: {auto:?}");
@@ -2381,7 +2440,10 @@ pub(crate) mod tests {
         p.timeline.audio.buses[0].pan = 1.0;
         assert!((mix(&p, &mut ones(), 0, 1)[0]).abs() < 1e-6, "panned hard right");
         p.timeline.audio.buses[0].pan = 0.0;
-        let env = crate::project::Envelope { kind: EnvKind::Volume, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: -6.0206, curve: Curve::Linear }] } };
+        let env = crate::project::Envelope {
+            kind: EnvKind::Volume,
+            points: Keyframes { keys: vec![Keyframe { t: 0.0, v: -6.0206, curve: Curve::Linear }] },
+        };
         p.timeline.audio.buses[0].envelopes.push(env);
         assert!(mix(&p, &mut ones(), 0, 2).iter().all(|v| (v - 0.25).abs() < 1e-4));
         p.timeline.audio.buses[0].muted = true;
@@ -2619,10 +2681,13 @@ pub(crate) mod tests {
     fn counted() -> (Mixer, Arc<AtomicUsize>) {
         let opens = Arc::new(AtomicUsize::new(0));
         let (n, mut open) = (opens.clone(), ones().open);
-        (Mixer::new(Box::new(move |s: &ASrc, at| {
-            n.fetch_add(1, Relaxed);
-            open(s, at)
-        })), opens)
+        (
+            Mixer::new(Box::new(move |s: &ASrc, at| {
+                n.fetch_add(1, Relaxed);
+                open(s, at)
+            })),
+            opens,
+        )
     }
 
     #[test]
@@ -2740,11 +2805,20 @@ pub(crate) mod tests {
 
     #[test]
     fn decoder_argv() {
-        let src = ASrc { path: r"C:\a b.wav".into(), pos: 5.0, dur: 4.0, in_point: 2.0, rate: 1.0, reverse: false, stream: 0, pitch: 0.0, nested: None, pair: None, ch: 2 };
-        assert_eq!(
-            args(&src, frame(1.0), None).join(" "),
-            r"-v error -ss 3.000000 -i C:\a b.wav -vn -map 0:a:0 -ac 2 -ar 48000 -f f32le -"
-        );
+        let src = ASrc {
+            path: r"C:\a b.wav".into(),
+            pos: 5.0,
+            dur: 4.0,
+            in_point: 2.0,
+            rate: 1.0,
+            reverse: false,
+            stream: 0,
+            pitch: 0.0,
+            nested: None,
+            pair: None,
+            ch: 2,
+        };
+        assert_eq!(args(&src, frame(1.0), None).join(" "), r"-v error -ss 3.000000 -i C:\a b.wav -vn -map 0:a:0 -ac 2 -ar 48000 -f f32le -");
         // Rate 2, reversed, 1 s in: the source span still to play is 2 .. 2 + 3 s x 2, read backwards at double speed.
         let a = args(&ASrc { rate: 2.0, reverse: true, ..src.clone() }, frame(1.0), None);
         assert_eq!(a[2..6], ["-ss", "2.000000", "-t", "6.000000"]);
@@ -2808,7 +2882,19 @@ pub(crate) mod tests {
             path
         };
         let mono = make("mono.wav", "aevalsrc=0.5:s=48000:d=1", &["-c:a", "pcm_s16le"]);
-        let src = |path: &Path, dur| ASrc { path: path.to_path_buf(), pos: 0.0, dur, in_point: 0.0, rate: 1.0, reverse: false, stream: 0, pitch: 0.0, nested: None, pair: None, ch: 2 };
+        let src = |path: &Path, dur| ASrc {
+            path: path.to_path_buf(),
+            pos: 0.0,
+            dur,
+            in_point: 0.0,
+            rate: 1.0,
+            reverse: false,
+            stream: 0,
+            pitch: 0.0,
+            nested: None,
+            pair: None,
+            ch: 2,
+        };
         let mut s = spawn(&src(&mono, 1.0), 0).unwrap();
         let mut out = vec![0.0; 2 * 4800];
         assert_eq!(s.read(&mut out, true, None), None);
@@ -2846,7 +2932,19 @@ pub(crate) mod tests {
         assert!(ok);
         let m = crate::media::probe_media(&path).unwrap();
         assert_eq!(m.audio_streams, 2);
-        let src = |stream| ASrc { path: path.clone(), pos: 0.0, dur: 1.0, in_point: 0.0, rate: 1.0, reverse: false, stream, pitch: 0.0, nested: None, pair: None, ch: 2 };
+        let src = |stream| ASrc {
+            path: path.clone(),
+            pos: 0.0,
+            dur: 1.0,
+            in_point: 0.0,
+            rate: 1.0,
+            reverse: false,
+            stream,
+            pitch: 0.0,
+            nested: None,
+            pair: None,
+            ch: 2,
+        };
         for (stream, want) in [(0, [0.2, 0.2]), (1, [0.6, 0.3])] {
             let mut s = spawn(&src(stream), 0).unwrap();
             let mut out = vec![0.0; 2 * 4800];
@@ -2876,7 +2974,19 @@ pub(crate) mod tests {
             .success();
         assert!(ok);
         for (pitch, want) in [(1200.0, 2000.0), (-1200.0, 500.0)] {
-            let src = ASrc { path: path.clone(), pos: 0.0, dur: 1.0, in_point: 0.0, rate: 1.0, reverse: false, stream: 0, pitch, nested: None, pair: None, ch: 2 };
+            let src = ASrc {
+                path: path.clone(),
+                pos: 0.0,
+                dur: 1.0,
+                in_point: 0.0,
+                rate: 1.0,
+                reverse: false,
+                stream: 0,
+                pitch,
+                nested: None,
+                pair: None,
+                ch: 2,
+            };
             let mut s = spawn(&src, 0).unwrap();
             let mut out = vec![0.0; 2 * 72_000];
             assert_eq!(s.read(&mut out, true, None), None);
@@ -2904,7 +3014,19 @@ pub(crate) mod tests {
             .unwrap()
             .success();
         assert!(ok);
-        let src = ASrc { path: path.clone(), pos: 0.0, dur: 1.0, in_point: 1.0, rate: 2.0, reverse: true, stream: 0, pitch: 0.0, nested: None, pair: None, ch: 2 };
+        let src = ASrc {
+            path: path.clone(),
+            pos: 0.0,
+            dur: 1.0,
+            in_point: 1.0,
+            rate: 2.0,
+            reverse: true,
+            stream: 0,
+            pitch: 0.0,
+            nested: None,
+            pair: None,
+            ch: 2,
+        };
         let mut s = spawn(&src, 0).unwrap();
         let mut out = vec![0.0; 2 * 48_000];
         assert_eq!(s.read(&mut out, true, None), None);
@@ -2940,8 +3062,18 @@ pub(crate) mod tests {
             let t0 = &mut tl.audio_tracks[0];
             (t0.out, t0.pan_type, t0.volume, t0.pan) = (Out::Bus(b.clone()), PanType::ConstantPower, 0.8, -0.4);
             crate::edit::set_send(t0, &a, 0.6, true);
-            t0.envelopes.push(Envelope { kind: EnvKind::Volume, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Linear }, Keyframe { t: 1.0, v: -12.0, curve: Curve::Linear }] } });
-            t0.envelopes.push(Envelope { kind: EnvKind::Pan, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: -1.0, curve: Curve::Linear }, Keyframe { t: 1.0, v: 1.0, curve: Curve::Linear }] } });
+            t0.envelopes.push(Envelope {
+                kind: EnvKind::Volume,
+                points: Keyframes {
+                    keys: vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Linear }, Keyframe { t: 1.0, v: -12.0, curve: Curve::Linear }],
+                },
+            });
+            t0.envelopes.push(Envelope {
+                kind: EnvKind::Pan,
+                points: Keyframes {
+                    keys: vec![Keyframe { t: 0.0, v: -1.0, curve: Curve::Linear }, Keyframe { t: 1.0, v: 1.0, curve: Curve::Linear }],
+                },
+            });
             let t1 = &mut tl.audio_tracks[1];
             (t1.pan_type, t1.invert) = (PanType::AddChannels, true);
             let c = &mut t1.clips[0];
@@ -2972,7 +3104,9 @@ pub(crate) mod tests {
             let total = frame(src.pos + src.dur) - frame(src.pos);
             let (tx, rx) = mpsc::sync_channel(1 << 16);
             let w = src.ch.max(2) as usize;
-            let pcm: Vec<f32> = (at..total).flat_map(|k| (0..w).map(move |c| (0.25 * (std::f64::consts::TAU * HZ[c] * k as f64 / RATE as f64).sin()) as f32)).collect();
+            let pcm: Vec<f32> = (at..total)
+                .flat_map(|k| (0..w).map(move |c| (0.25 * (std::f64::consts::TAU * HZ[c] * k as f64 / RATE as f64).sin()) as f32))
+                .collect();
             for c in pcm.chunks(600 * w) {
                 tx.send(c.to_vec()).unwrap();
             }

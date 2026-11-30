@@ -48,7 +48,8 @@ pub(super) fn refresh(old: &mut MediaItem, fresh: MediaItem) -> bool {
     if old.subclip.is_none() {
         old.duration = fresh.duration;
     }
-    (old.sample_rate, old.codec, old.audio_streams, old.video_streams, old.markers) = (fresh.sample_rate, fresh.codec, fresh.audio_streams, fresh.video_streams, fresh.markers);
+    (old.sample_rate, old.codec, old.audio_streams, old.video_streams, old.markers) =
+        (fresh.sample_rate, fresh.codec, fresh.audio_streams, fresh.video_streams, fresh.markers);
     serde_json::to_value(&before).ok() != serde_json::to_value(&*old).ok()
 }
 
@@ -98,7 +99,11 @@ impl MeridianApp {
                 if !w.files.iter().any(|f| f.0 == path) {
                     w.files.push((path.clone(), stamp(&path)));
                 }
-                self.message = Some(format!("{} is open in {}.", path.display(), editor.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned())));
+                self.message = Some(format!(
+                    "{} is open in {}.",
+                    path.display(),
+                    editor.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+                ));
             }
             Err(e) => self.message = Some(format!("Could not start the audio editor {}: {e}", editor.display())),
         }
@@ -118,7 +123,14 @@ impl MeridianApp {
                     // The sound changed even when the length did not: new peaks, and Normalize measures again.
                     for id in &ids {
                         self.waves.rebuild(Some(id));
-                        for c in self.project.timeline.audio_tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.media_id.as_deref() == Some(id.as_str())) {
+                        for c in self
+                            .project
+                            .timeline
+                            .audio_tracks
+                            .iter_mut()
+                            .flat_map(|t| &mut t.clips)
+                            .filter(|c| c.media_id.as_deref() == Some(id.as_str()))
+                        {
                             c.normalized = None;
                         }
                     }
@@ -175,7 +187,14 @@ mod tests {
         std::fs::remove_dir(&dir).unwrap();
 
         let mut old = MediaItem { id: "m".into(), name: "Take.wav".into(), duration: 4.0, sample_rate: Some(44_100), ..Default::default() };
-        let fresh = MediaItem { id: "new".into(), name: "x".into(), duration: 6.0, sample_rate: Some(48_000), markers: vec![(1.0, "Cue".into())], ..Default::default() };
+        let fresh = MediaItem {
+            id: "new".into(),
+            name: "x".into(),
+            duration: 6.0,
+            sample_rate: Some(48_000),
+            markers: vec![(1.0, "Cue".into())],
+            ..Default::default()
+        };
         assert!(refresh(&mut old, fresh.clone()));
         assert_eq!((old.id.as_str(), old.name.as_str(), old.duration, old.sample_rate, old.markers.len()), ("m", "Take.wav", 6.0, Some(48_000), 1));
         assert!(!refresh(&mut old, fresh.clone()), "nothing new");

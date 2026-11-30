@@ -73,7 +73,12 @@ fn ids(p: &mut Project, out: &mut Vec<String>) {
             let before = c.takes.len();
             c.takes.retain(|k| media.contains(&k.media_id));
             if c.takes.len() != before {
-                out.push(format!("Event '{}' on {}: {} take(s) referred to media not in the project and were removed", c.name, t.name, before - c.takes.len()));
+                out.push(format!(
+                    "Event '{}' on {}: {} take(s) referred to media not in the project and were removed",
+                    c.name,
+                    t.name,
+                    before - c.takes.len()
+                ));
             }
         }
     }
@@ -143,7 +148,12 @@ fn takes(p: &mut Project, out: &mut Vec<String>) {
             let before = c.takes.len();
             c.takes.retain(|k| seen.insert((k.media_id.clone(), k.in_point.to_bits())));
             if c.takes.len() != before {
-                out.push(format!("Event '{}' on {}: {} take(s) duplicated another take or the active media and were removed", c.name, t.name, before - c.takes.len()));
+                out.push(format!(
+                    "Event '{}' on {}: {} take(s) duplicated another take or the active media and were removed",
+                    c.name,
+                    t.name,
+                    before - c.takes.len()
+                ));
             }
             if c.take_no as usize > c.takes.len() {
                 c.take_no = 0;

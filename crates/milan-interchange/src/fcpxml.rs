@@ -110,7 +110,11 @@ fn items<'a>(t: Option<&'a CutTrack>, from: f64, to: f64, fps: f64, notes: &mut 
                 (ends[i - 1], starts[i]) = (mid, mid);
                 trans[i] = Some((s, e - s));
             } else {
-                notes.push(format!("{}: the event at {:.3} s overlaps more than one event; it is cut at its start", t.map_or("", |t| t.name.as_str()), clips[i].start));
+                notes.push(format!(
+                    "{}: the event at {:.3} s overlaps more than one event; it is cut at its start",
+                    t.map_or("", |t| t.name.as_str()),
+                    clips[i].start
+                ));
                 ends[i - 1] = s;
             }
         }
@@ -144,7 +148,10 @@ pub fn write(cut: &Cut) -> (String, Vec<String>) {
     x.open("fcpxml", &[("version", "1.10")]);
     x.open("resources", &[]);
     let fd = format!("{den}/{num}s");
-    x.empty("format", &[("id", "r1"), ("name", &format_name(w, h, fps)), ("frameDuration", &fd), ("width", &w.to_string()), ("height", &h.to_string())]);
+    x.empty(
+        "format",
+        &[("id", "r1"), ("name", &format_name(w, h, fps)), ("frameDuration", &fd), ("width", &w.to_string()), ("height", &h.to_string())],
+    );
     let mut assets: HashMap<String, String> = HashMap::new(); // path (or #name) → id
     let mut n = 1;
     for c in cut.tracks.iter().flat_map(|t| &t.clips) {
@@ -158,7 +165,8 @@ pub fn write(cut: &Cut) -> (String, Vec<String>) {
         let dur = t(c.media.duration.max(c.src_out()));
         let (start, uid) = (t(c.media.timecode), uid(&key));
         let rate = if c.media.sample_rate > 0 { c.media.sample_rate } else { cut.sample_rate.max(1) }.to_string();
-        let mut attrs = vec![("id", id.as_str()), ("name", name.as_str()), ("uid", uid.as_str()), ("start", start.as_str()), ("duration", dur.as_str())];
+        let mut attrs =
+            vec![("id", id.as_str()), ("name", name.as_str()), ("uid", uid.as_str()), ("start", start.as_str()), ("duration", dur.as_str())];
         let (hv, ha) = (c.media.has_video || c.media.has_video == c.media.has_audio, c.media.has_audio || c.media.has_video == c.media.has_audio);
         if hv {
             attrs.extend([("hasVideo", "1"), ("format", "r1")]);
@@ -184,7 +192,17 @@ pub fn write(cut: &Cut) -> (String, Vec<String>) {
     x.open("event", &[("name", name)]);
     x.open("project", &[("name", name)]);
     let rate_label = format!("{}k", (cut.sample_rate.max(1) as f64 / 1000.0).round() as u32);
-    x.open("sequence", &[("format", "r1"), ("duration", &t(total)), ("tcStart", &t(cut.start_tc)), ("tcFormat", if is_drop(fps) { "DF" } else { "NDF" }), ("audioLayout", "stereo"), ("audioRate", &rate_label)]);
+    x.open(
+        "sequence",
+        &[
+            ("format", "r1"),
+            ("duration", &t(total)),
+            ("tcStart", &t(cut.start_tc)),
+            ("tcFormat", if is_drop(fps) { "DF" } else { "NDF" }),
+            ("audioLayout", "stereo"),
+            ("audioRate", &rate_label),
+        ],
+    );
     // The spine is the bottom video track; the others are connected storylines on lanes 1, 2, ...; audio on -1, -2, ...
     let video: Vec<&CutTrack> = cut.tracks.iter().filter(|t| t.video).collect();
     let audio: Vec<&CutTrack> = cut.tracks.iter().filter(|t| !t.video).collect();
@@ -193,7 +211,12 @@ pub fn write(cut: &Cut) -> (String, Vec<String>) {
     let mut lanes: Vec<(i32, &CutTrack)> = video.iter().rev().skip(1).enumerate().map(|(i, t)| (i as i32 + 1, *t)).collect();
     lanes.extend(audio.iter().enumerate().map(|(i, t)| (-(i as i32) - 1, *t)));
     // Markers go on the spine element that covers them.
-    let covering = |at: f64| spine.iter().position(|it| !matches!(it, Item::Transition { .. }) && it.offset() <= at + 1e-9 && at < it.end() - 1e-9).or_else(|| spine.iter().rposition(|it| !matches!(it, Item::Transition { .. })));
+    let covering = |at: f64| {
+        spine
+            .iter()
+            .position(|it| !matches!(it, Item::Transition { .. }) && it.offset() <= at + 1e-9 && at < it.end() - 1e-9)
+            .or_else(|| spine.iter().rposition(|it| !matches!(it, Item::Transition { .. })))
+    };
     let mut markers_on: HashMap<usize, Vec<&CutMarker>> = HashMap::new();
     for m in &cut.markers {
         if let Some(i) = covering(m.at) {
@@ -204,7 +227,18 @@ pub fn write(cut: &Cut) -> (String, Vec<String>) {
     let video_spine = spine_track.is_some_and(|t| t.video);
     for (i, it) in spine.iter().enumerate() {
         let anchored = if i == spine.iter().position(|it| !matches!(it, Item::Transition { .. })).unwrap_or(0) { lanes.as_slice() } else { &[] };
-        write_item(&mut x, it, fps, &assets, &dissolve, video_spine, anchored, markers_on.get(&i).map(Vec::as_slice).unwrap_or(&[]), total, &mut notes);
+        write_item(
+            &mut x,
+            it,
+            fps,
+            &assets,
+            &dissolve,
+            video_spine,
+            anchored,
+            markers_on.get(&i).map(Vec::as_slice).unwrap_or(&[]),
+            total,
+            &mut notes,
+        );
     }
     x.close("spine");
     x.close("sequence");
@@ -216,7 +250,18 @@ pub fn write(cut: &Cut) -> (String, Vec<String>) {
 }
 
 /// One storyline element; `anchored` tracks hang off it as connected storylines.
-fn write_item(x: &mut Xml, it: &Item, fps: f64, assets: &HashMap<String, String>, dissolve: &str, video: bool, anchored: &[(i32, &CutTrack)], markers: &[&CutMarker], total: f64, notes: &mut Vec<String>) {
+fn write_item(
+    x: &mut Xml,
+    it: &Item,
+    fps: f64,
+    assets: &HashMap<String, String>,
+    dissolve: &str,
+    video: bool,
+    anchored: &[(i32, &CutTrack)],
+    markers: &[&CutMarker],
+    total: f64,
+    notes: &mut Vec<String>,
+) {
     let t = |s: f64| ts(s, fps);
     let frame = 1.0 / crate::project::exact_fps(fps);
     let mut inner = |x: &mut Xml, it: &Item| {
@@ -257,7 +302,14 @@ fn write_item(x: &mut Xml, it: &Item, fps: f64, assets: &HashMap<String, String>
             let id = assets.get(&key).cloned().unwrap_or_default();
             let (off, start, dur) = (t(*offset), t(*src), t(*duration));
             let name = if c.name.is_empty() { "Clip" } else { &c.name };
-            let mut attrs = vec![("ref", id.as_str()), ("offset", off.as_str()), ("name", name), ("start", start.as_str()), ("duration", dur.as_str()), ("tcFormat", if is_drop(fps) { "DF" } else { "NDF" })];
+            let mut attrs = vec![
+                ("ref", id.as_str()),
+                ("offset", off.as_str()),
+                ("name", name),
+                ("start", start.as_str()),
+                ("duration", dur.as_str()),
+                ("tcFormat", if is_drop(fps) { "DF" } else { "NDF" }),
+            ];
             if c.muted {
                 attrs.push(("enabled", "0"));
             }
@@ -400,10 +452,15 @@ impl Rd {
                     let (asset_id, src_shift) = match el.name.as_str() {
                         "asset-clip" => (el.attr("ref").map(str::to_string), 0.0),
                         "clip" | "sync-clip" => {
-                            let media = el.children.iter().find(|c| (c.name == "video" || c.name == "audio") && c.attr("ref").is_some()).or_else(|| el.find("asset-clip"));
+                            let media = el
+                                .children
+                                .iter()
+                                .find(|c| (c.name == "video" || c.name == "audio") && c.attr("ref").is_some())
+                                .or_else(|| el.find("asset-clip"));
                             match media {
                                 Some(m) => {
-                                    let (mo, ms) = (m.attr("offset").and_then(parse_time).unwrap_or(0.0), m.attr("start").and_then(parse_time).unwrap_or(0.0));
+                                    let (mo, ms) =
+                                        (m.attr("offset").and_then(parse_time).unwrap_or(0.0), m.attr("start").and_then(parse_time).unwrap_or(0.0));
                                     (m.attr("ref").map(str::to_string), ms - mo)
                                 }
                                 None => (None, 0.0),
@@ -417,7 +474,8 @@ impl Rd {
                     let asset = asset_id.as_deref().and_then(|id| self.assets.get(id));
                     let enable = el.attr("srcEnable").unwrap_or("all");
                     let (has_video, has_audio) = asset.map_or((true, false), |a| (a.has_video, a.has_audio));
-                    let mut c = CutClip { start: at, end: at + dur, name: name.clone(), muted: el.attr("enabled") == Some("0"), ..Default::default() };
+                    let mut c =
+                        CutClip { start: at, end: at + dur, name: name.clone(), muted: el.attr("enabled") == Some("0"), ..Default::default() };
                     if let Some(a) = asset {
                         c.path = a.path.clone();
                         if c.name.is_empty() {
@@ -433,7 +491,8 @@ impl Rd {
                     }
                     // Speed: a linear time map.
                     if let Some(tm) = el.child("timeMap") {
-                        let pts: Vec<(f64, f64)> = tm.children_named("timept").filter_map(|p| Some((parse_time(p.attr("time")?)?, parse_time(p.attr("value")?)?))).collect();
+                        let pts: Vec<(f64, f64)> =
+                            tm.children_named("timept").filter_map(|p| Some((parse_time(p.attr("time")?)?, parse_time(p.attr("value")?)?))).collect();
                         if let (Some(a), Some(b)) = (pts.first(), pts.last()) {
                             if b.0 > a.0 {
                                 let slope = (b.1 - a.1) / (b.0 - a.0);
@@ -451,7 +510,10 @@ impl Rd {
                     if let Some(ab) = el.child("adjust-blend") {
                         c.opacity = ab.attr("amount").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0).clamp(0.0, 1.0);
                         if let Some(keys) = ab.find("keyframeAnimation") {
-                            let ks: Vec<(f64, f32)> = keys.children_named("keyframe").filter_map(|k| Some((parse_time(k.attr("time")?)?, k.attr("value")?.parse().ok()?))).collect();
+                            let ks: Vec<(f64, f32)> = keys
+                                .children_named("keyframe")
+                                .filter_map(|k| Some((parse_time(k.attr("time")?)?, k.attr("value")?.parse().ok()?)))
+                                .collect();
                             if ks.len() >= 2 && ks[0].1 == 0.0 {
                                 c.fade_in = (ks[1].0 - ks[0].0).max(0.0);
                             }
@@ -473,7 +535,11 @@ impl Rd {
                         }
                     }
                     for f in el.children.iter().filter(|c| c.name == "filter-video" || c.name == "filter-audio") {
-                        self.warnings.push(format!("The event {} at {at:.3} s: the {} effect is not available in Milan Pro and was left out", c.name, f.attr("name").unwrap_or("?")));
+                        self.warnings.push(format!(
+                            "The event {} at {at:.3} s: the {} effect is not available in Milan Pro and was left out",
+                            c.name,
+                            f.attr("name").unwrap_or("?")
+                        ));
                     }
                     // Markers and anchored items live in the clip's local time.
                     self.items_in(el, at - start, el_lane);
@@ -513,7 +579,11 @@ impl Rd {
                     }
                 }
                 "title" | "video" | "generator" if storyline || el.attr("lane").is_some() => {
-                    self.warnings.push(format!("The {} {} at {at:.3} s is not available in Milan Pro and was left out", el.name, el.attr("name").unwrap_or("")));
+                    self.warnings.push(format!(
+                        "The {} {} at {at:.3} s is not available in Milan Pro and was left out",
+                        el.name,
+                        el.attr("name").unwrap_or("")
+                    ));
                     if let Some((to, td)) = pending.take() {
                         if let Some(prev) = self.lanes.get_mut(&el_lane).and_then(|t| t.clips.last_mut()) {
                             prev.end = prev.end.max(to + td);
@@ -561,7 +631,10 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
     if let Some(res) = root.child("resources") {
         for f in res.children_named("format") {
             let fd = f.attr("frameDuration").and_then(parse_time).filter(|d| *d > 0.0).map_or(0.0, |d| ((1.0 / d) * 1000.0).round() / 1000.0);
-            formats.0.insert(f.attr("id").unwrap_or("").to_string(), (fd, f.attr("width").and_then(|v| v.parse().ok()).unwrap_or(0), f.attr("height").and_then(|v| v.parse().ok()).unwrap_or(0)));
+            formats.0.insert(
+                f.attr("id").unwrap_or("").to_string(),
+                (fd, f.attr("width").and_then(|v| v.parse().ok()).unwrap_or(0), f.attr("height").and_then(|v| v.parse().ok()).unwrap_or(0)),
+            );
         }
         for a in res.children_named("asset") {
             let src = a.child("media-rep").and_then(|m| m.attr("src")).or_else(|| a.attr("src")).unwrap_or("");
@@ -588,7 +661,11 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
     let (fps, w, h) = formats.of(seq.attr("format")).filter(|f| f.0 > 0.0).unwrap_or((29.97, 0, 0));
     rd.frame = 1.0 / fps;
     let tc_start = seq.attr("tcStart").and_then(parse_time).unwrap_or(0.0);
-    let sample_rate = seq.attr("audioRate").map(|r| r.trim_end_matches('k')).and_then(|r| r.parse::<f64>().ok()).map_or(0, |k| if k < 1000.0 { (k * 1000.0).round() as u32 } else { k as u32 });
+    let sample_rate = seq
+        .attr("audioRate")
+        .map(|r| r.trim_end_matches('k'))
+        .and_then(|r| r.parse::<f64>().ok())
+        .map_or(0, |k| if k < 1000.0 { (k * 1000.0).round() as u32 } else { k as u32 });
     let spine = seq.child("spine").ok_or_else(|| anyhow::anyhow!("the sequence has no <spine>"))?;
     rd.walk(spine, -tc_start, 0, true);
     let mut cut = Cut { name: project_name.to_string(), fps, width: w, height: h, sample_rate, start_tc: tc_start, ..Default::default() };
@@ -639,7 +716,15 @@ mod tests {
         let (cut, _) = from_project(&p, "FCPXML");
         let (text, notes) = write(&cut);
         assert!(notes.is_empty(), "{notes:?}");
-        assert!(text.contains("<fcpxml version=\"1.10\">") && text.contains("frameDuration=\"1/25s\"") && text.contains("<transition ") && text.contains("<timeMap>") && text.contains("lane=\"1\"") && text.contains("lane=\"-1\""), "{text}");
+        assert!(
+            text.contains("<fcpxml version=\"1.10\">")
+                && text.contains("frameDuration=\"1/25s\"")
+                && text.contains("<transition ")
+                && text.contains("<timeMap>")
+                && text.contains("lane=\"1\"")
+                && text.contains("lane=\"-1\""),
+            "{text}"
+        );
         let (back, w) = read(&text, None).unwrap();
         assert!(w.is_empty(), "{w:?}\n{text}");
         assert_eq!((back.fps, back.width, back.height, back.sample_rate), (25.0, 1280, 720, 48000));
@@ -647,7 +732,10 @@ mod tests {
         for (t, t0) in back.tracks.iter().zip(&cut.tracks) {
             assert_eq!(t.clips.len(), t0.clips.len(), "{}", t0.name);
             for (c, c0) in t.clips.iter().zip(&t0.clips) {
-                assert!((c.start - c0.start).abs() < 1e-6 && (c.end - c0.end).abs() < 1e-6 && (c.src_in - c0.src_in).abs() < 1e-6, "{c:?}\nvs {c0:?}\n{text}");
+                assert!(
+                    (c.start - c0.start).abs() < 1e-6 && (c.end - c0.end).abs() < 1e-6 && (c.src_in - c0.src_in).abs() < 1e-6,
+                    "{c:?}\nvs {c0:?}\n{text}"
+                );
                 assert!((c.rate - c0.rate).abs() < 1e-6 && c.reverse == c0.reverse && c.path == c0.path, "{c:?}");
                 assert_eq!(c.transition.as_ref().map(|t| t.duration), c0.transition.as_ref().map(|t| t.duration), "{c:?}");
                 assert!((c.fade_in - c0.fade_in).abs() < 1e-6 && (c.fade_out - c0.fade_out).abs() < 1e-6, "{c:?}");
@@ -669,7 +757,10 @@ mod tests {
         assert_eq!(spine.clips.len(), 2, "{:#?}", spine.clips);
         let f = crate::project::exact_fps(29.97);
         let a = &spine.clips[0];
-        assert!(a.path.ends_with("A001.mov") && (a.start - 0.0).abs() < 1e-9 && (a.end - 150.0 / f).abs() < 1e-6 && (a.src_in - 30.0 / f).abs() < 1e-6, "{a:?}");
+        assert!(
+            a.path.ends_with("A001.mov") && (a.start - 0.0).abs() < 1e-9 && (a.end - 150.0 / f).abs() < 1e-6 && (a.src_in - 30.0 / f).abs() < 1e-6,
+            "{a:?}"
+        );
         let b = &spine.clips[1];
         assert!((b.start - 120.0 / f).abs() < 1e-6 && b.transition.as_ref().is_some_and(|t| (t.duration - 30.0 / f).abs() < 1e-6), "{b:?}");
         assert!((b.rate - 2.0).abs() < 1e-6 && (b.opacity - 0.75).abs() < 1e-6, "{b:?}");

@@ -71,7 +71,13 @@ impl MeridianApp {
                         self.message = Some(format!("Relinked {} media file(s).", found.len()));
                     }
                     // Items never probed (a VEGAS import's missing files) are probed now, filled in place.
-                    let probe: Vec<_> = self.project.media_pool.iter().filter(|m| m.is_offline() && m.unsupported.is_none() && m.path.exists()).map(|m| m.path.clone()).collect();
+                    let probe: Vec<_> = self
+                        .project
+                        .media_pool
+                        .iter()
+                        .filter(|m| m.is_offline() && m.unsupported.is_none() && m.path.exists())
+                        .map(|m| m.path.clone())
+                        .collect();
                     if !probe.is_empty() {
                         self.import_new(ctx, probe);
                     }

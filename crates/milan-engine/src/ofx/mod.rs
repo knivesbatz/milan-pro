@@ -141,7 +141,10 @@ pub fn unsupported(d: &PluginDesc) -> Option<String> {
         return Some(format!("it is a {has} effect: Milan Pro runs Filter, General, Transition and Generator effects"));
     }
     if Depth::pick(&d.depths).is_none() {
-        return Some(format!("it takes only {} pixels: Milan Pro gives 8-bit, 16-bit, half or 32-bit float", if d.depths.is_empty() { "no".into() } else { d.depths.join(", ") }));
+        return Some(format!(
+            "it takes only {} pixels: Milan Pro gives 8-bit, 16-bit, half or 32-bit float",
+            if d.depths.is_empty() { "no".into() } else { d.depths.join(", ") }
+        ));
     }
     None
 }
@@ -160,7 +163,15 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
         let file = b.path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
         let aex = scan::kind_of(&b.path) == "aex";
         for (i, e) in &b.errors {
-            r.entries.push(Entry { id: String::new(), name: i.map_or_else(|| file.clone(), |i| format!("{file} #{i}")), group: String::new(), version: String::new(), kind: if aex { super::aex::KIND } else { "OFX" }, binary: b.path.clone(), status: Status::Failed(e.clone()) });
+            r.entries.push(Entry {
+                id: String::new(),
+                name: i.map_or_else(|| file.clone(), |i| format!("{file} #{i}")),
+                group: String::new(),
+                version: String::new(),
+                kind: if aex { super::aex::KIND } else { "OFX" },
+                binary: b.path.clone(),
+                status: Status::Failed(e.clone()),
+            });
         }
         for d in &b.plugins {
             let id = id_of(d);
@@ -197,7 +208,15 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
                 PluginKind::Generator => "OFX Generator",
                 _ => "OFX",
             };
-            r.entries.push(Entry { id, name, group: d.group.clone(), version: format!("{}.{}", d.major, d.minor), kind, binary: b.path.clone(), status });
+            r.entries.push(Entry {
+                id,
+                name,
+                group: d.group.clone(),
+                version: format!("{}.{}", d.major, d.minor),
+                kind,
+                binary: b.path.clone(),
+                status,
+            });
         }
     }
     install(r);
@@ -211,7 +230,10 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
 fn install(r: Registry) {
     *REG.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(r);
     let by_id = reg().usable.iter().filter(|(id, _)| is_hosted(id)).map(|(id, p)| (id.clone(), p.info)).collect();
-    crate::plugins::set_hosted(crate::plugins::Hosted::Ofx, crate::plugins::HostedSet { by_id, catalogs: crate::plugins::KINDS.iter().map(|&k| (k, catalog(k))).collect() });
+    crate::plugins::set_hosted(
+        crate::plugins::Hosted::Ofx,
+        crate::plugins::HostedSet { by_id, catalogs: crate::plugins::KINDS.iter().map(|&k| (k, catalog(k))).collect() },
+    );
 }
 
 fn reg() -> Arc<Registry> {
@@ -221,7 +243,6 @@ fn reg() -> Arc<Registry> {
 pub fn generation() -> u64 {
     GEN.load(Ordering::Relaxed)
 }
-
 
 pub fn find(id: &str) -> Option<Arc<Plugin>> {
     if !is_hosted(id) {
@@ -365,7 +386,8 @@ pub fn bypassed_because(id: &str) -> Option<String> {
 
 fn fail(p: &Plugin, why: String) {
     let what = if p.desc.aex.is_some() { "AE-format effect" } else { "OFX plug-in" };
-    let msg = format!("The {what} {} failed and is bypassed: {why}. Its settings are kept; Rescan in the Plug-In Manager tries it again.", p.info.name);
+    let msg =
+        format!("The {what} {} failed and is bypassed: {why}. Its settings are kept; Rescan in the Plug-In Manager tries it again.", p.info.name);
     log::warn!("ofx: {} ({}): {why}", p.info.id, p.binary.display());
     lock(&FAILED).insert(p.info.id.to_string(), why);
     lock(&EVENTS).push(msg);
@@ -390,7 +412,13 @@ fn leak_info(d: &PluginDesc) -> &'static PluginInfo {
             gpu: None,
             name: leak(if d.label.is_empty() { &d.id } else { &d.label }),
             kind: kind_of(d),
-            group: leak(if !d.group.is_empty() { &d.group } else if d.aex.is_some() { "AE-format" } else { "OFX" }),
+            group: leak(if !d.group.is_empty() {
+                &d.group
+            } else if d.aex.is_some() {
+                "AE-format"
+            } else {
+                "OFX"
+            }),
             category: "Third Party",
             desc: leak(d.description.lines().next().unwrap_or_default()),
             params: Box::leak(specs(d).into_boxed_slice()),
@@ -462,10 +490,15 @@ pub fn specs(d: &PluginDesc) -> Vec<ParamSpec> {
             "Boolean" => add(p.name.clone(), p.label.clone(), ParamKind::Bool { default: d0(0) != 0.0 }),
             "Choice" => {
                 let options: Vec<&'static str> = p.options.iter().map(|o| leak(o)).collect();
-                add(p.name.clone(), p.label.clone(), ParamKind::Choice { options: Box::leak(options.into_boxed_slice()), default: d0(0).max(0.0) as usize });
+                add(
+                    p.name.clone(),
+                    p.label.clone(),
+                    ParamKind::Choice { options: Box::leak(options.into_boxed_slice()), default: d0(0).max(0.0) as usize },
+                );
             }
             "RGB" | "RGBA" => {
-                let c = [d0(0), d0(1), d0(2), if p.kind == "RGBA" { p.default.get(3).copied().unwrap_or(1.0) } else { 1.0 }].map(|v| v.clamp(0.0, 1.0) as f32);
+                let c = [d0(0), d0(1), d0(2), if p.kind == "RGBA" { p.default.get(3).copied().unwrap_or(1.0) } else { 1.0 }]
+                    .map(|v| v.clamp(0.0, 1.0) as f32);
                 add(p.name.clone(), p.label.clone(), ParamKind::Color { default: c });
             }
             "String" | "Custom" => add(p.name.clone(), p.label.clone(), ParamKind::Text { multiline: p.multiline, default: leak(&p.text) }),
@@ -552,13 +585,32 @@ pub fn apply_edits(fx: &mut Fx, edits: &[(String, PVal)], initial: bool) -> bool
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     /// A group's heading (click to open or close); its rows follow one level deeper while it is open.
-    Group { name: String, label: String, depth: usize, open: bool },
+    Group {
+        name: String,
+        label: String,
+        depth: usize,
+        open: bool,
+    },
     /// A page's name (only when the plug-in has several pages).
     Heading(String),
     /// Control `index` of the plug-in's `PluginInfo::params`; `options`: a choice's options now; `slider`: a number's
     /// display range (the value may lie outside it: the slider widens to it).
-    Param { index: usize, label: String, depth: usize, enabled: bool, options: Option<Vec<String>>, slider: Option<(f32, f32)>, hint: String },
-    Button { name: String, label: String, depth: usize, enabled: bool, hint: String },
+    Param {
+        index: usize,
+        label: String,
+        depth: usize,
+        enabled: bool,
+        options: Option<Vec<String>>,
+        slider: Option<(f32, f32)>,
+        hint: String,
+    },
+    Button {
+        name: String,
+        label: String,
+        depth: usize,
+        enabled: bool,
+        hint: String,
+    },
 }
 
 /// The FX window's rows for instance `instance` of OFX plug-in `plugin`, laid out as the plug-in defines: its pages'
@@ -594,7 +646,15 @@ fn layout_of(p: &Plugin, st: Option<&HashMap<String, ParamState>>, open: &dyn Fn
             roots.push((None, d));
         }
     }
-    fn emit(p: &Plugin, d: &ParamDesc, depth: usize, on: bool, now: &dyn Fn(&ParamDesc) -> (bool, bool, String, Vec<String>), open: &dyn Fn(&str, bool) -> bool, out: &mut Vec<Row>) {
+    fn emit(
+        p: &Plugin,
+        d: &ParamDesc,
+        depth: usize,
+        on: bool,
+        now: &dyn Fn(&ParamDesc) -> (bool, bool, String, Vec<String>),
+        open: &dyn Fn(&str, bool) -> bool,
+        out: &mut Vec<Row>,
+    ) {
         let (secret, enabled, label, options) = now(d);
         if secret || depth > 8 {
             return;
@@ -618,7 +678,15 @@ fn layout_of(p: &Plugin, st: Option<&HashMap<String, ParamState>>, open: &dyn Fn
                     let label = if idx.len() > 1 { format!("{label} {}", XYZ[k.min(2)].1) } else { label.clone() };
                     let number = matches!(d.kind.as_str(), "Double" | "Integer" | "Double2D" | "Double3D" | "Integer2D" | "Integer3D");
                     let slider = number.then(|| range(d.min, d.max, d.default.get(k).copied().unwrap_or(0.0)));
-                    out.push(Row::Param { index, label, depth, enabled, options: (d.kind == "Choice").then(|| options.clone()), slider, hint: d.hint.clone() });
+                    out.push(Row::Param {
+                        index,
+                        label,
+                        depth,
+                        enabled,
+                        options: (d.kind == "Choice").then(|| options.clone()),
+                        slider,
+                        hint: d.hint.clone(),
+                    });
                 }
             }
         }
@@ -849,7 +917,13 @@ fn half_to_f32(h: u16) -> f32 {
     let (e, m) = ((h >> 10) & 31, (h & 1023) as u32);
     let v = match e {
         0 => m as f32 * 2f32.powi(-24),
-        31 => if m == 0 { f32::INFINITY } else { f32::NAN },
+        31 => {
+            if m == 0 {
+                f32::INFINITY
+            } else {
+                f32::NAN
+            }
+        }
         _ => f32::from_bits(((e as u32 + 112) << 23) | (m << 13)),
     };
     if h & 0x8000 != 0 { -v } else { v }
@@ -1088,7 +1162,14 @@ fn render<F: Frame>(p: &Plugin, r: Render, img: &mut F, second: Option<&F>, sour
 
 /// `render`; an AE-format effect's checkouts of other frames (`Reply::NeedFrame`) are answered by `fetch`, into the
 /// shared memory after the output (8-bit pictures, converted to the plug-in's depth as they are written).
-fn render_with<F: Frame>(p: &Plugin, mut r: Render, img: &mut F, second: Option<&F>, source: bool, fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>) -> Result<(), String> {
+fn render_with<F: Frame>(
+    p: &Plugin,
+    mut r: Render,
+    img: &mut F,
+    second: Option<&F>,
+    source: bool,
+    fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>,
+) -> Result<(), String> {
     let depth = r.depth;
     let n = img.dims()[0] * img.dims()[1] * bpp(depth);
     r.inputs = source as u32 + second.is_some() as u32;
@@ -1106,7 +1187,8 @@ fn render_with<F: Frame>(p: &Plugin, mut r: Render, img: &mut F, second: Option<
         if conn.shm.as_ref().is_none_or(|s| s.size < need) {
             conn.shm = None;
             // Grown in 16 MB steps, so a slightly larger frame does not remap every time.
-            conn.shm = Some(Shm::create(need.div_ceil(16 << 20) * (16 << 20)).map_err(|e| client::Fail::Io(format!("cannot make frame memory: {e}")))?);
+            conn.shm =
+                Some(Shm::create(need.div_ceil(16 << 20) * (16 << 20)).map_err(|e| client::Fail::Io(format!("cannot make frame memory: {e}")))?);
         }
         let shm = conn.shm.as_mut().expect("made");
         if source {

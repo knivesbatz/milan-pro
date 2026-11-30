@@ -115,11 +115,17 @@ impl MeridianApp {
             video_track_focus: self.focus_of(true).is_some(),
             focus_envs: self.focus_envs(false),
             focus_venvs: self.focus_envs(true),
-            event_envs: self.focus_clip(false).and_then(|id| self.project.clip(&id)).map_or(Vec::new(), |c| c.envelopes.iter().map(|e| e.kind).collect()),
+            event_envs: self
+                .focus_clip(false)
+                .and_then(|id| self.project.clip(&id))
+                .map_or(Vec::new(), |c| c.envelopes.iter().map(|e| e.kind).collect()),
             ofx_envelopes: self.prefs.ofx_envelopes,
             hidden_envs: crate::settings::EnvView::bits(&self.prefs.hidden_envelopes),
             velocity: self.focus_clip(true).and_then(|id| self.project.clip(&id)).is_some_and(|c| crate::engine::velocity::of(c).is_some()),
-            transition: self.focus_clip(true).and_then(|id| self.project.clip(&id)).is_some_and(|c| c.transition.is_some() || c.transition_out.is_some()),
+            transition: self
+                .focus_clip(true)
+                .and_then(|id| self.project.clip(&id))
+                .is_some_and(|c| c.transition.is_some() || c.transition_out.is_some()),
             progress: self
                 .focus_clip(true)
                 .and_then(|id| self.project.clip(&id))
@@ -147,12 +153,21 @@ impl MeridianApp {
             resample: self.focus_clip(true).and_then(|id| self.project.clip(&id)).and_then(|c| c.resample),
             channels: self.focus_clip(false).and_then(|id| self.project.clip(&id)).map(|c| c.channels).unwrap_or_default(),
             stream: clip.map_or(0, |c| c.stream),
-            streams: clip.and_then(|c| edit::media_of(&self.project, c)).map_or(1, |m| m.streams(self.selected_clip.as_ref().is_some_and(|r| r.is_video))),
+            streams: clip
+                .and_then(|c| edit::media_of(&self.project, c))
+                .map_or(1, |m| m.streams(self.selected_clip.as_ref().is_some_and(|r| r.is_video))),
             pair: self.focus_clip(false).and_then(|id| self.project.clip(&id)).and_then(|c| c.pair),
-            pairs: self.focus_clip(false).and_then(|id| self.project.clip(&id)).map_or(0, |c| edit::channel_pairs(&self.project, c, crate::engine::mix::channels)),
+            pairs: self
+                .focus_clip(false)
+                .and_then(|id| self.project.clip(&id))
+                .map_or(0, |c| edit::channel_pairs(&self.project, c, crate::engine::mix::channels)),
             subtitle_tracks: !crate::interchange::subtitles::text_tracks(&self.project).is_empty(),
             named_regions: self.project.timeline.regions.iter().any(|r| r.end > r.start && !r.name.trim().is_empty()),
-            audio_streams: self.focus_clip(false).and_then(|id| self.project.clip(&id)).and_then(|c| edit::media_of(&self.project, c)).map_or(0, |m| m.audio_streams),
+            audio_streams: self
+                .focus_clip(false)
+                .and_then(|id| self.project.clip(&id))
+                .and_then(|c| edit::media_of(&self.project, c))
+                .map_or(0, |m| m.audio_streams),
             quickfade: self.prefs.quickfade,
             audio_follows_velocity: tl.audio_follows_velocity,
             assignable_fx: !tl.audio.fx.is_empty(),
@@ -348,11 +363,19 @@ impl MeridianApp {
                 _ if d.restore => crate::project::VideoDefaults::default(),
                 Some((true, i)) => {
                     let t = &self.project.timeline.video_tracks[i];
-                    crate::project::VideoDefaults { height: d.height.then_some(t.height), composite: d.composite.then_some(t.composite), fx: d.track_fx.then(|| t.fx.clone()) }
+                    crate::project::VideoDefaults {
+                        height: d.height.then_some(t.height),
+                        composite: d.composite.then_some(t.composite),
+                        fx: d.track_fx.then(|| t.fx.clone()),
+                    }
                 }
                 _ => return,
             };
-            self.message = Some(if d.restore { "New video tracks will start with the original defaults.".into() } else { "New video tracks will start with the chosen properties of this track.".into() });
+            self.message = Some(if d.restore {
+                "New video tracks will start with the original defaults.".into()
+            } else {
+                "New video tracks will start with the chosen properties of this track.".into()
+            });
             crate::project::set_default_video_track(defaults.clone());
             self.prefs.default_video_track = defaults;
             self.save_prefs();
@@ -380,7 +403,14 @@ impl MeridianApp {
     fn show_subtitles(&mut self, ctx: &egui::Context) {
         use crate::interchange::subtitles;
         let s = self.project.settings.clone();
-        let tracks: Vec<String> = self.project.timeline.video_tracks.iter().enumerate().map(|(i, t)| if t.name.is_empty() { format!("Track {}", i + 1) } else { format!("Track {}: {}", i + 1, t.name) }).collect();
+        let tracks: Vec<String> = self
+            .project
+            .timeline
+            .video_tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| if t.name.is_empty() { format!("Track {}", i + 1) } else { format!("Track {}: {}", i + 1, t.name) })
+            .collect();
         if let Some(ok) = self.subs_import.as_mut().and_then(|d| d.show(ctx, &tracks, |t| s.ruler_time(t))) {
             if let Some(d) = self.subs_import.take().filter(|_| ok) {
                 if let Some(Ok(subs)) = &d.subs {
@@ -426,7 +456,12 @@ impl MeridianApp {
                 let overlap = len(&d.overlap);
                 let per = d.per_picture.then(|| len(&d.len));
                 let (transitions, random) = dialogs::Slideshow::transitions(d.effect);
-                let show = edit::Slideshow { len: dialogs::slideshow::picture_len(d.pictures.len(), per, len(&d.total), overlap), overlap, transitions, random };
+                let show = edit::Slideshow {
+                    len: dialogs::slideshow::picture_len(d.pictures.len(), per, len(&d.total), overlap),
+                    overlap,
+                    transitions,
+                    random,
+                };
                 let cur = self.project.timeline.cursor_position;
                 let at = self.quantized(if d.at_cursor { cur } else { s.parse_ruler_time(&d.at).unwrap_or(cur).max(0.0) });
                 let track = self.focus_of(true).map(|i| self.project.timeline.video_tracks[i].id.clone());
@@ -438,7 +473,13 @@ impl MeridianApp {
                 let len = s.parse_ruler_len(&d.len).unwrap_or(0.0);
                 let at = self.quantized(self.project.timeline.cursor_position);
                 let tl = &self.project.timeline;
-                let mut tracks: Vec<String> = self.project.find_clips(&self.sel.clips).iter().filter(|r| !r.is_video).map(|r| tl.audio_tracks[r.track_idx].id.clone()).collect();
+                let mut tracks: Vec<String> = self
+                    .project
+                    .find_clips(&self.sel.clips)
+                    .iter()
+                    .filter(|r| !r.is_video)
+                    .map(|r| tl.audio_tracks[r.track_idx].id.clone())
+                    .collect();
                 if tracks.is_empty() {
                     tracks = self.sel.tracks.iter().filter(|id| self.project.find_track(id).is_some_and(|f| !f.0)).cloned().collect();
                 }
@@ -471,8 +512,7 @@ impl MeridianApp {
             tool: self.tool,
             show_envelopes: p.show_envelopes,
             lock_envelopes: p.lock_envelopes,
-            hidden_envs: crate::settings::EnvView::bits(&p.hidden_envelopes)
-                | if p.ofx_envelopes { crate::settings::OFX_SHOWN } else { 0 },
+            hidden_envs: crate::settings::EnvView::bits(&p.hidden_envelopes) | if p.ofx_envelopes { crate::settings::OFX_SHOWN } else { 0 },
             cut_overlap: p.cut_overlap,
             wave_zoom: self.wave_zoom,
             video_bus: p.video_bus,
@@ -578,7 +618,13 @@ impl MeridianApp {
         let p = &self.project;
         let clip = self.focus_clip(true);
         let aclip = self.focus_clip(false);
-        let (at, track, xfade, cut, len) = (self.quantized(p.timeline.cursor_position), self.focus_of(true), self.prefs.auto_crossfade, self.prefs.cut_overlap, self.prefs.still_len);
+        let (at, track, xfade, cut, len) = (
+            self.quantized(p.timeline.cursor_position),
+            self.focus_of(true),
+            self.prefs.auto_crossfade,
+            self.prefs.cut_overlap,
+            self.prefs.still_len,
+        );
         let (mut target, mut inserted) = (None, None);
         self.edit(|p| {
             target = match d.kind {
@@ -779,7 +825,8 @@ impl MeridianApp {
                 None => return,
             },
         };
-        self.loud_log = Some(crate::engine::render::loudness_log(&self.project, range, self.prefs.quickfade, self.prefs.loudness.mode, out, crate::repaint(ctx)));
+        self.loud_log =
+            Some(crate::engine::render::loudness_log(&self.project, range, self.prefs.quickfade, self.prefs.loudness.mode, out, crate::repaint(ctx)));
         self.message = Some("Generating the loudness log...".into());
     }
 
@@ -877,7 +924,18 @@ impl MeridianApp {
         }
         // An event drag restores the tracks every frame and pushes its own undo step on release: anything else that
         // changes tracks or pushes history now would be wiped or leave a mid-drag snapshot.
-        let changes_tracks = matches!(c, InsertMarker | InsertRegion | MinimizeTracks | TracksTaller | TracksShorter | DefaultTrackHeights | NestedCreate | NestedOpen | NestedParent);
+        let changes_tracks = matches!(
+            c,
+            InsertMarker
+                | InsertRegion
+                | MinimizeTracks
+                | TracksTaller
+                | TracksShorter
+                | DefaultTrackHeights
+                | NestedCreate
+                | NestedOpen
+                | NestedParent
+        );
         if changes_tracks && self.dragging() {
             return;
         }
@@ -1014,7 +1072,8 @@ impl MeridianApp {
                 let subs = crate::interchange::subtitles::regions(&self.project);
                 let mut n = 0;
                 self.edit(|p| {
-                    n = crate::interchange::subtitles::insert(p, &subs, crate::interchange::subtitles::Target::NewTrack, 0.0, false).map_or(0, |ids| ids.len());
+                    n = crate::interchange::subtitles::insert(p, &subs, crate::interchange::subtitles::Target::NewTrack, 0.0, false)
+                        .map_or(0, |ids| ids.len());
                     n > 0
                 });
                 self.message = Some(format!("Inserted {n} subtitles from the regions"));
@@ -1410,7 +1469,8 @@ impl MeridianApp {
             }
             // The focus track: the one whose header was right-clicked.
             DefaultTrackFx => {
-                self.default_track = self.focus_track().map(|(v, i)| dialogs::DefaultTrackProps::new(self.project.timeline.tracks(v)[i].id.clone(), v));
+                self.default_track =
+                    self.focus_track().map(|(v, i)| dialogs::DefaultTrackProps::new(self.project.timeline.tracks(v)[i].id.clone(), v));
             }
             ChooseActiveTake | DeleteTake => {
                 self.take_chooser = self.sel.clips.last().and_then(|id| dialogs::TakeChooser::open(&self.project, id, c == DeleteTake));
@@ -1474,7 +1534,12 @@ impl MeridianApp {
                 let points: Vec<f64> = if matches!(c, PrevMarker | NextMarker) {
                     tl.markers.iter().map(|m| m.position).chain(tl.regions.iter().flat_map(|r| [r.start, r.end])).collect()
                 } else {
-                    tl.video_tracks.iter().chain(&tl.audio_tracks).flat_map(|t| &t.clips).flat_map(|c| [c.position, c.position + c.duration]).collect()
+                    tl.video_tracks
+                        .iter()
+                        .chain(&tl.audio_tracks)
+                        .flat_map(|t| &t.clips)
+                        .flat_map(|c| [c.position, c.position + c.duration])
+                        .collect()
                 };
                 let cur = tl.cursor_position;
                 let eps = frame * 0.01;
@@ -1585,7 +1650,8 @@ impl MeridianApp {
                     _ => return,
                 };
                 // Audio and video tracks both have a Mute envelope: only the selected tracks of the menu's kind.
-                let ids: Vec<String> = self.sel.tracks.iter().filter(|id| self.project.find_track(id).is_some_and(|f| f.0 == video)).cloned().collect();
+                let ids: Vec<String> =
+                    self.sel.tracks.iter().filter(|id| self.project.find_track(id).is_some_and(|f| f.0 == video)).cloned().collect();
                 if self.edit(|p| edit::set_envelope(p, &ids, kind, on)) && on {
                     self.reveal_envelopes();
                 }
@@ -1765,9 +1831,15 @@ impl MeridianApp {
             InsertSlideshow => {
                 let s = &self.project.settings;
                 let overlap = self.prefs.cut_overlap.min(self.prefs.still_len * 0.5);
-                self.slideshow = Some(dialogs::Slideshow::new(s.ruler_time(self.project.timeline.cursor_position), s.ruler_len(self.prefs.still_len), s.ruler_len(overlap)));
+                self.slideshow = Some(dialogs::Slideshow::new(
+                    s.ruler_time(self.project.timeline.cursor_position),
+                    s.ruler_len(self.prefs.still_len),
+                    s.ruler_len(overlap),
+                ));
             }
-            InsertAudioTransition => self.audio_transition = Some(dialogs::AudioTransition::new(self.project.settings.ruler_len(self.prefs.cut_overlap))),
+            InsertAudioTransition => {
+                self.audio_transition = Some(dialogs::AudioTransition::new(self.project.settings.ruler_len(self.prefs.cut_overlap)))
+            }
             InsertTime => {
                 let len = self.time_sel().map_or(1.0, |(a, b)| b - a);
                 self.time_entry = Some(dialogs::TimeEntry::new(dialogs::TimeMode::Insert, self.project.settings.ruler_len(len)));
@@ -1901,7 +1973,13 @@ impl MeridianApp {
                 let t = theme::get();
                 let tl = &mut self.project.timeline;
                 for tr in tl.video_tracks.iter_mut().chain(&mut tl.audio_tracks) {
-                    let h = if tr.height > 0.0 { tr.height } else if tr.kind == TrackKind::Video { t.m.video_track_h } else { t.m.audio_track_h };
+                    let h = if tr.height > 0.0 {
+                        tr.height
+                    } else if tr.kind == TrackKind::Video {
+                        t.m.video_track_h
+                    } else {
+                        t.m.audio_track_h
+                    };
                     tr.height = match c {
                         TracksTaller => (h * 1.25).min(400.0),
                         TracksShorter => (h / 1.25).max(ui::MIN_TRACK_H),
@@ -1995,7 +2073,13 @@ impl MeridianApp {
             SelectToNextMarker => {
                 let tl = &mut self.project.timeline;
                 let cur = tl.cursor_position;
-                let next = tl.markers.iter().map(|m| m.position).chain(tl.regions.iter().flat_map(|r| [r.start, r.end])).filter(|&p| p > cur + 1e-9).reduce(f64::min);
+                let next = tl
+                    .markers
+                    .iter()
+                    .map(|m| m.position)
+                    .chain(tl.regions.iter().flat_map(|r| [r.start, r.end]))
+                    .filter(|&p| p > cur + 1e-9)
+                    .reduce(f64::min);
                 if let Some(to) = next {
                     (tl.loop_region, tl.cursor_position) = (Some(edit::extend_selection(tl.loop_region, cur, to)), to);
                 }
@@ -2079,7 +2163,8 @@ impl MeridianApp {
                 match self.sel.edge.clone() {
                     Some(e) if dtrack == 0 => self.trim_edge(&e, d),
                     _ => {
-                        let ids = if self.prefs.ignore_grouping { self.sel.clips.clone() } else { edit::expand_groups(&self.project, &self.sel.clips) };
+                        let ids =
+                            if self.prefs.ignore_grouping { self.sel.clips.clone() } else { edit::expand_groups(&self.project, &self.sel.clips) };
                         let (lock, xfade) = (self.prefs.lock_envelopes, self.prefs.auto_crossfade);
                         self.edit(|p| {
                             let before = p.clone();
@@ -2227,7 +2312,13 @@ impl MeridianApp {
         self.switch_project(project);
         if action == MenuAction::Open {
             self.remember();
-            let missing: Vec<String> = self.project.media_pool.iter().filter(|m| !m.path.as_os_str().is_empty() && !m.path.exists()).map(|m| m.path.display().to_string()).collect();
+            let missing: Vec<String> = self
+                .project
+                .media_pool
+                .iter()
+                .filter(|m| !m.path.as_os_str().is_empty() && !m.path.exists())
+                .map(|m| m.path.display().to_string())
+                .collect();
             if !missing.is_empty() {
                 self.message = Some(format!("Media offline: {}", missing.join("; ")));
                 // R45b: VEGAS's "Media offline" dialog: search a folder, browse, or leave offline.
@@ -2530,7 +2621,11 @@ impl MeridianApp {
         let Some(e) = &mut self.time_entry else { return };
         let mode = e.mode;
         let insert = mode == dialogs::TimeMode::Insert;
-        let Some(answer) = e.show(ctx, |x| if insert { s.parse_ruler_len(x).is_some_and(|d| d > 0.0) } else { crate::project::parse_time(x, s.ruler.format, &s).is_some() }) else { return };
+        let Some(answer) = e.show(ctx, |x| {
+            if insert { s.parse_ruler_len(x).is_some_and(|d| d > 0.0) } else { crate::project::parse_time(x, s.ruler.format, &s).is_some() }
+        }) else {
+            return;
+        };
         self.time_entry = None;
         let Some(text) = answer else { return };
         let cur = self.project.timeline.cursor_position;
@@ -2594,7 +2689,12 @@ impl MeridianApp {
         match self.palette.show(ctx, &st) {
             Some(ui::palette::Action::Run(c)) => self.exec(ctx, c),
             Some(ui::palette::Action::Plugin(info)) => {
-                let d = ui::PluginDrag { kind: info.kind, name: info.name.to_string(), fx: crate::engine::plugins::new_fx(info, None), package: Vec::new() };
+                let d = ui::PluginDrag {
+                    kind: info.kind,
+                    name: info.name.to_string(),
+                    fx: crate::engine::plugins::new_fx(info, None),
+                    package: Vec::new(),
+                };
                 self.apply_plugin(d);
             }
             None => {}
@@ -2714,7 +2814,11 @@ impl MeridianApp {
         }
         // Cancelled or failed Render to New Track renders are not waited for.
         let queue = &self.queue;
-        self.new_tracks.retain(|(id, ..)| queue.job(id).is_some_and(|j| matches!(j.state, crate::render::JobState::Queued | crate::render::JobState::Paused | crate::render::JobState::Running)));
+        self.new_tracks.retain(|(id, ..)| {
+            queue.job(id).is_some_and(|j| {
+                matches!(j.state, crate::render::JobState::Queued | crate::render::JobState::Paused | crate::render::JobState::Running)
+            })
+        });
         if self.exit_after_render && !self.queue.busy() {
             self.exit_after_render = false;
             self.message = None;
@@ -2777,7 +2881,14 @@ impl MeridianApp {
         match ui::render_queue::guard(ctx, install) {
             Some(Guard::Wait) => {
                 (self.render_guard, self.exit_after_render) = (None, true);
-                self.message = Some(if install { "The update installs when the render queue has finished." } else { "Milan Pro closes when the render queue has finished." }.into());
+                self.message = Some(
+                    if install {
+                        "The update installs when the render queue has finished."
+                    } else {
+                        "Milan Pro closes when the render queue has finished."
+                    }
+                    .into(),
+                );
             }
             // Applied when Milan Pro closes: a cancelled save prompt leaves the renders running.
             Some(g @ (Guard::CancelRender | Guard::Keep)) => {
@@ -2843,7 +2954,12 @@ impl MeridianApp {
                 use crate::project::{Curve, EnvKind, Envelope, Keyframe, Keyframes};
                 let key = |t: f64, v: f32| Keyframe { t, v, curve: Curve::Linear };
                 let m = &mut self.project.timeline.master;
-                m.audio_envelopes = vec![Envelope { kind: EnvKind::Volume, points: Keyframes { keys: vec![key(0.0, 0.0), key(4.0, 0.0), key(6.0, -12.0), key(9.0, -12.0), key(12.0, 0.0), key(15.0, -60.0)] } }];
+                m.audio_envelopes = vec![Envelope {
+                    kind: EnvKind::Volume,
+                    points: Keyframes {
+                        keys: vec![key(0.0, 0.0), key(4.0, 0.0), key(6.0, -12.0), key(9.0, -12.0), key(12.0, 0.0), key(15.0, -60.0)],
+                    },
+                }];
                 m.auto_controls = true;
                 self.prefs.bus_tracks = true;
                 self.dock.open(crate::ui::dock::Panel::MasterBus);
@@ -2903,11 +3019,16 @@ impl MeridianApp {
             "fx-vst3" | "fx-vst3-ui" => {
                 if let Some(id) = self.project.timeline.audio_tracks.first().map(|t| t.id.clone()) {
                     let target = edit::FxTarget::Track(id);
-                    let vst: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::AudioFx).filter(|i| i.id.starts_with(crate::engine::aplug::VST3)).collect();
+                    let vst: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::AudioFx)
+                        .filter(|i| i.id.starts_with(crate::engine::aplug::VST3))
+                        .collect();
                     if let Some(info) = vst.iter().find(|i| i.name.contains("Gain")).or(vst.first()) {
                         let fx = crate::engine::plugins::new_fx(info, None);
                         if what == "fx-vst3-ui" {
-                            let _ = crate::engine::aplug::editor(&fx, crate::engine::aplug::EditorOp::Open { x: 0, y: 0, offscreen: true, title: info.name.to_string() });
+                            let _ = crate::engine::aplug::editor(
+                                &fx,
+                                crate::engine::aplug::EditorOp::Open { x: 0, y: 0, offscreen: true, title: info.name.to_string() },
+                            );
                         }
                         edit::add_fx(&mut self.project, &target, fx);
                     }
@@ -2925,9 +3046,14 @@ impl MeridianApp {
                 if let Some(id) = self.focus_clip(true) {
                     let target = edit::FxTarget::Event(id);
                     if what != "fx-event" {
-                        let gone = crate::project::Fx { plugin: "ofx:com.example.gone@1".into(), ..crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.fx.invert").expect("built in"), None) };
+                        let gone = crate::project::Fx {
+                            plugin: "ofx:com.example.gone@1".into(),
+                            ..crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.fx.invert").expect("built in"), None)
+                        };
                         edit::add_fx(&mut self.project, &target, gone);
-                        let ofx: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::VideoFx).filter(|i| i.id.starts_with(crate::engine::ofx::PREFIX)).collect();
+                        let ofx: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::VideoFx)
+                            .filter(|i| i.id.starts_with(crate::engine::ofx::PREFIX))
+                            .collect();
                         if let Some(info) = ofx.iter().find(|i| i.name.contains("Params")).or(ofx.first()) {
                             edit::add_fx(&mut self.project, &target, crate::engine::plugins::new_fx(info, None));
                         }
@@ -2945,7 +3071,9 @@ impl MeridianApp {
             "fx-aex" => {
                 if let Some(id) = self.focus_clip(true) {
                     let target = edit::FxTarget::Event(id);
-                    let aex: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::VideoFx).filter(|i| i.id.starts_with(crate::engine::aex::PREFIX)).collect();
+                    let aex: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::VideoFx)
+                        .filter(|i| i.id.starts_with(crate::engine::aex::PREFIX))
+                        .collect();
                     if let Some(info) = aex.iter().find(|i| i.name.contains("Params")).or(aex.first()) {
                         edit::add_fx(&mut self.project, &target, crate::engine::plugins::new_fx(info, None));
                     }
@@ -2974,7 +3102,9 @@ impl MeridianApp {
             "prefs-audio" => self.open_prefs(Some(dialogs::prefs::AUDIO_DEVICE)),
             // R14: the Preview Device page; a floating Trimmer and the external preview (off-screen in the harness).
             "prefs-preview" => self.open_prefs(Some(dialogs::prefs::PREVIEW_DEVICE)),
-            "float" => self.dock.float(crate::ui::dock::Panel::Trimmer, egui::Rect::from_min_size(egui::pos2(200.0, 200.0), egui::vec2(640.0, 400.0))),
+            "float" => {
+                self.dock.float(crate::ui::dock::Panel::Trimmer, egui::Rect::from_min_size(egui::pos2(200.0, 200.0), egui::vec2(640.0, 400.0)))
+            }
             "external-preview" => self.exec(ctx, ExternalMonitor),
             "recorded" => {
                 let audio = self.project.media_pool.iter().find(|m| m.media_type == crate::project::MediaType::Audio);
@@ -2987,8 +3117,10 @@ impl MeridianApp {
                 let dir = crate::demo::media_dir();
                 self.project.path = Some(dir.join("Milan Demo.mnle"));
                 let tl = &self.project.timeline;
-                let ids: Vec<String> = tl.video_tracks.iter().take(1).chain(tl.audio_tracks.iter().take(1)).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
-                match edit::create_nested(&mut self.project, &ids, &dir.join("Milan Demo_Untitled Timeline.mnle"), &[], crate::engine::nested::probe) {
+                let ids: Vec<String> =
+                    tl.video_tracks.iter().take(1).chain(tl.audio_tracks.iter().take(1)).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+                match edit::create_nested(&mut self.project, &ids, &dir.join("Milan Demo_Untitled Timeline.mnle"), &[], crate::engine::nested::probe)
+                {
                     Ok(new) => {
                         (self.project.modified, self.sel.clips) = (false, new);
                         self.sync_sel();
@@ -3005,7 +3137,8 @@ impl MeridianApp {
             // Overlay packs: a library that is never saved, in MILAN_OVERLAY_LIBRARY (else beside the demo media), with
             // the sample pack made once by FFmpeg; thumbnails or the details list.
             "overlays" | "overlays-details" => {
-                let dir = std::env::var_os("MILAN_OVERLAY_LIBRARY").map_or_else(|| crate::demo::media_dir().join("overlay-packs"), std::path::PathBuf::from);
+                let dir = std::env::var_os("MILAN_OVERLAY_LIBRARY")
+                    .map_or_else(|| crate::demo::media_dir().join("overlay-packs"), std::path::PathBuf::from);
                 self.overlays.harness(&dir, what == "overlays-details");
                 self.dock.open(crate::ui::dock::Panel::Overlays);
             }
@@ -3080,7 +3213,10 @@ impl MeridianApp {
             }
             "notes" => {
                 use crate::project::Note;
-                self.project.notes = vec![Note { at: 1.0, text: "Tighten the cut into the title".into(), resolved: false }, Note { at: 4.5, text: "Music level checked".into(), resolved: true }];
+                self.project.notes = vec![
+                    Note { at: 1.0, text: "Tighten the cut into the title".into(), resolved: false },
+                    Note { at: 4.5, text: "Music level checked".into(), resolved: true },
+                ];
                 self.dock.open(crate::ui::dock::Panel::ProjectNotes);
             }
             "buses" => {
@@ -3116,7 +3252,13 @@ impl MeridianApp {
                 self.project.timeline.cursor_position = 1.5;
                 self.exec(ctx, InsertAudioBus);
                 let tl = &self.project.timeline;
-                let ids: Vec<String> = tl.audio_tracks.iter().map(|t| t.id.clone()).chain(tl.audio.buses.iter().map(|b| b.id.clone())).chain([ui::MASTER_LEVEL.to_string()]).collect();
+                let ids: Vec<String> = tl
+                    .audio_tracks
+                    .iter()
+                    .map(|t| t.id.clone())
+                    .chain(tl.audio.buses.iter().map(|b| b.id.clone()))
+                    .chain([ui::MASTER_LEVEL.to_string()])
+                    .collect();
                 for (k, id) in ids.iter().enumerate() {
                     let d = -4.0 - 4.0 * k as f32;
                     ui::show_levels(ctx, id, &[d, d - 2.0, d - 6.0, d - 18.0, d - 9.0, d - 11.0]);
@@ -3144,7 +3286,13 @@ impl MeridianApp {
                 }
                 // Lit meters (no sound is played): each track and bus a different level, the first track clipping.
                 let tl = &self.project.timeline;
-                let ids: Vec<String> = tl.audio_tracks.iter().map(|t| t.id.clone()).chain(tl.audio.buses.iter().chain(&tl.audio.fx).map(|b| b.id.clone())).chain([ui::MASTER_LEVEL.to_string()]).collect();
+                let ids: Vec<String> = tl
+                    .audio_tracks
+                    .iter()
+                    .map(|t| t.id.clone())
+                    .chain(tl.audio.buses.iter().chain(&tl.audio.fx).map(|b| b.id.clone()))
+                    .chain([ui::MASTER_LEVEL.to_string()])
+                    .collect();
                 for (k, id) in ids.iter().enumerate() {
                     let d = if k == 0 { 0.0 } else { -6.0 - 5.0 * k as f32 };
                     ui::show_level(ctx, id, [d, d - 3.0]);
@@ -3163,7 +3311,8 @@ impl MeridianApp {
                 if let Some(t) = self.project.timeline.audio_tracks.first_mut() {
                     (t.armed, t.monitor) = (true, crate::project::Monitor::Auto);
                 }
-                let ids: Vec<String> = self.project.timeline.audio.inputs.iter().map(|b| b.id.clone()).chain([ui::MASTER_LEVEL.to_string()]).collect();
+                let ids: Vec<String> =
+                    self.project.timeline.audio.inputs.iter().map(|b| b.id.clone()).chain([ui::MASTER_LEVEL.to_string()]).collect();
                 for id in &ids {
                     ui::show_level(ctx, id, [-12.0, -14.0]);
                 }
@@ -3176,7 +3325,11 @@ impl MeridianApp {
                 use crate::project::{AutoMode, EnvKind};
                 if let Some(t) = self.project.timeline.audio_tracks.first_mut() {
                     (t.height, t.automation, t.auto_controls) = (96.0, AutoMode::Touch, true);
-                    let (tid, comp, clip) = (t.id.clone(), t.fx.iter().find(|f| f.plugin == "milan.afx.compressor").map(|f| f.id.clone()), t.clips.first().map(|c| c.id.clone()));
+                    let (tid, comp, clip) = (
+                        t.id.clone(),
+                        t.fx.iter().find(|f| f.plugin == "milan.afx.compressor").map(|f| f.id.clone()),
+                        t.clips.first().map(|c| c.id.clone()),
+                    );
                     edit::ensure_envelope(&mut self.project, &tid, EnvKind::Volume);
                     edit::with_envelope(&mut self.project, &tid, EnvKind::Volume, |e| {
                         edit::env_insert(e, 4.0, -9.0);
@@ -3227,9 +3380,15 @@ impl MeridianApp {
             "cd-markers" | "commands" => {
                 use crate::project::{CdTrack, CommandMarker};
                 let tl = &mut self.project.timeline;
-                tl.cd_tracks = vec![CdTrack { start: 0.0, end: 5.0, name: "Opening".into(), isrc: "USRC17607839".into(), ..Default::default() }, CdTrack { start: 5.0, end: 11.0, name: "Finale".into(), emphasis: true, ..Default::default() }];
+                tl.cd_tracks = vec![
+                    CdTrack { start: 0.0, end: 5.0, name: "Opening".into(), isrc: "USRC17607839".into(), ..Default::default() },
+                    CdTrack { start: 5.0, end: 11.0, name: "Finale".into(), emphasis: true, ..Default::default() },
+                ];
                 tl.cd_indexes = vec![2.5, 8.0];
-                tl.commands = vec![CommandMarker { position: 1.0, command: "URL".into(), parameter: "https://example.com".into(), comment: "Shop".into() }, CommandMarker { position: 6.5, command: "Text".into(), parameter: "Chapter two".into(), ..Default::default() }];
+                tl.commands = vec![
+                    CommandMarker { position: 1.0, command: "URL".into(), parameter: "https://example.com".into(), comment: "Shop".into() },
+                    CommandMarker { position: 6.5, command: "Text".into(), parameter: "Chapter two".into(), ..Default::default() },
+                ];
                 if let Some(m) = self.project.media_pool.first_mut() {
                     m.markers = vec![(0.5, "Take 1".into()), (2.0, "Clap".into())];
                 }
@@ -3258,7 +3417,9 @@ impl MeridianApp {
                 self.exec(ctx, InsertVideoTrack);
                 self.project.timeline.cursor_position = 2.0;
                 self.exec(ctx, InsertAdjustmentEvent);
-                if let (Some(c), Some(fx)) = (self.sel.clips.last().and_then(|id| self.project.find_clip(id)), find("milan.fx.sepia").map(|i| new_fx(i, None))) {
+                if let (Some(c), Some(fx)) =
+                    (self.sel.clips.last().and_then(|id| self.project.find_clip(id)), find("milan.fx.sepia").map(|i| new_fx(i, None)))
+                {
                     self.project.timeline.video_tracks[c.track_idx].clips[c.clip_idx].fx = vec![fx];
                 }
                 self.project.timeline.cursor_position = 3.0;
@@ -3305,7 +3466,8 @@ impl MeridianApp {
                 let _ = std::fs::create_dir_all(&dir);
                 if !dir.join("frame_0012.png").exists() {
                     let mut cmd = crate::proc::ffmpeg();
-                    cmd.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=12:d=1", "-start_number", "1"]).arg(dir.join("frame_%04d.png"));
+                    cmd.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=12:d=1", "-start_number", "1"])
+                        .arg(dir.join("frame_%04d.png"));
                     let _ = crate::proc::output(&mut cmd);
                 }
                 self.stage_import(ctx, vec![dir.join("frame_0001.png")], None);
@@ -3343,7 +3505,15 @@ impl MeridianApp {
                 // R12: a queue as a session leaves it (nothing here renders: no job is Queued, nothing is saved).
                 use crate::render::{BUILTIN, JobState, QueuedJob};
                 let dir = std::env::temp_dir();
-                let job = |k: usize, file: &str, state: JobState, range: (f64, f64)| QueuedJob { id: format!("demo{k}"), project: self.project.name.clone(), template: BUILTIN[k].clone(), out: dir.join(file), range, state, ..Default::default() };
+                let job = |k: usize, file: &str, state: JobState, range: (f64, f64)| QueuedJob {
+                    id: format!("demo{k}"),
+                    project: self.project.name.clone(),
+                    template: BUILTIN[k].clone(),
+                    out: dir.join(file),
+                    range,
+                    state,
+                    ..Default::default()
+                };
                 self.queue.jobs = vec![
                     job(5, "Show (YouTube).mp4", JobState::Done, (0.0, 12.0)),
                     job(3, "Show (mix).wav", JobState::Interrupted, (0.0, 12.0)),
@@ -3371,7 +3541,9 @@ impl MeridianApp {
             // R47: the palette on "tm" (Track Motion first).
             "palette" => self.palette.open_with("tm"),
             "event-props" => self.event_props = self.sel.clips.last().and_then(|id| dialogs::EventProps::open(&self.project, id)),
-            "event-props-media" => self.event_props = self.sel.clips.last().and_then(|id| dialogs::EventProps::open(&self.project, id)).map(|e| e.media_tab()),
+            "event-props-media" => {
+                self.event_props = self.sel.clips.last().and_then(|id| dialogs::EventProps::open(&self.project, id)).map(|e| e.media_tab())
+            }
             "take-chooser" => self.take_chooser = self.sel.clips.last().and_then(|id| dialogs::TakeChooser::open(&self.project, id, false)),
             "pan-crop" => self.exec(ctx, EventPanCrop),
             "fx" => self.exec(ctx, VideoEventFx),
@@ -3384,8 +3556,12 @@ impl MeridianApp {
             "video-bus" => {
                 // The bus row with a Motion Blur Amount ramp and a Fade to Color envelope on it.
                 use crate::project::{Curve, EnvKind, Envelope, Keyframe, Keyframes};
-                let env = |kind, keys: &[(f64, f32)]| Envelope { kind, points: Keyframes { keys: keys.iter().map(|&(t, v)| Keyframe { t, v, curve: Curve::Linear }).collect() } };
-                self.project.timeline.master.video_envelopes = vec![env(EnvKind::MotionBlur, &[(0.0, 0.0), (4.0, 0.5), (8.0, 0.1)]), env(EnvKind::FadeToColor, &[(0.0, 0.0), (10.0, -1.0)])];
+                let env = |kind, keys: &[(f64, f32)]| Envelope {
+                    kind,
+                    points: Keyframes { keys: keys.iter().map(|&(t, v)| Keyframe { t, v, curve: Curve::Linear }).collect() },
+                };
+                self.project.timeline.master.video_envelopes =
+                    vec![env(EnvKind::MotionBlur, &[(0.0, 0.0), (4.0, 0.5), (8.0, 0.1)]), env(EnvKind::FadeToColor, &[(0.0, 0.0), (10.0, -1.0)])];
                 self.exec(ctx, VideoBusTrack);
             }
             "compositors" => self.exec(ctx, ShowWindow(crate::ui::dock::Panel::Compositors)),

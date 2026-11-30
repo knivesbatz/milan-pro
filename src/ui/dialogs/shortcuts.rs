@@ -19,7 +19,13 @@ pub fn shortcuts_window(ctx: &Context, open: &mut bool) {
                         if keys.is_empty() {
                             continue;
                         }
-                        ui.label(TABLE.get(k).map(|r| r.1.to_string()).or_else(|| named.iter().find(|n| n.1 == *cmd).map(|n| n.0.clone())).unwrap_or_default());
+                        ui.label(
+                            TABLE
+                                .get(k)
+                                .map(|r| r.1.to_string())
+                                .or_else(|| named.iter().find(|n| n.1 == *cmd).map(|n| n.0.clone()))
+                                .unwrap_or_default(),
+                        );
                         ui.label(keys.iter().map(|k| keymap::fmt_key(k)).collect::<Vec<_>>().join("  or  "));
                         ui.end_row();
                     }

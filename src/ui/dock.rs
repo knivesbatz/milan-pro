@@ -379,9 +379,11 @@ impl Dock {
             .floating
             .iter()
             .filter(|f| f.rect.iter().all(|v| v.is_finite()) && f.rect[2] >= 1.0 && f.rect[3] >= 1.0)
-            .filter(|f| !seen.contains(&f.panel) && {
-                seen.push(f.panel);
-                true
+            .filter(|f| {
+                !seen.contains(&f.panel) && {
+                    seen.push(f.panel);
+                    true
+                }
             })
             .cloned()
             .collect();
@@ -765,7 +767,9 @@ impl Dock {
             Some(TabAction::Close(g, i)) => self.close(g, i),
             Some(TabAction::Move(p, to)) => self.move_to(p, to),
             Some(TabAction::ToArea(p, a)) => self.move_to_area(p, a),
-            Some(TabAction::Float(p)) => self.float(p, screen_rect(ui.ctx(), undock.unwrap_or(Rect::from_min_size(pos2(100.0, 100.0), vec2(480.0, 320.0))))),
+            Some(TabAction::Float(p)) => {
+                self.float(p, screen_rect(ui.ctx(), undock.unwrap_or(Rect::from_min_size(pos2(100.0, 100.0), vec2(480.0, 320.0)))))
+            }
             None => {}
         }
         self.drop_target(ui, &t, &cols);
@@ -780,7 +784,8 @@ impl Dock {
         let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released() || !i.pointer.any_down()));
         let (target, outline) = self.drop_at(pos, cols);
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        let size = cols.iter().find(|(g, _)| self.groups.get(*g).is_some_and(|gr| gr.tabs.contains(&p))).map_or(vec2(480.0, 320.0), |(_, r)| r.size());
+        let size =
+            cols.iter().find(|(g, _)| self.groups.get(*g).is_some_and(|gr| gr.tabs.contains(&p))).map_or(vec2(480.0, 320.0), |(_, r)| r.size());
         let float = pos.map(|pos| Rect::from_min_size(pos - vec2(20.0, 10.0), size));
         let layer = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::new("dock_drag_label")));
         if let Some(r) = outline.or(float) {
@@ -841,7 +846,12 @@ impl Dock {
             let &(_, r0, scale, _) = self.opened.iter().find(|o| o.0 == p).expect("opened above");
             // The builder stays as the window opened: egui moves a window whose builder changes.
             let pts = monitors::to_points(r0, ctx.zoom_factor() * scale);
-            let b = ViewportBuilder::default().with_title(p.title()).with_inner_size(pts.size().max(MIN_FLOAT)).with_min_inner_size(MIN_FLOAT).with_active(false).with_icon(crate::icon());
+            let b = ViewportBuilder::default()
+                .with_title(p.title())
+                .with_inner_size(pts.size().max(MIN_FLOAT))
+                .with_min_inner_size(MIN_FLOAT)
+                .with_active(false)
+                .with_icon(crate::icon());
             let fill = t.metal.mid;
             if offscreen {
                 // The harness: eframe cannot shoot an immediate viewport, so the window is drawn in the main one at
@@ -855,7 +865,8 @@ impl Dock {
                 actions.extend(act);
                 continue;
             }
-            let b = b.with_position(pts.min).with_taskbar(false).with_window_level(if active { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+            let b =
+                b.with_position(pts.min).with_taskbar(false).with_window_level(if active { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
             let act = ctx.show_viewport_immediate(float_id(p), b, |vctx, class| {
                 // R48: a floating window on a display of another scale draws on its own pixel grid.
                 let main_ppp = super::theme::ppp();
@@ -888,7 +899,15 @@ impl Dock {
 
     /// One floating window's frame: its toolbar, body and a one-tab strip. `fixed`: never moved or tracked
     /// (off-screen, or embedded). Docks when the OS move it was in ends over a docking target.
-    fn float_ui(&mut self, ui: &mut Ui, t: &Theme, k: usize, fixed: bool, allow_dock: bool, content: &mut impl FnMut(Panel, &mut Ui, &mut Ui)) -> Option<FloatAction> {
+    fn float_ui(
+        &mut self,
+        ui: &mut Ui,
+        t: &Theme,
+        k: usize,
+        fixed: bool,
+        allow_dock: bool,
+        content: &mut impl FnMut(Panel, &mut Ui, &mut Ui),
+    ) -> Option<FloatAction> {
         let p = self.floating[k].panel;
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
@@ -1001,12 +1020,16 @@ impl Dock {
         let bar = bar.with_min_x(bar.min.x + 8.0);
 
         let mut bar_ui = ui.new_child(
-            UiBuilder::new().id_salt(("dock_bar", panel)).max_rect(bar.shrink2(vec2(2.0, 0.0))).layout(eframe::egui::Layout::left_to_right(Align::Center)),
+            UiBuilder::new()
+                .id_salt(("dock_bar", panel))
+                .max_rect(bar.shrink2(vec2(2.0, 0.0)))
+                .layout(eframe::egui::Layout::left_to_right(Align::Center)),
         );
         bar_ui.set_clip_rect(bar.intersect(ui.clip_rect()));
         bar_ui.spacing_mut().item_spacing.x = 0.0;
         let body = body.shrink(2.0);
-        let mut body_ui = ui.new_child(UiBuilder::new().id_salt(("dock_body", panel)).max_rect(body).layout(eframe::egui::Layout::top_down(Align::Min)));
+        let mut body_ui =
+            ui.new_child(UiBuilder::new().id_salt(("dock_body", panel)).max_rect(body).layout(eframe::egui::Layout::top_down(Align::Min)));
         body_ui.set_clip_rect(body.intersect(ui.clip_rect()));
         content(panel, &mut bar_ui, &mut body_ui);
         // The rest of the toolbar row is the window's grooved title band with its name in a pill (UI_SPEC.md §5).
@@ -1032,16 +1055,13 @@ impl Dock {
         let galleys: Vec<_> = tabs
             .iter()
             .enumerate()
-            .map(|(i, &panel)| p.layout_no_wrap(panel.title().to_owned(), if i == active { t.bold(t.font.dock_tab) } else { t.font(t.font.dock_tab) }, t.tab_text))
-            .collect();
-        // 8 + label + 8, the active tab 2 px wider each side (Windows tab control) with its □ × (+ 34).
-        let widths: Vec<f32> = galleys
-            .iter()
-            .enumerate()
-            .map(|(i, gl)| {
-                (8.0 + gl.size().x + 8.0 + if i == active { 38.0 } else { 0.0 }).round()
+            .map(|(i, &panel)| {
+                p.layout_no_wrap(panel.title().to_owned(), if i == active { t.bold(t.font.dock_tab) } else { t.font(t.font.dock_tab) }, t.tab_text)
             })
             .collect();
+        // 8 + label + 8, the active tab 2 px wider each side (Windows tab control) with its □ × (+ 34).
+        let widths: Vec<f32> =
+            galleys.iter().enumerate().map(|(i, gl)| (8.0 + gl.size().x + 8.0 + if i == active { 38.0 } else { 0.0 }).round()).collect();
         // Overflow (Â§4.4): â—‚ â–¸ at the right end scroll the tabs; a tab activated elsewhere is scrolled into view.
         let overflow = widths.iter().sum::<f32>() > strip.width();
         let avail = strip.width() - if overflow { 2.0 * ARROW_W } else { 0.0 };
@@ -1077,7 +1097,13 @@ impl Dock {
             };
             let tx = r.min.x + 8.0;
             // Inactive tabs sit 1 px further out (they stand back from the active one).
-            let shift = if is_active { 0.0 } else if self.tabs_top { 1.0 } else { -1.0 };
+            let shift = if is_active {
+                0.0
+            } else if self.tabs_top {
+                1.0
+            } else {
+                -1.0
+            };
             let ty = (r.center().y - galley.size().y * 0.5).round() - shift;
             p.galley(pos2(tx, ty), galley, color);
             if is_active {
@@ -1141,7 +1167,13 @@ impl Dock {
             for (k, (enabled, left)) in [(first > 0, true), (more, false)].into_iter().enumerate() {
                 let cell = Rect::from_min_size(pos2(strip.max.x - ARROW_W * (2 - k) as f32, strip.min.y), vec2(ARROW_W, strip.height()));
                 let resp = ui.interact(cell.intersect(clip), ui.id().with(("dock_tab_scroll", tabs[0], k)), Sense::click());
-                let ink = if !enabled { t.text_dim.gamma_multiply(0.5) } else if resp.hovered() { t.text_bright } else { t.tab_text };
+                let ink = if !enabled {
+                    t.text_dim.gamma_multiply(0.5)
+                } else if resp.hovered() {
+                    t.text_bright
+                } else {
+                    t.tab_text
+                };
                 let c = cell.center();
                 let s = if left { -1.0 } else { 1.0 };
                 let tri = vec![c + vec2(3.0 * s, 0.0), c + vec2(-2.0 * s, -4.0), c + vec2(-2.0 * s, 4.0)];
@@ -1213,7 +1245,13 @@ fn tab_strip_bg(p: &Painter, t: &Theme, strip: Rect, tabs_top: bool) {
 /// A dock tab: `widgets::tab_face` hanging under the content (standing on it when `tabs_top`), the active one with the
 /// amber lamp.
 fn classic_tab(p: &Painter, _t: &Theme, r: Rect, active: bool, tabs_top: bool, hovered: bool) {
-    let r = if active { r } else if tabs_top { r.with_min_y(r.min.y + 2.0) } else { r.with_max_y(r.max.y - 2.0) };
+    let r = if active {
+        r
+    } else if tabs_top {
+        r.with_min_y(r.min.y + 2.0)
+    } else {
+        r.with_max_y(r.max.y - 2.0)
+    };
     super::widgets::tab_face(p, r, active, hovered, tabs_top, true);
 }
 
@@ -1280,7 +1318,10 @@ mod tests {
         assert_eq!(serde_json::from_str::<Layout>(&serde_json::to_string(&l).unwrap()).unwrap(), l);
         let mut e = Dock::new(&t23);
         e.apply(&l, &t23);
-        assert_eq!((e.groups, e.height, e.right_w, e.hidden, e.track_list_w), (d.groups.clone(), Some(400.0), Some(250.0), vec![Area::Right], d.track_list_w));
+        assert_eq!(
+            (e.groups, e.height, e.right_w, e.hidden, e.track_list_w),
+            (d.groups.clone(), Some(400.0), Some(250.0), vec![Area::Right], d.track_list_w)
+        );
 
         let g = |tabs: Vec<Panel>, active, width| Group { tabs, active, width, area: Area::Top };
         let bad = Layout {
@@ -1312,7 +1353,8 @@ mod tests {
         z.apply(&Layout { groups: vec![g(vec![], 0, 300.0)], ..bad.clone() }, &t23);
         assert_eq!(z.groups, Dock::new(&t23).groups);
         // A layout from before R13 (no areas) is all at the top.
-        let old: Layout = serde_json::from_str(r#"{"name":"Old","groups":[{"tabs":["Trimmer"],"active":0,"width":0}],"height":300,"track_list_w":200}"#).unwrap();
+        let old: Layout =
+            serde_json::from_str(r#"{"name":"Old","groups":[{"tabs":["Trimmer"],"active":0,"width":0}],"height":300,"track_list_w":200}"#).unwrap();
         assert_eq!((old.groups[0].area, old.bottom_h, old.hidden.len(), old.floating.len()), (Area::Top, None, 0, 0));
     }
 
@@ -1337,7 +1379,13 @@ mod tests {
         // Docked and floating at once, a NaN rect, an empty rect: sanitised.
         let f = |panel, rect| FloatWin { panel, rect, monitor: String::new() };
         let bad = Layout {
-            floating: vec![f(VideoPreview, [0.0, 0.0, 300.0, 200.0]), f(Explorer, [f32::NAN, 0.0, 9.0, 9.0]), f(ColorGrading, [0.0; 4]), f(Properties, [5.0, 5.0, 400.0, 300.0]), f(Properties, [9.0, 9.0, 400.0, 300.0])],
+            floating: vec![
+                f(VideoPreview, [0.0, 0.0, 300.0, 200.0]),
+                f(Explorer, [f32::NAN, 0.0, 9.0, 9.0]),
+                f(ColorGrading, [0.0; 4]),
+                f(Properties, [5.0, 5.0, 400.0, 300.0]),
+                f(Properties, [9.0, 9.0, 400.0, 300.0]),
+            ],
             ..Dock::new(&t23).layout("")
         };
         let mut v = Dock::new(&t23);
@@ -1445,10 +1493,44 @@ mod tests {
         let left23 = vec![Explorer, ProjectMedia, MediaGenerators, Overlays, Transitions, VideoFx, ColorGrading];
         use Area::{Bottom, Top};
         let table: Vec<(Builtin, &Theme, Vec<(Vec<Panel>, Panel, Area)>, Option<f32>)> = vec![
-            (Builtin::AudioMixing, &t23, vec![([vec![MixingConsole], left23.clone()].concat(), MixingConsole, Top), (vec![VideoPreview], VideoPreview, Top)], Some(438.0)),
-            (Builtin::ColorCorrection, &t23, vec![(left23.clone(), ColorGrading, Top), (vec![VideoScopes], VideoScopes, Top), (vec![VideoPreview], VideoPreview, Top), (vec![MasterBus], MasterBus, Top)], Some(438.0)),
-            (Builtin::Source, &t23, vec![(left23.clone(), ProjectMedia, Top), (vec![Trimmer], Trimmer, Top), (vec![VideoPreview], VideoPreview, Top), (vec![MasterBus], MasterBus, Top)], None),
-            (Builtin::TimelineTop, &t23, vec![(left23.clone(), ProjectMedia, Bottom), (vec![VideoPreview, Trimmer], VideoPreview, Bottom), (vec![MasterBus], MasterBus, Bottom)], None),
+            (
+                Builtin::AudioMixing,
+                &t23,
+                vec![([vec![MixingConsole], left23.clone()].concat(), MixingConsole, Top), (vec![VideoPreview], VideoPreview, Top)],
+                Some(438.0),
+            ),
+            (
+                Builtin::ColorCorrection,
+                &t23,
+                vec![
+                    (left23.clone(), ColorGrading, Top),
+                    (vec![VideoScopes], VideoScopes, Top),
+                    (vec![VideoPreview], VideoPreview, Top),
+                    (vec![MasterBus], MasterBus, Top),
+                ],
+                Some(438.0),
+            ),
+            (
+                Builtin::Source,
+                &t23,
+                vec![
+                    (left23.clone(), ProjectMedia, Top),
+                    (vec![Trimmer], Trimmer, Top),
+                    (vec![VideoPreview], VideoPreview, Top),
+                    (vec![MasterBus], MasterBus, Top),
+                ],
+                None,
+            ),
+            (
+                Builtin::TimelineTop,
+                &t23,
+                vec![
+                    (left23.clone(), ProjectMedia, Bottom),
+                    (vec![VideoPreview, Trimmer], VideoPreview, Bottom),
+                    (vec![MasterBus], MasterBus, Bottom),
+                ],
+                None,
+            ),
         ];
         for (b, t, want, h) in table {
             let d = Dock::builtin(b, t);

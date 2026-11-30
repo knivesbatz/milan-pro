@@ -346,7 +346,13 @@ fn envelope(kind: &str, video: bool) -> Option<EnvKind> {
 fn env_value(kind: EnvKind, v: f64, neutral: f64) -> f32 {
     match kind {
         EnvKind::Volume => db(v),
-        EnvKind::Mute => if (v - neutral).abs() < 0.5 { 1.0 } else { 0.0 },
+        EnvKind::Mute => {
+            if (v - neutral).abs() < 0.5 {
+                1.0
+            } else {
+                0.0
+            }
+        }
         EnvKind::Pan | EnvKind::FadeToColor => v.clamp(-1.0, 1.0) as f32,
         // VEGAS's velocity points are the rate itself (1 = 100 %), as Milan's are.
         EnvKind::Velocity => edit::env_clamp(kind, v as f32),
@@ -426,7 +432,8 @@ fn flatten(v: &VFx) -> (BTreeMap<String, Keyframes<f32>>, BTreeMap<String, Strin
         let sfx = suffixes(&p.kind, vals.len());
         for (i, sfx) in sfx.iter().enumerate().take(vals.len().max(1)) {
             let key = |t: f64, v: f32, c: &str| Keyframe { t, v, curve: curve(c, Curve::Linear) };
-            let mut keys: Vec<Keyframe<f32>> = p.keys.iter().filter_map(|k| components(&k.v).get(i).map(|v| key(k.t.max(0.0), *v, &k.curve))).collect();
+            let mut keys: Vec<Keyframe<f32>> =
+                p.keys.iter().filter_map(|k| components(&k.v).get(i).map(|v| key(k.t.max(0.0), *v, &k.curve))).collect();
             if keys.is_empty() {
                 let Some(v) = vals.get(i) else { continue };
                 keys.push(key(0.0, *v, "Linear"));
@@ -461,7 +468,12 @@ pub fn rtf_plain(s: &str) -> Option<(String, Option<String>)> {
                 depth += 1;
                 // Header groups (font and colour tables, destinations) hold no text.
                 let rest: String = chars[i + 1..].iter().take(10).collect();
-                if skip_depth.is_none() && (rest.starts_with("\\fonttbl") || rest.starts_with("\\colortbl") || rest.starts_with("\\*") || rest.starts_with("\\stylesheet")) {
+                if skip_depth.is_none()
+                    && (rest.starts_with("\\fonttbl")
+                        || rest.starts_with("\\colortbl")
+                        || rest.starts_with("\\*")
+                        || rest.starts_with("\\stylesheet"))
+                {
                     skip_depth = Some(depth);
                 }
             }
@@ -544,7 +556,15 @@ pub fn fx_from_vegas(v: &VFx, at: &str, warnings: &mut Vec<String>) -> Fx {
         warnings.push(format!("{at}: {what} is not available in Milan Pro; kept disabled as an OFX placeholder"));
         return Fx { id, plugin: vegas_map::placeholder(&v.id), enabled: false, params, text, auto: Default::default(), blob: Default::default() };
     };
-    let mut fx = Fx { id, plugin: m.milan.to_string(), enabled: !v.bypass, params: BTreeMap::new(), text: BTreeMap::new(), auto: Default::default(), blob: Default::default() };
+    let mut fx = Fx {
+        id,
+        plugin: m.milan.to_string(),
+        enabled: !v.bypass,
+        params: BTreeMap::new(),
+        text: BTreeMap::new(),
+        auto: Default::default(),
+        blob: Default::default(),
+    };
     // What the VEGAS plug-in implies first; its parameters override that.
     for (k, v) in m.set {
         fx.params.insert(k.to_string(), Keyframes { keys: vec![Keyframe { t: 0.0, v: *v, curve: Curve::Linear }] });
@@ -622,7 +642,13 @@ fn motion_keys(keys: &[VMotionKey], size: (f64, f64), snap: &dyn Fn(f64) -> f64)
 
 /// The pool item for `path`, added on first use: the probed item, or an offline one (plus a warning) when the
 /// probe failed.
-pub(crate) fn media_id(pool: &mut Vec<MediaItem>, probed: &HashMap<String, Result<MediaItem, String>>, path: &str, video: bool, warnings: &mut Vec<String>) -> String {
+pub(crate) fn media_id(
+    pool: &mut Vec<MediaItem>,
+    probed: &HashMap<String, Result<MediaItem, String>>,
+    path: &str,
+    video: bool,
+    warnings: &mut Vec<String>,
+) -> String {
     if let Some(m) = pool.iter().find(|m| m.path.as_os_str() == path && m.generator.is_none()) {
         return m.id.clone();
     }
@@ -747,11 +773,15 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
                 warnings.push(format!("{name}: the {} envelope was not imported", env.kind));
                 continue;
             };
-            let keys = env.points.iter().map(|pt| {
-                // Milan's Mute points always switch (as edit::env_insert makes them), whatever curve VEGAS stored.
-                let curve = if k == EnvKind::Mute { Curve::Hold } else { curve(&pt.curve, Curve::Linear) };
-                Keyframe { t: snap(pt.t), v: edit::env_clamp(k, env_value(k, pt.v, env.neutral)), curve }
-            }).collect();
+            let keys = env
+                .points
+                .iter()
+                .map(|pt| {
+                    // Milan's Mute points always switch (as edit::env_insert makes them), whatever curve VEGAS stored.
+                    let curve = if k == EnvKind::Mute { Curve::Hold } else { curve(&pt.curve, Curve::Linear) };
+                    Keyframe { t: snap(pt.t), v: edit::env_clamp(k, env_value(k, pt.v, env.neutral)), curve }
+                })
+                .collect();
             tr.envelopes.push(Envelope { kind: k, points: Keyframes { keys } });
         }
         for ev in &t.events {
@@ -762,7 +792,13 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
                 // Generated media: a pool item of its own, drawn by the generator.
                 let fx = fx_from_vegas(g, &format!("{at}: generated media"), &mut warnings);
                 let [w, h] = ev.src_size.filter(|[w, h]| *w > 0.0 && *h > 0.0).unwrap_or([size.0, size.1]);
-                let gname = if !ev.name.is_empty() { ev.name.clone() } else if !g.preset.is_empty() { g.preset.clone() } else { g.name.clone() };
+                let gname = if !ev.name.is_empty() {
+                    ev.name.clone()
+                } else if !g.preset.is_empty() {
+                    g.preset.clone()
+                } else {
+                    g.name.clone()
+                };
                 let item = MediaItem {
                     id: uuid::Uuid::new_v4().to_string(),
                     name: if gname.is_empty() { "Generated Media".into() } else { gname },
@@ -808,12 +844,17 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
             c.stream = ev.stream.max(0) as u32;
             for tk in ev.takes.iter().filter(|tk| !tk.path.is_empty()) {
                 let media_id = media_id(&mut p.media_pool, probed, &tk.path, video, &mut warnings);
-                let name = if tk.name.is_empty() { Path::new(&tk.path).file_name().map_or(tk.path.clone(), |n| n.to_string_lossy().into_owned()) } else { tk.name.clone() };
+                let name = if tk.name.is_empty() {
+                    Path::new(&tk.path).file_name().map_or(tk.path.clone(), |n| n.to_string_lossy().into_owned())
+                } else {
+                    tk.name.clone()
+                };
                 // shortcut: a take plays in the event's direction; a take reversed differently from it plays the other way.
                 c.takes.push(Take { media_id, in_point: in_point(tk.offset, tk.reverse), name });
             }
             if let Some([sw, sh]) = ev.src_size.filter(|[w, h]| *w > 0.0 && *h > 0.0) {
-                let keys: Vec<_> = ev.pan_crop.iter().map(|k| Keyframe { t: snap(k.t), v: pan_crop(k, (sw, sh)), curve: curve(&k.curve, Curve::Smooth) }).collect();
+                let keys: Vec<_> =
+                    ev.pan_crop.iter().map(|k| Keyframe { t: snap(k.t), v: pan_crop(k, (sw, sh)), curve: curve(&k.curve, Curve::Smooth) }).collect();
                 // VEGAS gives every video event one full-frame key; Milan stores none for that.
                 if keys.iter().any(|k| k.v != PanCrop::default()) {
                     c.pan_crop = Keyframes { keys };
@@ -829,7 +870,15 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
                         warnings.push(format!("{at}: the {} envelope was not imported", env.kind));
                         continue;
                     }
-                    let keys = env.points.iter().map(|pt| Keyframe { t: snap(pt.t), v: env_value(EnvKind::Velocity, pt.v, env.neutral), curve: curve(&pt.curve, Curve::Linear) }).collect();
+                    let keys = env
+                        .points
+                        .iter()
+                        .map(|pt| Keyframe {
+                            t: snap(pt.t),
+                            v: env_value(EnvKind::Velocity, pt.v, env.neutral),
+                            curve: curve(&pt.curve, Curve::Linear),
+                        })
+                        .collect();
                     c.envelopes.push(Envelope { kind: EnvKind::Velocity, points: Keyframes { keys } });
                 }
             } else {
@@ -843,10 +892,14 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
     tl.master.video_fx = e.output_fx.iter().map(|f| fx_from_vegas(f, "Video output FX", &mut warnings)).collect();
     tl.master.audio_fx = e.master_fx.iter().filter_map(|f| audio_fx_from_vegas(f, "Master bus FX", &mut warnings)).collect();
     tl.markers = e.markers.iter().map(|m| Marker { position: snap(m.t), name: m.name.clone(), color: MARKER_COLOR }).collect();
-    tl.regions = e.regions.iter().map(|r| {
-        let (start, end) = span(r);
-        Region { start, end, name: r.name.clone() }
-    }).collect();
+    tl.regions = e
+        .regions
+        .iter()
+        .map(|r| {
+            let (start, end) = span(r);
+            Region { start, end, name: r.name.clone() }
+        })
+        .collect();
     tl.loop_region = e.loop_region.as_ref().map(span).filter(|(a, b)| b > a);
     // Not saved yet: the save prompt protects it, and Save asks where (never over the .veg).
     p.modified = true;
@@ -980,7 +1033,17 @@ mod tests {
     }"#;
 
     fn probed() -> HashMap<String, Result<MediaItem, String>> {
-        let item = |path: &str, t| Ok(MediaItem { id: uuid::Uuid::new_v4().to_string(), path: path.into(), name: path[5..].into(), media_type: t, duration: 60.0, audio_streams: 2, ..Default::default() });
+        let item = |path: &str, t| {
+            Ok(MediaItem {
+                id: uuid::Uuid::new_v4().to_string(),
+                path: path.into(),
+                name: path[5..].into(),
+                media_type: t,
+                duration: 60.0,
+                audio_streams: 2,
+                ..Default::default()
+            })
+        };
         HashMap::from([
             (r"C:\m\a.mp4".to_string(), item(r"C:\m\a.mp4", MediaType::Video)),
             (r"C:\m\b.mp4".to_string(), item(r"C:\m\b.mp4", MediaType::Video)),
@@ -1000,7 +1063,15 @@ mod tests {
     #[test]
     fn vegas_compositing_modes_map() {
         use Composite::*;
-        for (name, mode) in [("SrcAlpha3D", ThreeD), ("Cut", Cut), ("HardLight", HardLight), ("Dodge", Dodge), ("Burn", Burn), ("DifferenceSquared", DifferenceSquared), ("Multiply", Multiply)] {
+        for (name, mode) in [
+            ("SrcAlpha3D", ThreeD),
+            ("Cut", Cut),
+            ("HardLight", HardLight),
+            ("Dodge", Dodge),
+            ("Burn", Burn),
+            ("DifferenceSquared", DifferenceSquared),
+            ("Multiply", Multiply),
+        ] {
             assert_eq!(composite(name), Some(mode), "{name}");
         }
         assert_eq!(composite("Custom"), None);
@@ -1173,7 +1244,10 @@ mod tests {
         let e = read_vegas_json(FIXTURE_V2).unwrap();
         let (p, w) = to_project(&e, &probed());
         let s = &p.settings;
-        assert_eq!((s.field_order, s.par, s.render_quality, s.motion_blur, s.deinterlace, s.bit_depth), (FieldOrder::Upper, 1.0926, crate::decode::Quality::Good, BlurType::Pyramid, Deinterlace::Interpolate, 24));
+        assert_eq!(
+            (s.field_order, s.par, s.render_quality, s.motion_blur, s.deinterlace, s.bit_depth),
+            (FieldOrder::Upper, 1.0926, crate::decode::Quality::Good, BlurType::Pyramid, Deinterlace::Interpolate, 24)
+        );
         // R55: VEGAS's 5.1 master becomes Milan's (R10a), without a warning.
         assert!(s.layout == BusMode::Surround51 && !w.iter().any(|x| x.starts_with("Master bus mode")), "{w:?}");
         let v = &p.timeline.video_tracks[0];
@@ -1182,7 +1256,10 @@ mod tests {
         assert_eq!(m.len(), 2);
         assert_eq!(m[0].v, Motion::default());
         let k = m[1].v;
-        assert!((k.x - 0.1).abs() < 1e-6 && (k.y - 0.1).abs() < 1e-6 && k.w == 0.5 && k.h == 0.5 && k.rot == -10.0 && m[1].curve == Curve::Linear, "{k:?}");
+        assert!(
+            (k.x - 0.1).abs() < 1e-6 && (k.y - 0.1).abs() < 1e-6 && k.w == 0.5 && k.h == 0.5 && k.rot == -10.0 && m[1].curve == Curve::Linear,
+            "{k:?}"
+        );
         assert!(v.shadow.on && !v.glow.on);
         // Parent/child compositing.
         assert!(!v.child && v.parent_mode == Composite::Multiply && v.parent_motion.keys.is_empty());
@@ -1190,7 +1267,10 @@ mod tests {
         assert!(child.child && child.composite == Composite::Add);
         // Audio FX by name: Track EQ and a bypassed Track Compressor; Vinyl Restoration is left out and reported.
         let a = &p.timeline.audio_tracks[0];
-        assert_eq!(a.fx.iter().map(|f| (f.plugin.as_str(), f.enabled)).collect::<Vec<_>>(), [("milan.afx.eq", true), ("milan.afx.compressor", false)]);
+        assert_eq!(
+            a.fx.iter().map(|f| (f.plugin.as_str(), f.enabled)).collect::<Vec<_>>(),
+            [("milan.afx.eq", true), ("milan.afx.compressor", false)]
+        );
         assert!(w.iter().any(|x| x == "Music: track FX: audio FX Vinyl Restoration is not available in Milan Pro and was left out"), "{w:?}");
         let c = &a.clips[0];
         assert!(c.normalize && !c.looping);
@@ -1211,10 +1291,10 @@ mod tests {
         let (sw, sh) = (1920.0, 1080.0);
         let cases = [
             ([480.0, 270.0], [1440.0, 270.0], [480.0, 810.0]),
-            ([1920.0, 0.0], [0.0, 0.0], [1920.0, 1080.0]),    // flipped horizontally
-            ([0.0, 1080.0], [1920.0, 1080.0], [0.0, 0.0]),    // flipped vertically
-            ([1000.0, 200.0], [1000.0, 740.0], [40.0, 200.0]), // turned 90 degrees
-            ([900.0, 100.0], [1500.0, 700.0], [500.0, 500.0]), // turned 45 degrees
+            ([1920.0, 0.0], [0.0, 0.0], [1920.0, 1080.0]),      // flipped horizontally
+            ([0.0, 1080.0], [1920.0, 1080.0], [0.0, 0.0]),      // flipped vertically
+            ([1000.0, 200.0], [1000.0, 740.0], [40.0, 200.0]),  // turned 90 degrees
+            ([900.0, 100.0], [1500.0, 700.0], [500.0, 500.0]),  // turned 45 degrees
             ([1000.0, 900.0], [400.0, 900.0], [1000.0, 300.0]), // turned 180 degrees
         ];
         for (tl, tr, bl) in cases {

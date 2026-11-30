@@ -114,16 +114,98 @@ impl Icon {
     pub const ALL: &[Icon] = {
         use Icon::*;
         &[
-            New, Open, Save, Render, Properties, Cut, Copy, Paste, Undo, Redo, Tutorials, WhatsThis, Record, Loop,
-            PlayFromStart, Play, Pause, Stop, GoToStart, GoToEnd, PrevFrame, NextFrame, NormalEdit, EnvelopeEdit,
-            SelectionEdit, ZoomEdit, Delete, Trim, TrimStart, TrimEnd, Split, SmartSplit, Lock, InsertMarker,
-            InsertRegion, Snapping, AutoCrossfade, AutoRipple, LockEnvelopes, IgnoreGrouping, ColorGrading,
-            OpenParent, OpenNested, CreateNested, LengthCursor, LengthSelEnd, LengthLength, More, Mute, Solo,
-            TrackFx, CompositingMode, PanCrop, GeneratedMedia, TrackVideo, TrackAudio, ExpandKeyframes, FaderThumb,
-            PanThumb, Downmix, Dim, MixingConsole, ExternalMonitor, SplitScreen, Overlays, SnapshotCopy,
-            SnapshotSave, AutoPreview, DockMaximize, DockClose, Logo, DropDown, Search, Folder, RemoveUnused, Capture,
-            DeviceMedia, WebMedia, Views, Back, Forward, Up, Refresh, Favorite, FxBadge, Import, MediaBin, StatusPreview,
-            StatusFrame, StatusDisplay, SizeAboutCenter, InsertBus,
+            New,
+            Open,
+            Save,
+            Render,
+            Properties,
+            Cut,
+            Copy,
+            Paste,
+            Undo,
+            Redo,
+            Tutorials,
+            WhatsThis,
+            Record,
+            Loop,
+            PlayFromStart,
+            Play,
+            Pause,
+            Stop,
+            GoToStart,
+            GoToEnd,
+            PrevFrame,
+            NextFrame,
+            NormalEdit,
+            EnvelopeEdit,
+            SelectionEdit,
+            ZoomEdit,
+            Delete,
+            Trim,
+            TrimStart,
+            TrimEnd,
+            Split,
+            SmartSplit,
+            Lock,
+            InsertMarker,
+            InsertRegion,
+            Snapping,
+            AutoCrossfade,
+            AutoRipple,
+            LockEnvelopes,
+            IgnoreGrouping,
+            ColorGrading,
+            OpenParent,
+            OpenNested,
+            CreateNested,
+            LengthCursor,
+            LengthSelEnd,
+            LengthLength,
+            More,
+            Mute,
+            Solo,
+            TrackFx,
+            CompositingMode,
+            PanCrop,
+            GeneratedMedia,
+            TrackVideo,
+            TrackAudio,
+            ExpandKeyframes,
+            FaderThumb,
+            PanThumb,
+            Downmix,
+            Dim,
+            MixingConsole,
+            ExternalMonitor,
+            SplitScreen,
+            Overlays,
+            SnapshotCopy,
+            SnapshotSave,
+            AutoPreview,
+            DockMaximize,
+            DockClose,
+            Logo,
+            DropDown,
+            Search,
+            Folder,
+            RemoveUnused,
+            Capture,
+            DeviceMedia,
+            WebMedia,
+            Views,
+            Back,
+            Forward,
+            Up,
+            Refresh,
+            Favorite,
+            FxBadge,
+            Import,
+            MediaBin,
+            StatusPreview,
+            StatusFrame,
+            StatusDisplay,
+            SizeAboutCenter,
+            InsertBus,
         ]
     };
 }
@@ -160,8 +242,8 @@ pub fn paint_icon_on_light(painter: &Painter, rect: Rect, icon: Icon) {
 /// 2000/XP icon tones (folder yellows, document cream, steel blues, leaf greens, two more greys). Every icon colour is
 /// snapped to its nearest member.
 const PALETTE_2006: [u32; 24] = [
-    0x000000, 0x404040, 0x808080, 0xA0A0A0, 0xC0C0C0, 0xE0E0E0, 0xFFFFFF, 0x000080, 0x0000FF, 0x3366CC, 0x6699FF, 0x008080,
-    0x00A0C0, 0x008000, 0x339933, 0x99CC66, 0x800000, 0xFF0000, 0xCC6666, 0x808000, 0xFFCC33, 0xCC9933, 0x800080, 0xF0E0C0,
+    0x000000, 0x404040, 0x808080, 0xA0A0A0, 0xC0C0C0, 0xE0E0E0, 0xFFFFFF, 0x000080, 0x0000FF, 0x3366CC, 0x6699FF, 0x008080, 0x00A0C0, 0x008000,
+    0x339933, 0x99CC66, 0x800000, 0xFF0000, 0xCC6666, 0x808000, 0xFFCC33, 0xCC9933, 0x800080, 0xF0E0C0,
 ];
 
 fn quantize_2006(c: Color32) -> Color32 {
@@ -534,7 +616,14 @@ fn draw(p: &Pen, icon: Icon) {
         }
         SelectionEdit => {
             p.pointer(1.5, 0.5, 0.85, p.paper());
-            for (a, b) in [((8.0, 9.0), (10.0, 9.0)), ((12.0, 9.0), (14.5, 9.0)), ((14.5, 11.0), (14.5, 12.5)), ((8.0, 14.5), (10.0, 14.5)), ((12.0, 14.5), (14.5, 14.5)), ((8.0, 11.0), (8.0, 12.5))] {
+            for (a, b) in [
+                ((8.0, 9.0), (10.0, 9.0)),
+                ((12.0, 9.0), (14.5, 9.0)),
+                ((14.5, 11.0), (14.5, 12.5)),
+                ((8.0, 14.5), (10.0, 14.5)),
+                ((12.0, 14.5), (14.5, 14.5)),
+                ((8.0, 11.0), (8.0, 12.5)),
+            ] {
                 p.line(&[a, b], ink);
             }
         }
@@ -854,7 +943,12 @@ fn draw(p: &Pen, icon: Icon) {
         }
         StatusDisplay => {
             p.rect(3.0, 4.0, 10.0, 8.0, ink);
-            for (a, b, c) in [((1.0, 4.0), (1.0, 1.0), (4.0, 1.0)), ((12.0, 1.0), (15.0, 1.0), (15.0, 4.0)), ((1.0, 12.0), (1.0, 15.0), (4.0, 15.0)), ((12.0, 15.0), (15.0, 15.0), (15.0, 12.0))] {
+            for (a, b, c) in [
+                ((1.0, 4.0), (1.0, 1.0), (4.0, 1.0)),
+                ((12.0, 1.0), (15.0, 1.0), (15.0, 4.0)),
+                ((1.0, 12.0), (1.0, 15.0), (4.0, 15.0)),
+                ((12.0, 15.0), (15.0, 15.0), (15.0, 12.0)),
+            ] {
                 p.line(&[a, b, c], ink);
             }
         }

@@ -36,7 +36,8 @@ fn shown(p: &Project) -> Vec<&Clip> {
     let mut out: Vec<&Clip> = Vec::new();
     for c in multicam_events(p) {
         let i = out.partition_point(|s| s.position < c.position);
-        let free = (i == 0 || out[i - 1].position + out[i - 1].duration <= c.position) && out.get(i).is_none_or(|s| c.position + c.duration <= s.position);
+        let free =
+            (i == 0 || out[i - 1].position + out[i - 1].duration <= c.position) && out.get(i).is_none_or(|s| c.position + c.duration <= s.position);
         if free {
             out.insert(i, c);
         }
@@ -73,7 +74,14 @@ pub fn grid(p: &Project) -> Project {
     }
     q.timeline.track_groups.iter_mut().for_each(|g| g.solo = false);
     use crate::plugins::{find, new_fx};
-    let black = MediaItem { id: BLACK.into(), name: "Black".into(), media_type: MediaType::Image, duration: 86400.0, generator: find("milan.gen.solid").map(|s| new_fx(s, None)), ..Default::default() };
+    let black = MediaItem {
+        id: BLACK.into(),
+        name: "Black".into(),
+        media_type: MediaType::Image,
+        duration: 86400.0,
+        generator: find("milan.gen.solid").map(|s| new_fx(s, None)),
+        ..Default::default()
+    };
     let mut bg = Track::new("Multicamera", TrackKind::Video);
     let mut tracks: Vec<Track> = (0..n)
         .map(|k| {
@@ -158,7 +166,14 @@ mod tests {
     fn solid(id: &str, preset: &str) -> MediaItem {
         use crate::plugins::{find, new_fx};
         let s = find("milan.gen.solid").unwrap();
-        MediaItem { id: id.into(), name: id.into(), media_type: MediaType::Image, duration: 86400.0, generator: Some(new_fx(s, s.presets.iter().find(|p| p.name == preset))), ..Default::default() }
+        MediaItem {
+            id: id.into(),
+            name: id.into(),
+            media_type: MediaType::Image,
+            duration: 86400.0,
+            generator: Some(new_fx(s, s.presets.iter().find(|p| p.name == preset))),
+            ..Default::default()
+        }
     }
 
     fn frame(p: &Project, t: f64) -> Vec<Rgba8> {
@@ -177,7 +192,10 @@ mod tests {
         let (red, blue, green) = (solid("r", "Red"), solid("b", "Blue"), solid("g", "Green"));
         let mut c = Clip::from_media(&red, 0.0);
         c.duration = 4.0;
-        c.takes = vec![Take { media_id: "b".into(), in_point: 0.0, name: "b".into() }, Take { media_id: String::new(), in_point: 0.0, name: String::new() }];
+        c.takes = vec![
+            Take { media_id: "b".into(), in_point: 0.0, name: "b".into() },
+            Take { media_id: String::new(), in_point: 0.0, name: String::new() },
+        ];
         let mut after = Clip::from_media(&green, 4.0);
         after.duration = 2.0;
         p.timeline.video_tracks[0].clips = vec![c, after];

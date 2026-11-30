@@ -24,7 +24,8 @@ pub fn dir() -> PathBuf {
 
 /// Every example export, by file name, sorted.
 pub fn examples() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir()).expect("tests/vegas").flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(".milan.json")).collect();
+    let mut v: Vec<PathBuf> =
+        std::fs::read_dir(dir()).expect("tests/vegas").flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(".milan.json")).collect();
     v.sort();
     v
 }
@@ -82,7 +83,8 @@ fn same_value(a: &Value, b: &Value) -> bool {
 pub fn check(file: &Path) -> Vec<String> {
     let name = file.file_name().unwrap().to_string_lossy().into_owned();
     let exp_path = PathBuf::from(file.to_string_lossy().replace(".milan.json", ".expected.json"));
-    let exp: Value = serde_json::from_str(&std::fs::read_to_string(&exp_path).unwrap_or_else(|e| panic!("{}: {e}", exp_path.display()))).expect("expected JSON");
+    let exp: Value =
+        serde_json::from_str(&std::fs::read_to_string(&exp_path).unwrap_or_else(|e| panic!("{}: {e}", exp_path.display()))).expect("expected JSON");
     let (got, warnings) = import(file);
     if let Some(d) = std::env::var_os("MILAN_VEGAS_EXAMPLES_DUMP") {
         let out = PathBuf::from(d).join(name.replace(".milan.json", ".imported.json"));

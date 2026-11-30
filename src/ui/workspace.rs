@@ -98,7 +98,15 @@ pub fn resize(b: &BoxPx, h: (i8, i8), p: Pos2, lock_aspect: bool, about_center: 
     let old = b.size.abs();
     let (hx, hy) = (h.0 as f32, h.1 as f32);
     // From the fixed side (or twice from the centre) to the pointer.
-    let ext = |hk: f32, lk: f32, ok: f32| if hk == 0.0 { ok } else if about_center { 2.0 * lk * hk } else { lk * hk + ok * 0.5 };
+    let ext = |hk: f32, lk: f32, ok: f32| {
+        if hk == 0.0 {
+            ok
+        } else if about_center {
+            2.0 * lk * hk
+        } else {
+            lk * hk + ok * 0.5
+        }
+    };
     let mut e = vec2(ext(hx, l.x, old.x), ext(hy, l.y, old.y)).max(Vec2::splat(1.0));
     if lock_aspect && old.x > 0.0 && old.y > 0.0 {
         let k = match (hx != 0.0, hy != 0.0) {
@@ -214,7 +222,15 @@ impl Workspace {
 
     /// Draw the workspace in `rect` for a pixel space `size` big, with `backdrop` (given the workspace→screen mapping)
     /// under box `b`, and run this frame's drag. Returns the response (for a context menu) and the dragged box.
-    pub fn show(&mut self, ui: &mut Ui, rect: Rect, size: Vec2, b: BoxPx, editable: bool, backdrop: impl FnOnce(&Painter, &dyn Fn(Pos2) -> Pos2)) -> (Response, Option<BoxPx>) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        size: Vec2,
+        b: BoxPx,
+        editable: bool,
+        backdrop: impl FnOnce(&Painter, &dyn Fn(Pos2) -> Pos2),
+    ) -> (Response, Option<BoxPx>) {
         let t = theme::get();
         let resp = ui.interact(rect, ui.id().with("workspace"), Sense::click_and_drag());
         let view = self.view.get_or_insert_with(|| View::fit(rect, size));
@@ -291,7 +307,13 @@ impl Workspace {
         let ring: Vec<Pos2> = (0..=64).map(|k| c + Vec2::angled(k as f32 / 64.0 * std::f32::consts::TAU) * r).collect();
         p.extend(Shape::dashed_line(&ring, Stroke::new(1.0_f32, ink), 3.0, 3.0));
         for (hx, hy) in HANDLES {
-            p.rect(Rect::from_center_size(sc(hx as f32, hy as f32), vec2(6.0, 6.0)), 0.0, Color32::WHITE, Stroke::new(1.0_f32, ink), StrokeKind::Middle);
+            p.rect(
+                Rect::from_center_size(sc(hx as f32, hy as f32), vec2(6.0, 6.0)),
+                0.0,
+                Color32::WHITE,
+                Stroke::new(1.0_f32, ink),
+                StrokeKind::Middle,
+            );
         }
         // The "F" shows which way up (and round) the picture is.
         let galley = p.layout_no_wrap("F".into(), t.bold(16.0), ink);

@@ -242,19 +242,40 @@ pub fn write(cut: &Cut) -> (String, Vec<String>) {
                     }
                     if (c.rate - 1.0).abs() > 1e-6 || c.reverse {
                         let speed = format!("{}", (c.rate * 100.0 * 1000.0).round() / 1000.0);
-                        filter(&mut x, "Time Remap", "timeremap", "motion", if video { "video" } else { "audio" }, &[
-                            ("variablespeed", "variablespeed", "0", "1", "0".into()),
-                            ("speed", "speed", "-10000", "10000", speed),
-                            ("reverse", "reverse", "", "", tf(c.reverse).into()),
-                            ("frameblending", "frameblending", "", "", "FALSE".into()),
-                        ]);
+                        filter(
+                            &mut x,
+                            "Time Remap",
+                            "timeremap",
+                            "motion",
+                            if video { "video" } else { "audio" },
+                            &[
+                                ("variablespeed", "variablespeed", "0", "1", "0".into()),
+                                ("speed", "speed", "-10000", "10000", speed),
+                                ("reverse", "reverse", "", "", tf(c.reverse).into()),
+                                ("frameblending", "frameblending", "", "", "FALSE".into()),
+                            ],
+                        );
                     }
                     if video && c.opacity < 1.0 {
-                        filter(&mut x, "Opacity", "opacity", "motion", "video", &[("opacity", "opacity", "0", "100", format!("{}", (c.opacity * 100.0 * 100.0).round() / 100.0))]);
+                        filter(
+                            &mut x,
+                            "Opacity",
+                            "opacity",
+                            "motion",
+                            "video",
+                            &[("opacity", "opacity", "0", "100", format!("{}", (c.opacity * 100.0 * 100.0).round() / 100.0))],
+                        );
                     }
                     if !video && c.gain_db != 0.0 {
                         let level = 10f32.powf(c.gain_db / 20.0);
-                        filter(&mut x, "Audio Levels", "audiolevels", "audiolevels", "audio", &[("level", "Level", "0", "3.98109", format!("{level:.6}"))]);
+                        filter(
+                            &mut x,
+                            "Audio Levels",
+                            "audiolevels",
+                            "audiolevels",
+                            "audio",
+                            &[("level", "Level", "0", "3.98109", format!("{level:.6}"))],
+                        );
                     }
                     if !video {
                         x.open("sourcetrack", &[]);
@@ -374,7 +395,11 @@ fn file_info<'a>(files: &'a mut HashMap<String, FileInfo>, f: &El, fps: f64, dir
             has_audio: media.is_some_and(|m| m.child("audio").is_some()),
             width: sc.and_then(|s| s.i64_of("width")).unwrap_or(0) as u32,
             height: sc.and_then(|s| s.i64_of("height")).unwrap_or(0) as u32,
-            sample_rate: media.and_then(|m| m.child("audio")).and_then(|a| a.find("samplerate")).and_then(|s| s.text.trim().parse().ok()).unwrap_or(0),
+            sample_rate: media
+                .and_then(|m| m.child("audio"))
+                .and_then(|a| a.find("samplerate"))
+                .and_then(|s| s.text.trim().parse().ok())
+                .unwrap_or(0),
         };
         files.insert(id.clone(), info);
     }
@@ -410,7 +435,13 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
     for video in [true, false] {
         let Some(kind) = media.child(if video { "video" } else { "audio" }) else { continue };
         for (tn, track) in kind.children_named("track").enumerate() {
-            let mut t = CutTrack { video, name: format!("{} {}", if video { "Video" } else { "Audio" }, tn + 1), muted: !track.bool_of("enabled").unwrap_or(true), locked: track.bool_of("locked").unwrap_or(false), clips: Vec::new() };
+            let mut t = CutTrack {
+                video,
+                name: format!("{} {}", if video { "Video" } else { "Audio" }, tn + 1),
+                muted: !track.bool_of("enabled").unwrap_or(true),
+                locked: track.bool_of("locked").unwrap_or(false),
+                clips: Vec::new(),
+            };
             let mut channels: Vec<Option<usize>> = Vec::new();
             let mut ids: Vec<String> = Vec::new();
             let mut pending: Option<f64> = None; // a transition's length waiting for the clip after it
@@ -432,7 +463,11 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
                     "clipitem" => {
                         let (start, end) = (item.i64_of("start").unwrap_or(-1), item.i64_of("end").unwrap_or(-1));
                         if start < 0 || end <= start {
-                            warnings.push(format!("{}: the clip item {} is not placed on the timeline and was skipped", t.name, item.text_of("name").unwrap_or("?")));
+                            warnings.push(format!(
+                                "{}: the clip item {} is not placed on the timeline and was skipped",
+                                t.name,
+                                item.text_of("name").unwrap_or("?")
+                            ));
                             continue;
                         }
                         let info = item.child("file").and_then(|f| file_info(&mut files, f, fps, dir));
@@ -465,7 +500,10 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
                                         c.reverse = true;
                                     }
                                     if param(e, "variablespeed").is_some_and(|v| v != "0") {
-                                        warnings.push(format!("{}: the event at {:.3} s has a variable speed ramp; its average speed is used", t.name, c.start));
+                                        warnings.push(format!(
+                                            "{}: the event at {:.3} s has a variable speed ramp; its average speed is used",
+                                            t.name, c.start
+                                        ));
                                     }
                                 }
                                 "opacity" => {
@@ -478,12 +516,19 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
                                         c.gain_db = if v > 0.0 { 20.0 * v.log10() } else { -120.0 };
                                     }
                                 }
-                                _ => warnings.push(format!("{}: the event at {:.3} s: the {} filter is not available in Milan Pro and was left out", t.name, c.start, if name.is_empty() { &id } else { name })),
+                                _ => warnings.push(format!(
+                                    "{}: the event at {:.3} s: the {} filter is not available in Milan Pro and was left out",
+                                    t.name,
+                                    c.start,
+                                    if name.is_empty() { &id } else { name }
+                                )),
                             }
                         }
                         if let Some(len) = pending.take() {
                             match t.clips.last_mut() {
-                                Some(prev) if prev.end > c.start + 1e-6 => c.transition = Some(CutTransition { plugin: DISSOLVE.into(), duration: len.min(prev.end - c.start) }),
+                                Some(prev) if prev.end > c.start + 1e-6 => {
+                                    c.transition = Some(CutTransition { plugin: DISSOLVE.into(), duration: len.min(prev.end - c.start) })
+                                }
                                 _ => c.fade_in = len,
                             }
                         }
@@ -526,7 +571,9 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
             let (a, b) = (&audio_tracks[i], &audio_tracks[i + 1]);
             !a.0.clips.is_empty()
                 && a.0.clips.len() == b.0.clips.len()
-                && a.0.clips.iter().zip(&b.0.clips).all(|(x, y)| x.path == y.path && (x.start - y.start).abs() < 1e-9 && (x.end - y.end).abs() < 1e-9 && (x.src_in - y.src_in).abs() < 1e-9)
+                && a.0.clips.iter().zip(&b.0.clips).all(|(x, y)| {
+                    x.path == y.path && (x.start - y.start).abs() < 1e-9 && (x.end - y.end).abs() < 1e-9 && (x.src_in - y.src_in).abs() < 1e-9
+                })
                 && b.1.iter().all(|c| *c == Some(2))
                 && a.1.iter().all(|c| c.is_none_or(|c| c == 1))
         };
@@ -541,7 +588,14 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
     }
     // Video clip item ids in track order, for the groups.
     let placed = |c: &&El| c.i64_of("start").unwrap_or(-1) >= 0 && c.i64_of("end").unwrap_or(-1) > c.i64_of("start").unwrap_or(-1);
-    let video_ids: Vec<Vec<String>> = media.child("video").map(|v| v.children_named("track").map(|t| t.children_named("clipitem").filter(placed).map(|c| c.attr("id").unwrap_or("").to_string()).collect()).collect()).unwrap_or_default();
+    let video_ids: Vec<Vec<String>> = media
+        .child("video")
+        .map(|v| {
+            v.children_named("track")
+                .map(|t| t.children_named("clipitem").filter(placed).map(|c| c.attr("id").unwrap_or("").to_string()).collect())
+                .collect()
+        })
+        .unwrap_or_default();
     for (t, ids) in cut.tracks.iter_mut().zip(&video_ids) {
         for (c, id) in t.clips.iter_mut().zip(ids) {
             c.group = group_of.get(id).cloned();
@@ -584,7 +638,10 @@ mod tests {
         let (v, v0) = (&back.tracks[0], &cut.tracks[0]);
         assert_eq!(v.clips.len(), 3);
         for (c, c0) in v.clips.iter().zip(&v0.clips) {
-            assert_eq!((c.start, c.end, c.src_in, c.rate, c.reverse, c.path.as_str()), (c0.start, c0.end, c0.src_in, c0.rate, c0.reverse, c0.path.as_str()));
+            assert_eq!(
+                (c.start, c.end, c.src_in, c.rate, c.reverse, c.path.as_str()),
+                (c0.start, c0.end, c0.src_in, c0.rate, c0.reverse, c0.path.as_str())
+            );
             assert_eq!(c.transition.as_ref().map(|t| t.duration), c0.transition.as_ref().map(|t| t.duration));
             assert!((c.opacity - c0.opacity).abs() < 1e-4 && c.fade_in == c0.fade_in && c.fade_out == c0.fade_out, "{c:?}");
         }

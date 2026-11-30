@@ -1,7 +1,7 @@
 //! All panels. Colours, sizes and fonts come from `theme::get()` (never hard-coded).
 pub mod automation;
-pub mod chrome;
 mod choosers;
+pub mod chrome;
 mod color_grading;
 pub mod dialogs;
 pub mod dock;
@@ -17,9 +17,8 @@ pub mod loudness;
 mod master_bus;
 mod media_panel;
 pub mod menus;
-pub mod monitors;
-pub mod render_queue;
 mod mixer;
+pub mod monitors;
 mod overlays;
 pub mod palette;
 mod pancrop;
@@ -27,6 +26,7 @@ mod plugin_manager;
 mod preview;
 mod project_notes;
 mod properties;
+pub mod render_queue;
 mod scopes;
 pub mod splash;
 pub(crate) mod status;
@@ -63,7 +63,10 @@ pub use preview::{PreviewView, draw_external, draw_preview, draw_preview_toolbar
 pub use properties::draw_properties;
 pub use scopes::{ScopePrefs, ScopeView, Scopes, draw_scopes, scopes_toolbar};
 pub use status::draw_status_bar;
-pub use timeline::{BASE_PPS, MIN_TRACK_H, draw_timeline, frame_per_thumb_zoom, grid_line, rename_event, request_context_menu, set_header_buttons, take_command_edit, take_crumb};
+pub use timeline::{
+    BASE_PPS, MIN_TRACK_H, draw_timeline, frame_per_thumb_zoom, grid_line, rename_event, request_context_menu, set_header_buttons, take_command_edit,
+    take_crumb,
+};
 pub use toolbar::{Bar, draw_main_toolbar};
 pub use trackmotion::TrackMotionWin;
 pub use surround::{SurroundWin, key_pan};
@@ -404,7 +407,10 @@ mod tests {
         assert_eq!(zones.map(|h| m(h, Normal, true, true)), [D::Slide, D::RollLeft, D::RollRight]);
         assert_eq!(zones.map(|h| m(h, Normal, true, false)), [D::Move, D::StretchLeft, D::StretchRight]);
         assert_eq!([D::Move, D::TrimRight, D::FadeIn, D::Level].map(|h| m(h, Normal, false, false)), [D::Move, D::TrimRight, D::FadeIn, D::Level]);
-        assert_eq!([m(D::Move, Slip, false, false), m(D::TrimRight, Slide, false, false), m(D::TrimLeft, Stretch, false, false)], [D::Slip, D::RollRight, D::StretchLeft]);
+        assert_eq!(
+            [m(D::Move, Slip, false, false), m(D::TrimRight, Slide, false, false), m(D::TrimLeft, Stretch, false, false)],
+            [D::Slip, D::RollRight, D::StretchLeft]
+        );
         assert_eq!(m(D::Move, Stretch, false, false), D::Move);
     }
 }

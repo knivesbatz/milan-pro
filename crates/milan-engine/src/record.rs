@@ -1,6 +1,9 @@
 //! Audio recording (Ctrl+R into armed tracks): capture from one input device through cpal, written as a stereo
 //! IEEE-float WAV, the live input level of armed tracks and (R9) the input for the monitor (`audio::Ring`).
-use cpal::{SampleFormat, traits::{DeviceTrait, HostTrait, StreamTrait}};
+use cpal::{
+    SampleFormat,
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+};
 use crate::audio::Ring;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -170,7 +173,10 @@ impl Capture {
         let path = out.as_ref().map(|o| o.0.clone());
         let writer = out.map(|(_, file)| {
             let error = error.clone();
-            std::thread::Builder::new().name("milan-rec-wav".into()).spawn(move || write_wav(file, ready_rx, data_rx, &error)).expect("spawn milan-rec-wav")
+            std::thread::Builder::new()
+                .name("milan-rec-wav".into())
+                .spawn(move || write_wav(file, ready_rx, data_rx, &error))
+                .expect("spawn milan-rec-wav")
         });
         let tx = writer.is_some().then_some(data_tx);
         let (p, d, e, s, r, g) = (peaks.clone(), dropped.clone(), error.clone(), sent.clone(), rate.clone(), ring.clone());
@@ -210,7 +216,8 @@ impl Capture {
     pub fn finish(mut self) -> Result<Take, String> {
         self.close();
         let w = self.writer.take().ok_or("not recording")?;
-        let (frames, rate) = w.join().map_err(|_| "the recording writer stopped".to_string())?.map_err(|e| self.error().unwrap_or_else(|| e.to_string()))?;
+        let (frames, rate) =
+            w.join().map_err(|_| "the recording writer stopped".to_string())?.map_err(|e| self.error().unwrap_or_else(|| e.to_string()))?;
         let path = self.path.take().ok_or("not recording")?;
         Ok(Take { path, frames, rate, dropped: self.dropped.load(Relaxed) })
     }
@@ -250,7 +257,10 @@ fn open(
     ring: Option<Arc<Ring>>,
 ) -> Result<(cpal::Stream, u32), String> {
     let host = cpal::default_host();
-    let dev = name.and_then(|n| host.input_devices().ok()?.find(|d| d.name().is_ok_and(|x| x == n))).or_else(|| host.default_input_device()).ok_or("No recording device")?;
+    let dev = name
+        .and_then(|n| host.input_devices().ok()?.find(|d| d.name().is_ok_and(|x| x == n)))
+        .or_else(|| host.default_input_device())
+        .ok_or("No recording device")?;
     let cfg = dev.default_input_config().map_err(|e| format!("Recording device: {e}"))?;
     let (fmt, ch, rate) = (cfg.sample_format(), cfg.channels().max(1) as usize, cfg.sample_rate().0);
     rate_out.store(rate, Relaxed);
@@ -417,7 +427,8 @@ mod tests {
         let id = p.media_pool[0].id.clone();
         let refused = [rename_file(&mut p, &id, "Taken"), rename_file(&mut p, &id, "a/b"), rename_file(&mut p, &id, " ")];
         let done = rename_file(&mut p, &id, "Vocal take");
-        let (moved, other, old_gone) = (std::fs::read(dir.join("Vocal take.wav")).ok(), std::fs::read(dir.join("Taken.wav")).unwrap(), !path.exists());
+        let (moved, other, old_gone) =
+            (std::fs::read(dir.join("Vocal take.wav")).ok(), std::fs::read(dir.join("Taken.wav")).unwrap(), !path.exists());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(refused.iter().all(Result::is_err));
         assert_eq!(done, Ok(()));

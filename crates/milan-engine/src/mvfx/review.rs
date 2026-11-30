@@ -15,7 +15,13 @@ const FPS: f64 = 24.0;
 fn footage(dir: &Path, name: &str, src: &str) -> MediaItem {
     let path = dir.join(name);
     if !path.exists() {
-        let ok = crate::proc::ffmpeg().args(["-v", "error", "-y", "-f", "lavfi", "-i", src]).args(["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]).arg(&path).status().map(|s| s.success()).unwrap_or(false);
+        let ok = crate::proc::ffmpeg()
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", src])
+            .args(["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])
+            .arg(&path)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
         assert!(ok, "ffmpeg made {name}");
     }
     crate::media::probe_media(&path).expect("probed")
@@ -54,7 +60,12 @@ fn render(p: &Project, dir: &Path, stem: &str, end: f64) -> Vec<PathBuf> {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert_eq!(job.status(), crate::render::Status::Done, "{stem} rendered");
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().filter_map(Result::ok).map(|e| e.path()).filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{stem}_")))).collect();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{stem}_"))))
+        .collect();
     v.sort();
     v
 }
@@ -127,10 +138,15 @@ fn mvfx_contact_sheets() {
     let looks = pick(super::looks::PLUGINS, PluginKind::VideoFx);
     made.push(fx_sheet(&work, "looks", &a, &looks, 1.0, &[0.5], 5));
     // Optics and motion: each lens and blur at two presets, the shake at three moments.
-    let optics: Vec<(&str, &str)> = super::optics::PLUGINS.iter().flat_map(|i| i.presets.iter().take(3).skip(1).map(move |p| (i.id, p.name))).collect();
+    let optics: Vec<(&str, &str)> =
+        super::optics::PLUGINS.iter().flat_map(|i| i.presets.iter().take(3).skip(1).map(move |p| (i.id, p.name))).collect();
     made.push(fx_sheet(&work, "optics", &a, &optics, 1.0, &[0.5], 4));
     // Temporal: four consecutive moments of each (a quarter second apart).
-    let temporal: Vec<(&str, &str)> = super::temporal::PLUGINS.iter().flat_map(|i| i.presets.iter().skip(1).take(2).map(move |p| (i.id, p.name))).chain([("milan.fx.camera_shake", "Beat Hit 120 BPM"), ("milan.fx.glitch", "Every Frame")]).collect();
+    let temporal: Vec<(&str, &str)> = super::temporal::PLUGINS
+        .iter()
+        .flat_map(|i| i.presets.iter().skip(1).take(2).map(move |p| (i.id, p.name)))
+        .chain([("milan.fx.camera_shake", "Beat Hit 120 BPM"), ("milan.fx.glitch", "Every Frame")])
+        .collect();
     made.push(fx_sheet(&work, "temporal", &a, &temporal, 2.0, &[0.25, 0.5, 0.75, 1.0], 4));
     // Transitions at p = 0.25, 0.5 and 0.75: A for 1.5 s, B from 0.5 s in, a 1 s overlap.
     {

@@ -117,7 +117,10 @@ fn eight_bit_render_is_bit_identical_to_the_base_engine() {
     let mut top = clip(&c, 0.6, 1.4);
     top.fade_in = 0.5;
     p.timeline.video_tracks[0].clips.push(top);
-    let env = |kind, keys: &[(f64, f32, Curve)]| Envelope { kind, points: Keyframes { keys: keys.iter().map(|&(t, v, curve)| Keyframe { t, v, curve }).collect() } };
+    let env = |kind, keys: &[(f64, f32, Curve)]| Envelope {
+        kind,
+        points: Keyframes { keys: keys.iter().map(|&(t, v, curve)| Keyframe { t, v, curve }).collect() },
+    };
     p.timeline.video_tracks[2].clips[0].envelopes.push(env(EnvKind::Velocity, &[(0.0, 1.0, Curve::Linear), (1.0, 0.5, Curve::Hold)]));
     p.timeline.video_tracks[1].envelopes.push(env(EnvKind::FadeToColor, &[(0.3, 0.0, Curve::Linear), (2.0, -1.0, Curve::Linear)]));
     p.timeline.video_tracks[1].fade_colors[1] = [0, 128, 255];
@@ -125,8 +128,14 @@ fn eight_bit_render_is_bit_identical_to_the_base_engine() {
     {
         let t = &mut p.timeline.video_tracks[0].clips[0];
         (t.fade_out, t.transition_out) = (0.5, Some(Transition { plugin: "milan.tr.linear_wipe".into(), ..Default::default() }));
-        let path = vec![[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.4, 0.0, 0.0, 0.0, 0.0, 0.0], [0.3, 1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]];
-        let mask = crate::project::Mask { path: Keyframes { keys: vec![Keyframe { t: 0.0, v: path, curve: Curve::Linear }] }, mode: crate::project::MaskMode::Negative, opacity: 1.0, feather: 0.05 };
+        let path =
+            vec![[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.4, 0.0, 0.0, 0.0, 0.0, 0.0], [0.3, 1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]];
+        let mask = crate::project::Mask {
+            path: Keyframes { keys: vec![Keyframe { t: 0.0, v: path, curve: Curve::Linear }] },
+            mode: crate::project::MaskMode::Negative,
+            opacity: 1.0,
+            feather: 0.05,
+        };
         t.masks = vec![mask];
         t.fx.push(fx("milan.fx.sepia"));
     }
@@ -134,7 +143,8 @@ fn eight_bit_render_is_bit_identical_to_the_base_engine() {
     p.timeline.video_tracks[1].composite = crate::project::Composite::HardLight;
     p.timeline.video_tracks[1].fx.push(fx("milan.fx.gaussian_blur"));
     let m = |x| crate::project::Motion { x, w: 0.8, h: 0.8, ..Default::default() };
-    p.timeline.video_tracks[2].motion = Keyframes { keys: vec![Keyframe { t: 0.0, v: m(-0.1), curve: Curve::Linear }, Keyframe { t: 2.0, v: m(0.1), curve: Curve::Linear }] };
+    p.timeline.video_tracks[2].motion =
+        Keyframes { keys: vec![Keyframe { t: 0.0, v: m(-0.1), curve: Curve::Linear }, Keyframe { t: 2.0, v: m(0.1), curve: Curve::Linear }] };
     p.timeline.master.video_envelopes = vec![env(EnvKind::MotionBlur, &[(0.0, 0.1, Curve::Linear)])];
     p.timeline.master.video_fx.push(fx("milan.fx.vignette"));
     p.media_pool = vec![a, b, c];

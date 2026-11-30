@@ -69,7 +69,9 @@ pub trait Sources {
     fn get_wide(&mut self, s: &SrcAt, w: u32, h: u32, wk: &Working) -> Option<Arc<WImage>> {
         let img = self.get(s, w, h)?;
         Some(Arc::new(match s.m.wide.as_deref() {
-            Some(i) if s.generator.is_none() && img.size == [w as usize * i.depth.factor(), h as usize] => i.convert(&img, w as usize, h as usize, i.depth == Depth::B8),
+            Some(i) if s.generator.is_none() && img.size == [w as usize * i.depth.factor(), h as usize] => {
+                i.convert(&img, w as usize, h as usize, i.depth == Depth::B8)
+            }
             _ => wk.from_sdr8(&img),
         }))
     }
@@ -83,7 +85,16 @@ pub trait Compositor: Send + Sync {
     fn compose(&self, fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize) -> Option<Picture>;
     /// R40b: `compose` in float, in working space `wk` (a 32-bit floating point project); None as for `compose`.
     #[allow(clippy::too_many_arguments)]
-    fn compose_wide(&self, _fp: &FramePlan, _src: &mut dyn Sources, _w: usize, _h: usize, _bilinear: bool, _k: usize, _wk: &Arc<Working>) -> Option<Picture> {
+    fn compose_wide(
+        &self,
+        _fp: &FramePlan,
+        _src: &mut dyn Sources,
+        _w: usize,
+        _h: usize,
+        _bilinear: bool,
+        _k: usize,
+        _wk: &Arc<Working>,
+    ) -> Option<Picture> {
         None
     }
     /// For the Preferences and the benches.
@@ -98,7 +109,16 @@ impl Compositor for CpuCompositor {
         Some(Picture::cpu(Arc::new(compose(fp, src, w, h, bilinear, k))))
     }
 
-    fn compose_wide(&self, fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize, wk: &Arc<Working>) -> Option<Picture> {
+    fn compose_wide(
+        &self,
+        fp: &FramePlan,
+        src: &mut dyn Sources,
+        w: usize,
+        h: usize,
+        bilinear: bool,
+        k: usize,
+        wk: &Arc<Working>,
+    ) -> Option<Picture> {
         Some(Picture::wide(Arc::new(crate::wide::compose::compose(fp, src, w, h, bilinear, k, wk)), wk.clone()))
     }
 
@@ -328,7 +348,8 @@ fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
     let c = c.map(|v| v + d);
     let l = lum(c);
     let (n, x) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
-    c.map(|v| if n < 0.0 && l > n { l + (v - l) * l / (l - n) } else { v }).map(|v| if x > 1.0 && x > l { l + (v - l) * (1.0 - l) / (x - l) } else { v })
+    c.map(|v| if n < 0.0 && l > n { l + (v - l) * l / (l - n) } else { v })
+        .map(|v| if x > 1.0 && x > l { l + (v - l) * (1.0 - l) / (x - l) } else { v })
 }
 
 fn sat(c: [f32; 3]) -> f32 {
@@ -523,7 +544,17 @@ fn draw_event(dst: &mut Rgba8Image, src: &mut dyn Sources, e: &EventPlan, to_out
 /// A transition with a known kind: both sides as whole `w` x `h` frames without Track Motion, mixed. `draw_items` then
 /// moves it as one picture: a wipe or push stays inside a picture-in-picture, as in VEGAS, whichever path the track takes.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn transition_image(src: &mut dyn Sources, a: Option<&EventPlan>, b: Option<&EventPlan>, p: f32, kind: &FxEval, to_out: Affine, [w, h]: [usize; 2], bilinear: bool, k: usize) -> Rgba8Image {
+pub(crate) fn transition_image(
+    src: &mut dyn Sources,
+    a: Option<&EventPlan>,
+    b: Option<&EventPlan>,
+    p: f32,
+    kind: &FxEval,
+    to_out: Affine,
+    [w, h]: [usize; 2],
+    bilinear: bool,
+    k: usize,
+) -> Rgba8Image {
     let frame = Affine::scale(w as f64, h as f64);
     let mut side = |e: Option<&EventPlan>| {
         let mut img = Rgba8Image::new([w, h], Rgba8::TRANSPARENT);
@@ -553,7 +584,13 @@ fn draw_items(dst: &mut Rgba8Image, src: &mut dyn Sources, l: &TrackPlan, gain: 
                 let evs = events(item);
                 let last = evs.len().saturating_sub(1);
                 for (i, e) in evs.into_iter().enumerate() {
-                    let w = if out { 1.0 - p } else if i == last { p } else { 1.0 };
+                    let w = if out {
+                        1.0 - p
+                    } else if i == last {
+                        p
+                    } else {
+                        1.0
+                    };
                     draw_event(dst, src, e, to_out, place_out, e.alpha * gain * w, bilinear, k);
                 }
             }
@@ -577,7 +614,10 @@ fn fade_to(img: &mut Rgba8Image, [r, g, b]: [u8; 3], t: f32, k: usize) {
 fn inv3(m: [f64; 9]) -> Option<[f64; 9]> {
     let [a, b, c, d, e, f, g, h, i] = m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-    (det.abs() > 1e-12).then(|| [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map(|v| v / det))
+    (det.abs() > 1e-12).then(|| {
+        [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d]
+            .map(|v| v / det)
+    })
 }
 
 /// Draw the frame-sized `src` through projective `hm` (source frame 0..1 to destination frame 0..1) onto `dst`,
@@ -598,7 +638,11 @@ fn draw_persp(dst: &mut Rgba8Image, src: &Rgba8Image, hm: [f64; 9], bilinear: bo
             if su < 0.0 || sv < 0.0 || su >= sw as f64 || sv >= sh as f64 {
                 continue;
             }
-            let s = if bilinear { bilerp(src, (su * 65536.0) as i64 - 32768, (sv * 65536.0) as i64 - 32768) } else { src.pixels[sv as usize * sw + su as usize] };
+            let s = if bilinear {
+                bilerp(src, (su * 65536.0) as i64 - 32768, (sv * 65536.0) as i64 - 32768)
+            } else {
+                src.pixels[sv as usize * sw + su as usize]
+            };
             *px = over(*px, s, 255);
         }
     });
@@ -735,7 +779,14 @@ pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, biline
             blend(&mut acc, &g, mode, 1.0, None, false, k);
         } else {
             let mut moved = blank();
-            draw(&mut moved, &g, Affine::scale(1.0 / w as f64, 1.0 / h as f64).then(motion).then(Affine::scale(w as f64, h as f64)), 1.0, bilinear, k);
+            draw(
+                &mut moved,
+                &g,
+                Affine::scale(1.0 / w as f64, 1.0 / h as f64).then(motion).then(Affine::scale(w as f64, h as f64)),
+                1.0,
+                bilinear,
+                k,
+            );
             blend(&mut acc, &moved, mode, 1.0, None, false, k);
         }
     }
@@ -820,11 +871,33 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn event(m: &Arc<MediaRef>, pc: PanCrop, alpha: f32) -> EventPlan {
-        EventPlan { src: SrcAt { m: m.clone(), sf: Some(0), generator: None, nested: None }, place: plan::place(pc, (m.w as f64, m.h as f64), (1920.0, 1080.0), true), alpha, fx: Vec::new(), next: None, flicker: false, masks: Vec::new() }
+        EventPlan {
+            src: SrcAt { m: m.clone(), sf: Some(0), generator: None, nested: None },
+            place: plan::place(pc, (m.w as f64, m.h as f64), (1920.0, 1080.0), true),
+            alpha,
+            fx: Vec::new(),
+            next: None,
+            flicker: false,
+            masks: Vec::new(),
+        }
     }
 
     pub(crate) fn layer(items: Vec<Item>, mode: Composite, opacity: f32, motion: Motion) -> TrackPlan {
-        TrackPlan { mode, opacity, motion: plan::motion(motion, (1920.0, 1080.0)), persp: None, fx: Vec::new(), fade: None, compositor: None, child: false, parent: None, shadow: None, glow: None, items, adjust: Vec::new() }
+        TrackPlan {
+            mode,
+            opacity,
+            motion: plan::motion(motion, (1920.0, 1080.0)),
+            persp: None,
+            fx: Vec::new(),
+            fade: None,
+            compositor: None,
+            child: false,
+            parent: None,
+            shadow: None,
+            glow: None,
+            items,
+            adjust: Vec::new(),
+        }
     }
 
     /// R4a acceptance, end to end from the project: a Transition Progress envelope at 0.25 renders the dissolve 25%
@@ -843,14 +916,23 @@ pub(crate) mod tests {
         let mut p = Project::new("t");
         p.settings.frame_rate = 30.0;
         for id in ["a", "b"] {
-            p.media_pool.push(MediaItem { id: id.into(), media_type: MediaType::Video, duration: 100.0, width: Some(1920), height: Some(1080), frame_rate: Some(30.0), ..Default::default() });
+            p.media_pool.push(MediaItem {
+                id: id.into(),
+                media_type: MediaType::Video,
+                duration: 100.0,
+                width: Some(1920),
+                height: Some(1080),
+                frame_rate: Some(30.0),
+                ..Default::default()
+            });
         }
         let mut a = Clip::from_media(&p.media_pool[0], 0.0);
         (a.duration, a.fade_out) = (6.0, 2.0);
         let mut b = Clip::from_media(&p.media_pool[1], 4.0);
         (b.duration, b.fade_in) = (6.0, 2.0);
         let key = |t, v| Keyframe { t, v, curve: Curve::Linear };
-        b.transition = Some(Transition { plugin: "milan.tr.dissolve".into(), progress: Keyframes { keys: vec![key(0.0, 0.25)] }, ..Default::default() });
+        b.transition =
+            Some(Transition { plugin: "milan.tr.dissolve".into(), progress: Keyframes { keys: vec![key(0.0, 0.25)] }, ..Default::default() });
         p.timeline.video_tracks[0].clips = vec![a, b];
         let frame = |p: &Project, t: f64| {
             let vp = plan::compile(p);
@@ -863,7 +945,10 @@ pub(crate) mod tests {
         assert_eq!(px(&frame(&p, 9.0), W / 2, H / 2), [50, 50, 50, 255]);
         // Fade to Color at -1 over a half-size picture: the bottom colour on the picture, black around it.
         let t = &mut p.timeline.video_tracks[0];
-        (t.fade_colors, t.motion) = ([[255, 255, 255], [0, 128, 255]], Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Linear }] });
+        (t.fade_colors, t.motion) = (
+            [[255, 255, 255], [0, 128, 255]],
+            Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Linear }] },
+        );
         t.envelopes.push(Envelope { kind: EnvKind::FadeToColor, points: Keyframes { keys: vec![key(0.0, -1.0)] } });
         let out = frame(&p, 1.0);
         assert_eq!((px(&out, W / 2, H / 2), px(&out, 2, 2)), ([0, 128, 255, 255], [0, 0, 0, 255]));
@@ -895,14 +980,24 @@ pub(crate) mod tests {
         let mut p = Project::new("t");
         p.settings.frame_rate = 30.0;
         for id in ["a", "b", "c"] {
-            p.media_pool.push(MediaItem { id: id.into(), media_type: MediaType::Video, duration: 100.0, width: Some(1920), height: Some(1080), frame_rate: Some(30.0), ..Default::default() });
+            p.media_pool.push(MediaItem {
+                id: id.into(),
+                media_type: MediaType::Video,
+                duration: 100.0,
+                width: Some(1920),
+                height: Some(1080),
+                frame_rate: Some(30.0),
+                ..Default::default()
+            });
         }
         let half = Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.5, h: 0.5, ..Default::default() }, curve: Curve::Linear }] };
         p.timeline.add_video_track();
         let clip = |p: &Project, k: usize| Clip { duration: 10.0, ..Clip::from_media(&p.media_pool[k], 0.0) };
         (p.timeline.video_tracks[0].clips, p.timeline.video_tracks[0].motion) = (vec![clip(&p, 1)], half.clone());
         // The grey one small at the upper left, so its own left edge (x 14) is a sharp edge away from the green one.
-        let corner = Keyframes { keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.25, h: 0.25, x: -0.3, y: -0.3, ..Default::default() }, curve: Curve::Linear }] };
+        let corner = Keyframes {
+            keys: vec![Keyframe { t: 0.0, v: Motion { w: 0.25, h: 0.25, x: -0.3, y: -0.3, ..Default::default() }, curve: Curve::Linear }],
+        };
         (p.timeline.video_tracks[1].clips, p.timeline.video_tracks[1].motion) = (vec![clip(&p, 0)], corner);
         let frame = |p: &Project, t: f64| {
             let vp = plan::compile(p);
@@ -924,7 +1019,13 @@ pub(crate) mod tests {
         // Level 50 %: half way between the sharp and the blurred frame.
         a.timeline.video_tracks[0].volume = 0.5;
         let mixed = frame(&a, 1.0);
-        assert!(mixed.iter().zip(&plain).zip(&blurred).all(|((m, s), b)| (0..4).all(|i| (m[i] as i32 - ((s[i] as f32 + b[i] as f32) * 0.5).round() as i32).abs() <= 1)));
+        assert!(
+            mixed
+                .iter()
+                .zip(&plain)
+                .zip(&blurred)
+                .all(|((m, s), b)| (0..4).all(|i| (m[i] as i32 - ((s[i] as f32 + b[i] as f32) * 0.5).round() as i32).abs() <= 1))
+        );
         // Only its compositing children: with the green track its child, the grey one below stays sharp.
         a.timeline.video_tracks[0].volume = 1.0;
         a.timeline.video_tracks[1].child = true;
@@ -940,7 +1041,13 @@ pub(crate) mod tests {
         ev.set_opacity(0.5);
         e.timeline.video_tracks[0].clips = vec![ev];
         let half_blur = frame(&e, 5.0);
-        assert!(half_blur.iter().zip(&plain).zip(&blurred).all(|((m, s), b)| (0..4).all(|i| (m[i] as i32 - ((s[i] as f32 + b[i] as f32) * 0.5).round() as i32).abs() <= 1)));
+        assert!(
+            half_blur
+                .iter()
+                .zip(&plain)
+                .zip(&blurred)
+                .all(|((m, s), b)| (0..4).all(|i| (m[i] as i32 - ((s[i] as f32 + b[i] as f32) * 0.5).round() as i32).abs() <= 1))
+        );
     }
 
     const W: usize = 192;
@@ -1007,18 +1114,18 @@ pub(crate) mod tests {
         let (d, lo, hi) = ([153; 3], [102; 3], [204; 3]); // 0.6, 0.4, 0.8
         let g = |v: f64| (v * 255.0).round() as u8;
         let cases = [
-            (HardLight, lo, g(2.0 * 0.6 * 0.4)),                       // 0.48
-            (HardLight, hi, g(1.0 - 2.0 * 0.4 * 0.2)),                 // 0.84
-            (Dodge, lo, g(0.6 / 0.6)),                                 // 1.0
-            (Burn, hi, g(1.0 - 0.4 / 0.8)),                            // 0.5
-            (DifferenceSquared, lo, g(0.2 * 0.2)),                     // 0.04
-            (SoftLight, lo, g(0.6 - 0.2 * 0.6 * 0.4)),                 // 0.552
-            (SoftLight, hi, g(0.6 + 0.6 * (0.6f64.sqrt() - 0.6))),     // D(0.6) = sqrt(0.6)
-            (Exclusion, lo, g(0.6 + 0.4 - 2.0 * 0.24)),                // 0.52
-            (HardMix, lo, 255),                                         // 0.6 + 0.4 >= 1
+            (HardLight, lo, g(2.0 * 0.6 * 0.4)),                   // 0.48
+            (HardLight, hi, g(1.0 - 2.0 * 0.4 * 0.2)),             // 0.84
+            (Dodge, lo, g(0.6 / 0.6)),                             // 1.0
+            (Burn, hi, g(1.0 - 0.4 / 0.8)),                        // 0.5
+            (DifferenceSquared, lo, g(0.2 * 0.2)),                 // 0.04
+            (SoftLight, lo, g(0.6 - 0.2 * 0.6 * 0.4)),             // 0.552
+            (SoftLight, hi, g(0.6 + 0.6 * (0.6f64.sqrt() - 0.6))), // D(0.6) = sqrt(0.6)
+            (Exclusion, lo, g(0.6 + 0.4 - 2.0 * 0.24)),            // 0.52
+            (HardMix, lo, 255),                                    // 0.6 + 0.4 >= 1
             (HardMix, [50; 3], 0),
-            (ThreeD, lo, 102),                                          // Source Alpha
-            (Cut, lo, 0),                                               // an opaque source cuts it all out
+            (ThreeD, lo, 102), // Source Alpha
+            (Cut, lo, 0),      // an opaque source cuts it all out
         ];
         for (mode, s, want) in cases {
             let got = one(mode, d, s);
@@ -1058,7 +1165,13 @@ pub(crate) mod tests {
                     "bg" => Rgba8::from_rgb(0, 0, 200),
                     "child" => Rgba8::from_rgb(200, 0, 0),
                     // The mask: white left half, black right half.
-                    _ => if i % w < w / 2 { Rgba8::WHITE } else { Rgba8::BLACK },
+                    _ => {
+                        if i % w < w / 2 {
+                            Rgba8::WHITE
+                        } else {
+                            Rgba8::BLACK
+                        }
+                    }
                 };
                 Some(Arc::new(Rgba8Image { size: [w, h], pixels: (0..w * h).map(px).collect() }))
             }
@@ -1094,15 +1207,36 @@ pub(crate) mod tests {
     #[test]
     fn shadow_and_mask() {
         let m = media(1920, 1080);
-        let mut l = layer(vec![Item::Event(event(&m, PanCrop::default(), 1.0))], Composite::SourceAlpha, 1.0, Motion { w: 0.5, h: 0.5, ..Default::default() });
+        let mut l = layer(
+            vec![Item::Event(event(&m, PanCrop::default(), 1.0))],
+            Composite::SourceAlpha,
+            1.0,
+            Motion { w: 0.5, h: 0.5, ..Default::default() },
+        );
         l.shadow = Some(Halo { x: 0.3, y: 0.0, blur: 0.0, intensity: 1.0, color: [0.0, 1.0, 0.0] });
         let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] };
         let out = compose(&fp, &mut Halves(Rgba8::RED, Rgba8::RED), W, H, true, 1);
         // The picture spans x 48..144; its shadow 30% of 192 (58 px) to the right: green from 144 to 202.
         assert_eq!((px(&out, 100, 54), px(&out, 160, 54), px(&out, 20, 54)), ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]));
         let mut e = event(&m, PanCrop::default(), 1.0);
-        e.masks = vec![raster::MaskPlan { path: vec![[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.5, 0.0, 0.0, 0.0, 0.0, 0.0], [0.5, 1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]], negative: false, opacity: 1.0, feather: 0.0 }];
-        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())] };
+        e.masks = vec![raster::MaskPlan {
+            path: vec![
+                [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                [0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+                [0.5, 1.0, 0.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            ],
+            negative: false,
+            opacity: 1.0,
+            feather: 0.0,
+        }];
+        let fp = FramePlan {
+            alpha: false,
+            fade: None,
+            samples: Vec::new(),
+            out_fx: Vec::new(),
+            layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())],
+        };
         let out = compose(&fp, &mut Halves(Rgba8::WHITE, Rgba8::WHITE), W, H, true, 1);
         assert_eq!((px(&out, 20, 54), px(&out, W - 20, 54)), ([255, 255, 255, 255], [0, 0, 0, 255]));
     }
@@ -1125,7 +1259,14 @@ pub(crate) mod tests {
         let m = media(1920, 1080);
         let mut l = layer(vec![Item::Event(event(&m, PanCrop::default(), 1.0))], Composite::ThreeD, 1.0, Motion::default());
         l.persp = Some(h);
-        let out = compose(&FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] }, &mut Halves(Rgba8::RED, Rgba8::RED), W, H, true, 1);
+        let out = compose(
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] },
+            &mut Halves(Rgba8::RED, Rgba8::RED),
+            W,
+            H,
+            true,
+            1,
+        );
         assert_eq!((px(&out, W / 2, H / 2), px(&out, 5, H / 2)), ([255, 0, 0, 255], [0, 0, 0, 255]));
     }
 
@@ -1141,7 +1282,13 @@ pub(crate) mod tests {
     #[test]
     fn fast_path_equals_general_path() {
         let m = media(1920, 1080);
-        let fp = |mode| FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![layer(vec![Item::Event(event(&m, PanCrop::default(), 0.8))], mode, 0.5, Motion::default())] };
+        let fp = |mode| FramePlan {
+            alpha: false,
+            fade: None,
+            samples: Vec::new(),
+            out_fx: Vec::new(),
+            layers: vec![layer(vec![Item::Event(event(&m, PanCrop::default(), 0.8))], mode, 0.5, Motion::default())],
+        };
         let fast = compose(&fp(Composite::SourceAlpha), &mut Halves(Rgba8::RED, Rgba8::BLUE), W, H, true, 1);
         // Normal through the scratch layer: blending a layer with the general formula at opacity 0.5.
         let mut general = Rgba8Image::new([W, H], Rgba8::BLACK);
@@ -1157,7 +1304,10 @@ pub(crate) mod tests {
 
     #[test]
     fn stripes_equal_single_thread_bit_for_bit() {
-        let src = Rgba8Image { size: [97, 61], pixels: (0..97 * 61).map(|i| Rgba8::from_rgba_premultiplied((i * 7) as u8 % 200, (i * 13) as u8 % 200, i as u8 % 200, 200)).collect() };
+        let src = Rgba8Image {
+            size: [97, 61],
+            pixels: (0..97 * 61).map(|i| Rgba8::from_rgba_premultiplied((i * 7) as u8 % 200, (i * 13) as u8 % 200, i as u8 % 200, 200)).collect(),
+        };
         let m = Affine::scale(3.3, 4.1).then(Affine::rotate(17.0)).then(Affine::translate(60.0, 10.0));
         let mut one = Rgba8Image::new([400, 300], Rgba8::from_gray(30));
         let mut many = one.clone();
@@ -1177,7 +1327,10 @@ pub(crate) mod tests {
         assert_eq!(whole_pixel(Affine::translate(3.5, 0.0)), None);
         assert_eq!(whole_pixel(Affine::scale(1.01, 1.0)), None);
         assert_eq!(whole_pixel(Affine::rotate(90.0)), None);
-        let src = Rgba8Image { size: [37, 23], pixels: (0..37 * 23).map(|i| Rgba8::from_rgba_premultiplied((i * 7) as u8 % 200, i as u8 % 200, 9, 200)).collect() };
+        let src = Rgba8Image {
+            size: [37, 23],
+            pixels: (0..37 * 23).map(|i| Rgba8::from_rgba_premultiplied((i * 7) as u8 % 200, i as u8 % 200, 9, 200)).collect(),
+        };
         let bg = Rgba8::from_gray(30);
         // Hanging off the top-left and bottom-right edges both ways.
         for (ox, oy) in [(-5i64, 7i64), (20, -10)] {
@@ -1243,7 +1396,20 @@ pub(crate) mod tests {
         let m = media(1920, 1080);
         let mut e = event(&m, PanCrop::default(), 1.0);
         e.next = Some((1, 0.5));
-        let out = compose(&FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())] }, &mut PerFrame, W, H, true, 1);
+        let out = compose(
+            &FramePlan {
+                alpha: false,
+                fade: None,
+                samples: Vec::new(),
+                out_fx: Vec::new(),
+                layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())],
+            },
+            &mut PerFrame,
+            W,
+            H,
+            true,
+            1,
+        );
         assert_eq!(px(&out, W / 2, H / 2), [150, 150, 150, 255]);
     }
 
@@ -1276,7 +1442,13 @@ pub(crate) mod tests {
         let (x, _) = p.apply(0.75, 0.5);
         assert!((x - 1.0).abs() < 1e-9);
         let flip = PanCrop { w: -1.0, ..Default::default() };
-        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![layer(vec![Item::Event(event(&m, flip, 1.0))], Composite::SourceAlpha, 1.0, Motion::default())] };
+        let fp = FramePlan {
+            alpha: false,
+            fade: None,
+            samples: Vec::new(),
+            out_fx: Vec::new(),
+            layers: vec![layer(vec![Item::Event(event(&m, flip, 1.0))], Composite::SourceAlpha, 1.0, Motion::default())],
+        };
         let out = compose(&fp, &mut Halves(Rgba8::RED, Rgba8::BLUE), W, H, true, 1);
         assert_eq!(px(&out, 5, 50), [0, 0, 255, 255]); // the source's right half is now on the left
         assert_eq!(px(&out, W - 5, 50), [255, 0, 0, 255]);
@@ -1313,8 +1485,26 @@ pub(crate) mod tests {
         let m = media(1920, 1080);
         let push = preset_eval(find("milan.tr.push").unwrap(), None);
         let pip = Motion { w: 0.5, h: 0.5, ..Default::default() };
-        let mix = || Item::Mix { a: Some(event(&m, PanCrop::default(), 1.0)), b: Some(event(&m, PanCrop::default(), 1.0)), p: 0.5, kind: Some(push.clone()) };
-        let fast = compose(&FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![layer(vec![mix()], Composite::SourceAlpha, 1.0, pip)] }, &mut Halves(Rgba8::RED, Rgba8::BLUE), W, H, true, 1);
+        let mix = || Item::Mix {
+            a: Some(event(&m, PanCrop::default(), 1.0)),
+            b: Some(event(&m, PanCrop::default(), 1.0)),
+            p: 0.5,
+            kind: Some(push.clone()),
+        };
+        let fast = compose(
+            &FramePlan {
+                alpha: false,
+                fade: None,
+                samples: Vec::new(),
+                out_fx: Vec::new(),
+                layers: vec![layer(vec![mix()], Composite::SourceAlpha, 1.0, pip)],
+            },
+            &mut Halves(Rgba8::RED, Rgba8::BLUE),
+            W,
+            H,
+            true,
+            1,
+        );
         for y in 0..H {
             for x in 0..W {
                 let inside = (W / 4..3 * W / 4).contains(&x) && (H / 4..3 * H / 4).contains(&y);
@@ -1324,7 +1514,14 @@ pub(crate) mod tests {
         assert_ne!(px(&fast, W / 2, H / 2), [0, 0, 0, 255]);
         let mut l = layer(vec![mix()], Composite::SourceAlpha, 1.0, pip);
         l.fx = vec![preset_eval(find("milan.fx.brightness_contrast").unwrap(), None)]; // identity
-        let with_fx = compose(&FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] }, &mut Halves(Rgba8::RED, Rgba8::BLUE), W, H, true, 1);
+        let with_fx = compose(
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] },
+            &mut Halves(Rgba8::RED, Rgba8::BLUE),
+            W,
+            H,
+            true,
+            1,
+        );
         for (a, b) in fast.pixels.iter().zip(&with_fx.pixels) {
             assert!(a.to_array().into_iter().zip(b.to_array()).all(|(x, y)| x.abs_diff(y) <= 1), "{a:?} {b:?}");
         }
@@ -1337,16 +1534,36 @@ pub(crate) mod tests {
         let inv = preset_eval(find("milan.fx.invert").unwrap(), None);
         let mut e = event(&m, PanCrop::default(), 1.0);
         e.fx = vec![inv.clone()];
-        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())] };
+        let fp = FramePlan {
+            alpha: false,
+            fade: None,
+            samples: Vec::new(),
+            out_fx: Vec::new(),
+            layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())],
+        };
         let out = compose(&fp, &mut Halves(Rgba8::RED, Rgba8::BLUE), W, H, true, 1);
         assert_eq!((px(&out, 5, 50), px(&out, W - 5, 50)), ([0, 255, 255, 255], [255, 255, 0, 255]));
         // The same effect as a track FX, through the scratch layer.
         let mut l = layer(vec![Item::Event(event(&m, PanCrop::default(), 1.0))], Composite::SourceAlpha, 1.0, Motion::default());
         l.fx = vec![inv.clone()];
-        let track = compose(&FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] }, &mut Halves(Rgba8::RED, Rgba8::BLUE), W, H, true, 1);
+        let track = compose(
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] },
+            &mut Halves(Rgba8::RED, Rgba8::BLUE),
+            W,
+            H,
+            true,
+            1,
+        );
         assert!(track.pixels == out.pixels);
         // Video Output FX run on the finished frame, black background included.
-        let white = compose(&FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: vec![inv], layers: Vec::new() }, &mut Halves(Rgba8::RED, Rgba8::BLUE), W, H, true, 1);
+        let white = compose(
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: vec![inv], layers: Vec::new() },
+            &mut Halves(Rgba8::RED, Rgba8::BLUE),
+            W,
+            H,
+            true,
+            1,
+        );
         assert!(white.pixels.iter().all(|p| *p == Rgba8::WHITE));
     }
 }

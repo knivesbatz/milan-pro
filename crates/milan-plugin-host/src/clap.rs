@@ -147,7 +147,8 @@ unsafe extern "C" fn ports_flag_supported(_h: *const clap_host, _flag: u32) -> b
 
 unsafe extern "C" fn ports_rescan(_h: *const clap_host, _flags: u32) {}
 
-static HOST_PARAMS: clap_host_params = clap_host_params { rescan: Some(params_rescan), clear: Some(params_clear), request_flush: Some(params_request_flush) };
+static HOST_PARAMS: clap_host_params =
+    clap_host_params { rescan: Some(params_rescan), clear: Some(params_clear), request_flush: Some(params_request_flush) };
 static HOST_LATENCY: clap_host_latency = clap_host_latency { changed: Some(latency_changed) };
 static HOST_STATE: clap_host_state = clap_host_state { mark_dirty: Some(state_mark_dirty) };
 static HOST_LOG: clap_host_log = clap_host_log { log: Some(log_log) };
@@ -229,7 +230,22 @@ unsafe extern "C" fn out_push(l: *const clap_output_events, e: *const clap_event
 }
 
 fn param_event(id: u32, value: f64) -> clap_event_param_value {
-    clap_event_param_value { header: clap_event_header { size: std::mem::size_of::<clap_event_param_value>() as u32, time: 0, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_PARAM_VALUE, flags: 0 }, param_id: id, cookie: std::ptr::null_mut(), note_id: -1, port_index: -1, channel: -1, key: -1, value }
+    clap_event_param_value {
+        header: clap_event_header {
+            size: std::mem::size_of::<clap_event_param_value>() as u32,
+            time: 0,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: CLAP_EVENT_PARAM_VALUE,
+            flags: 0,
+        },
+        param_id: id,
+        cookie: std::ptr::null_mut(),
+        note_id: -1,
+        port_index: -1,
+        channel: -1,
+        key: -1,
+        value,
+    }
 }
 
 // ---------------------------------------------------------------- the module
@@ -271,7 +287,12 @@ impl Module {
                 return Err("clap_entry is NULL".into());
             }
             if !clap_sys::version::clap_version_is_compatible((*entry).clap_version) {
-                return Err(format!("CLAP version {}.{}.{} is not supported", (*entry).clap_version.major, (*entry).clap_version.minor, (*entry).clap_version.revision));
+                return Err(format!(
+                    "CLAP version {}.{}.{} is not supported",
+                    (*entry).clap_version.major,
+                    (*entry).clap_version.minor,
+                    (*entry).clap_version.revision
+                ));
             }
             let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "bad path")?;
             if let Some(init) = (*entry).init {
@@ -308,7 +329,16 @@ impl Module {
                     p = p.add(1);
                 }
             }
-            let mut desc = AudioDesc { format: "clap".into(), id: cstr(d.id), name: cstr(d.name), vendor: cstr(d.vendor), version: cstr(d.version), category: features.join("|"), sdk: format!("CLAP {}.{}.{}", d.clap_version.major, d.clap_version.minor, d.clap_version.revision), ..Default::default() };
+            let mut desc = AudioDesc {
+                format: "clap".into(),
+                id: cstr(d.id),
+                name: cstr(d.name),
+                vendor: cstr(d.vendor),
+                version: cstr(d.version),
+                category: features.join("|"),
+                sdk: format!("CLAP {}.{}.{}", d.clap_version.major, d.clap_version.minor, d.clap_version.revision),
+                ..Default::default()
+            };
             if features.iter().any(|f| f == "instrument" || f == "note-effect" || f == "note-detector") {
                 desc.error = format!("it is a {} plug-in: Milan Pro runs audio effects", features.first().map_or("", String::as_str));
                 out.push(desc);
@@ -331,7 +361,11 @@ impl Module {
     }
 
     fn make(&self, inst: &AInstance) -> Result<Instance, String> {
-        let d = self.descriptors().into_iter().find(|d| cstr(unsafe { (**d).id }) == inst.id).ok_or_else(|| format!("the module has no plug-in {}", inst.id))?;
+        let d = self
+            .descriptors()
+            .into_iter()
+            .find(|d| cstr(unsafe { (**d).id }) == inst.id)
+            .ok_or_else(|| format!("the module has no plug-in {}", inst.id))?;
         let host = Host::new();
         unsafe {
             let create = (*self.factory).create_plugin.ok_or("the factory cannot create plug-ins")?;
@@ -339,7 +373,24 @@ impl Module {
             if plugin.is_null() {
                 return Err("create_plugin returned NULL".into());
             }
-            let mut me = Instance { plugin, host, params: Vec::new(), ext_params: std::ptr::null(), ext_state: std::ptr::null(), ext_latency: std::ptr::null(), ext_tail: std::ptr::null(), sent: HashMap::new(), pending: Vec::new(), latency: 0, tail: 0, active: false, rate: inst.rate, block: inst.block.max(1), bufs: Default::default(), steady: 0 };
+            let mut me = Instance {
+                plugin,
+                host,
+                params: Vec::new(),
+                ext_params: std::ptr::null(),
+                ext_state: std::ptr::null(),
+                ext_latency: std::ptr::null(),
+                ext_tail: std::ptr::null(),
+                sent: HashMap::new(),
+                pending: Vec::new(),
+                latency: 0,
+                tail: 0,
+                active: false,
+                rate: inst.rate,
+                block: inst.block.max(1),
+                bufs: Default::default(),
+                steady: 0,
+            };
             if !(*plugin).init.ok_or("no init")?(plugin) {
                 (*plugin).destroy.map(|d| d(plugin));
                 return Err("the plug-in's init returned false".into());
@@ -361,7 +412,11 @@ impl Module {
             };
             if channels(true) != Some(2) || channels(false) != Some(2) {
                 me.destroy();
-                return Err(format!("its main ports are {} in, {} out: Milan Pro runs stereo effects", channels(true).unwrap_or(0), channels(false).unwrap_or(0)));
+                return Err(format!(
+                    "its main ports are {} in, {} out: Milan Pro runs stereo effects",
+                    channels(true).unwrap_or(0),
+                    channels(false).unwrap_or(0)
+                ));
             }
             me.params = me.read_params();
             if let Some(st) = &inst.state {
@@ -526,7 +581,11 @@ impl Instance {
                     for k in 0..=p.steps {
                         let mut buf = [0 as c_char; 128];
                         let v = info.min_value + k as f64;
-                        let text = if ext.value_to_text.is_some_and(|t| t(self.plugin, info.id, v, buf.as_mut_ptr(), buf.len() as u32)) { chars(&buf) } else { String::new() };
+                        let text = if ext.value_to_text.is_some_and(|t| t(self.plugin, info.id, v, buf.as_mut_ptr(), buf.len() as u32)) {
+                            chars(&buf)
+                        } else {
+                            String::new()
+                        };
                         p.options.push(if text.is_empty() { format!("{}", v) } else { text });
                     }
                 }
@@ -564,7 +623,8 @@ impl Instance {
         }
         let Some(ext) = (unsafe { self.ext_params.as_ref() }) else { return };
         let events: Vec<clap_event_param_value> = self.pending.drain(..).map(|(id, v)| param_event(id, v)).collect();
-        let in_events = clap_input_events { ctx: &events as *const Vec<clap_event_param_value> as *mut c_void, size: Some(in_size), get: Some(in_get) };
+        let in_events =
+            clap_input_events { ctx: &events as *const Vec<clap_event_param_value> as *mut c_void, size: Some(in_size), get: Some(in_get) };
         let mut got: Vec<(u16, u32, f64)> = Vec::new();
         let out_events = clap_output_events { ctx: &mut got as *mut Vec<(u16, u32, f64)> as *mut c_void, try_push: Some(out_push) };
         unsafe {
@@ -609,7 +669,13 @@ impl Instance {
     fn out(&mut self) -> Result<AOut, String> {
         let (restart, latency_changed, rescan, callback, log) = {
             let mut s = lock(&self.host.state);
-            (std::mem::take(&mut s.restart), std::mem::take(&mut s.latency_changed), std::mem::take(&mut s.rescan), std::mem::take(&mut s.callback), std::mem::take(&mut s.log))
+            (
+                std::mem::take(&mut s.restart),
+                std::mem::take(&mut s.latency_changed),
+                std::mem::take(&mut s.rescan),
+                std::mem::take(&mut s.callback),
+                std::mem::take(&mut s.log),
+            )
         };
         if callback {
             unsafe {
@@ -646,19 +712,37 @@ impl Instance {
             (self.bufs[0][k], self.bufs[1][k]) = (fr[0], fr[1]);
         }
         let events: Vec<clap_event_param_value> = self.pending.drain(..).map(|(id, v)| param_event(id, v)).collect();
-        let in_events = clap_input_events { ctx: &events as *const Vec<clap_event_param_value> as *mut c_void, size: Some(in_size), get: Some(in_get) };
+        let in_events =
+            clap_input_events { ctx: &events as *const Vec<clap_event_param_value> as *mut c_void, size: Some(in_size), get: Some(in_get) };
         let mut got: Vec<(u16, u32, f64)> = Vec::new();
         let out_events = clap_output_events { ctx: &mut got as *mut Vec<(u16, u32, f64)> as *mut c_void, try_push: Some(out_push) };
         let mut in_ch = [self.bufs[0].as_mut_ptr(), self.bufs[1].as_mut_ptr()];
         let mut out_ch = [self.bufs[2].as_mut_ptr(), self.bufs[3].as_mut_ptr()];
         let inputs = clap_audio_buffer { data32: in_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: 2, latency: 0, constant_mask: 0 };
-        let mut outputs = clap_audio_buffer { data32: out_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: 2, latency: 0, constant_mask: 0 };
+        let mut outputs =
+            clap_audio_buffer { data32: out_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: 2, latency: 0, constant_mask: 0 };
         let mut transport: clap_event_transport = unsafe { std::mem::zeroed() };
-        transport.header = clap_event_header { size: std::mem::size_of::<clap_event_transport>() as u32, time: 0, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_TRANSPORT, flags: 0 };
+        transport.header = clap_event_header {
+            size: std::mem::size_of::<clap_event_transport>() as u32,
+            time: 0,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: CLAP_EVENT_TRANSPORT,
+            flags: 0,
+        };
         transport.flags = CLAP_TRANSPORT_HAS_SECONDS_TIMELINE | CLAP_TRANSPORT_HAS_TEMPO | if p.playing { CLAP_TRANSPORT_IS_PLAYING } else { 0 };
         transport.song_pos_seconds = (p.time * (1u64 << 31) as f64) as i64;
         transport.tempo = 120.0;
-        let proc_ = clap_process { steady_time: self.steady, frames_count: n as u32, transport: &transport, audio_inputs: &inputs, audio_outputs: &mut outputs, audio_inputs_count: 1, audio_outputs_count: 1, in_events: &in_events, out_events: &out_events };
+        let proc_ = clap_process {
+            steady_time: self.steady,
+            frames_count: n as u32,
+            transport: &transport,
+            audio_inputs: &inputs,
+            audio_outputs: &mut outputs,
+            audio_inputs_count: 1,
+            audio_outputs_count: 1,
+            in_events: &in_events,
+            out_events: &out_events,
+        };
         let status = unsafe { (*self.plugin).process.ok_or("no process")?(self.plugin, &proc_) };
         if status == CLAP_PROCESS_ERROR {
             return Err("process returned CLAP_PROCESS_ERROR".into());

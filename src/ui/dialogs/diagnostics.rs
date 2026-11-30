@@ -24,7 +24,14 @@ impl Diagnostics {
         std::thread::spawn(move || {
             let r = diagnostics::reports_dir().ok_or_else(|| "no local data folder".to_string()).and_then(|root| {
                 let dir = root.join(format!("report-{}", crate::logger::file_stamp(std::time::SystemTime::now())));
-                diagnostics::create(&dir, crate::settings::Prefs::file().as_deref(), crate::logger::logs_dir().as_deref(), crate::logger::crashes_dir().as_deref(), privacy).map_err(|e| e.to_string())
+                diagnostics::create(
+                    &dir,
+                    crate::settings::Prefs::file().as_deref(),
+                    crate::logger::logs_dir().as_deref(),
+                    crate::logger::crashes_dir().as_deref(),
+                    privacy,
+                )
+                .map_err(|e| e.to_string())
             });
             let _ = tx.send(r);
             ctx.request_repaint();
@@ -114,7 +121,9 @@ pub const MANUAL_URL: &str = "https://github.com/knivesbatz/milan-pro/blob/main/
 pub fn issue_url(version: &str, report: &Path) -> String {
     let name = report.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let title = encode(&format!("Crash in Milan Pro {version}"));
-    let body = encode(&format!("Milan Pro {version} closed unexpectedly ({name}).\n\nWhat I was doing:\n\n\n(Attach the crash report, or the folder from Help > Create Diagnostic Report.)\n"));
+    let body = encode(&format!(
+        "Milan Pro {version} closed unexpectedly ({name}).\n\nWhat I was doing:\n\n\n(Attach the crash report, or the folder from Help > Create Diagnostic Report.)\n"
+    ));
     format!("https://github.com/knivesbatz/milan-pro/issues/new?title={title}&body={body}")
 }
 

@@ -110,7 +110,15 @@ unsafe fn props<'a>(h: OfxPropertySetHandle) -> Option<&'a Props> {
 }
 
 /// Set element `i` of property `k` to `x` (made `make` if absent or of another type; grown as needed).
-unsafe fn prop_set<T: Clone>(h: OfxPropertySetHandle, k: *const c_char, i: c_int, x: T, fill: T, wrap: fn(Vec<T>) -> V, get: fn(&mut V) -> Option<&mut Vec<T>>) -> OfxStatus {
+unsafe fn prop_set<T: Clone>(
+    h: OfxPropertySetHandle,
+    k: *const c_char,
+    i: c_int,
+    x: T,
+    fill: T,
+    wrap: fn(Vec<T>) -> V,
+    get: fn(&mut V) -> Option<&mut Vec<T>>,
+) -> OfxStatus {
     let (Some(p), Some(k)) = (unsafe { props(h) }, unsafe { name(k) }) else { return kOfxStatErrBadHandle };
     if i < 0 {
         return kOfxStatErrBadIndex;
@@ -168,7 +176,9 @@ unsafe fn prop_set_n<T>(h: OfxPropertySetHandle, k: *const c_char, n: c_int, x: 
 }
 
 unsafe extern "C" fn prop_set_pointer_n(h: OfxPropertySetHandle, k: *const c_char, n: c_int, x: *const *mut c_void) -> OfxStatus {
-    unsafe { prop_set_n(h, k, n, x, |p| V::P(vec![*p as usize]), |v| V::P(v.into_iter().flat_map(|x| if let V::P(p) = x { p } else { vec![] }).collect())) }
+    unsafe {
+        prop_set_n(h, k, n, x, |p| V::P(vec![*p as usize]), |v| V::P(v.into_iter().flat_map(|x| if let V::P(p) = x { p } else { vec![] }).collect()))
+    }
 }
 unsafe extern "C" fn prop_set_string_n(h: OfxPropertySetHandle, k: *const c_char, n: c_int, x: *const *const c_char) -> OfxStatus {
     let one = |p: &*const c_char| V::S(vec![if p.is_null() { CString::default() } else { unsafe { CStr::from_ptr(*p) }.to_owned() }]);
@@ -379,7 +389,12 @@ pub struct Effect {
 
 impl Effect {
     pub fn new(props: Box<Props>) -> Box<Effect> {
-        Box::new(Effect { props, params: Box::new(ParamSet::default()), clips: Mutex::new(Vec::new()), frame: Mutex::new(Frame { scale: 1.0, par: 1.0, ..Default::default() }) })
+        Box::new(Effect {
+            props,
+            params: Box::new(ParamSet::default()),
+            clips: Mutex::new(Vec::new()),
+            frame: Mutex::new(Frame { scale: 1.0, par: 1.0, ..Default::default() }),
+        })
     }
 
     pub fn handle(&self) -> OfxImageEffectHandle {
@@ -521,7 +536,12 @@ unsafe extern "C" fn clip_define(h: OfxImageEffectHandle, n: *const c_char, out:
     kOfxStatOK
 }
 
-unsafe extern "C" fn clip_get_handle(h: OfxImageEffectHandle, n: *const c_char, clip: *mut OfxImageClipHandle, out: *mut OfxPropertySetHandle) -> OfxStatus {
+unsafe extern "C" fn clip_get_handle(
+    h: OfxImageEffectHandle,
+    n: *const c_char,
+    clip: *mut OfxImageClipHandle,
+    out: *mut OfxPropertySetHandle,
+) -> OfxStatus {
     let (Some(e), Some(n)) = (unsafe { effect(h) }, unsafe { name(n) }) else { return kOfxStatErrBadHandle };
     let clips = lock(&e.clips);
     let Some(c) = clips.iter().find(|c| c.name == n) else { return kOfxStatErrUnknown };
@@ -712,7 +732,12 @@ unsafe extern "C" fn param_define(set: OfxParamSetHandle, kind: *const c_char, n
     match class(kind) {
         Class::Int(k) => {
             p.set(kOfxParamPropDefault, V::I(vec![0; k]));
-            for (key, v) in [(kOfxParamPropMin, c_int::MIN), (kOfxParamPropMax, c_int::MAX), (kOfxParamPropDisplayMin, c_int::MIN), (kOfxParamPropDisplayMax, c_int::MAX)] {
+            for (key, v) in [
+                (kOfxParamPropMin, c_int::MIN),
+                (kOfxParamPropMax, c_int::MAX),
+                (kOfxParamPropDisplayMin, c_int::MIN),
+                (kOfxParamPropDisplayMax, c_int::MAX),
+            ] {
                 p.set(key, V::I(vec![v; k]));
             }
         }
@@ -743,7 +768,12 @@ unsafe extern "C" fn param_define(set: OfxParamSetHandle, kind: *const c_char, n
     kOfxStatOK
 }
 
-unsafe extern "C" fn param_get_handle(set: OfxParamSetHandle, n: *const c_char, out: *mut OfxParamHandle, props: *mut OfxPropertySetHandle) -> OfxStatus {
+unsafe extern "C" fn param_get_handle(
+    set: OfxParamSetHandle,
+    n: *const c_char,
+    out: *mut OfxParamHandle,
+    props: *mut OfxPropertySetHandle,
+) -> OfxStatus {
     let (Some(s), Some(n)) = (unsafe { param_set(set) }, unsafe { name(n) }) else { return kOfxStatErrBadHandle };
     let Some(p) = s.find(n) else { return kOfxStatErrUnknown };
     unsafe {
@@ -898,7 +928,9 @@ pub static PARAMETER_SUITE: OfxParameterSuiteV1 = OfxParameterSuiteV1 {
     paramGetValue: unsafe { std::mem::transmute::<GetFixed, Var>(param_get_value) },
     paramGetValueAtTime: unsafe { std::mem::transmute::<GetFixedT, VarT>(param_get_value_at_time) },
     paramGetDerivative: unsafe { std::mem::transmute::<unsafe extern "C" fn(OfxParamHandle, OfxTime) -> OfxStatus, VarT>(param_unsupported_t) },
-    paramGetIntegral: unsafe { std::mem::transmute::<unsafe extern "C" fn(OfxParamHandle, OfxTime, OfxTime) -> OfxStatus, VarTT>(param_unsupported_tt) },
+    paramGetIntegral: unsafe {
+        std::mem::transmute::<unsafe extern "C" fn(OfxParamHandle, OfxTime, OfxTime) -> OfxStatus, VarTT>(param_unsupported_tt)
+    },
     paramSetValue: unsafe { std::mem::transmute::<SetFixed, Var>(param_set_value) },
     paramSetValueAtTime: unsafe { std::mem::transmute::<SetFixedT, VarT>(param_set_value_at_time) },
     paramGetNumKeys: param_get_num_keys,
@@ -1201,7 +1233,20 @@ pub(crate) unsafe fn format_c(fmt: &[u8], a: &[u64]) -> String {
 /// A plug-in's message, worded as it sent it: "Error: [id] text". The eight slots after the format are the caller's
 /// variadic arguments.
 #[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn message(_h: *mut c_void, kind: *const c_char, id: *const c_char, fmt: *const c_char, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> OfxStatus {
+unsafe extern "C" fn message(
+    _h: *mut c_void,
+    kind: *const c_char,
+    id: *const c_char,
+    fmt: *const c_char,
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+) -> OfxStatus {
     let t = |p| unsafe { name(p) }.unwrap_or("").to_string();
     let (kind, id) = (t(kind), t(id));
     let text = if fmt.is_null() { String::new() } else { unsafe { format_c(CStr::from_ptr(fmt).to_bytes(), &[a0, a1, a2, a3, a4, a5, a6, a7]) } };
@@ -1239,8 +1284,10 @@ unsafe extern "C" fn progress_end(_h: *mut c_void) -> OfxStatus {
     kOfxStatOK
 }
 
-pub static PROGRESS_SUITE_V1: OfxProgressSuiteV1 = OfxProgressSuiteV1 { progressStart: progress_start, progressUpdate: progress_update, progressEnd: progress_end };
-pub static PROGRESS_SUITE_V2: OfxProgressSuiteV2 = OfxProgressSuiteV2 { progressStart: progress_start2, progressUpdate: progress_update, progressEnd: progress_end };
+pub static PROGRESS_SUITE_V1: OfxProgressSuiteV1 =
+    OfxProgressSuiteV1 { progressStart: progress_start, progressUpdate: progress_update, progressEnd: progress_end };
+pub static PROGRESS_SUITE_V2: OfxProgressSuiteV2 =
+    OfxProgressSuiteV2 { progressStart: progress_start2, progressUpdate: progress_update, progressEnd: progress_end };
 
 /// The time of the frame being rendered (bits of an f64).
 pub static NOW: AtomicU64 = AtomicU64::new(0);
@@ -1304,7 +1351,8 @@ pub static HOST_READS: LazyLock<Mutex<std::collections::BTreeSet<String>>> = Laz
 /// The suites and host properties refused so far (and, in a probe, the host properties read), as a sentence for an error.
 pub fn refused() -> String {
     let r = lock(&REFUSED);
-    let mut s = if r.is_empty() { String::new() } else { format!("; asked for and not provided: {}", r.iter().cloned().collect::<Vec<_>>().join(", ")) };
+    let mut s =
+        if r.is_empty() { String::new() } else { format!("; asked for and not provided: {}", r.iter().cloned().collect::<Vec<_>>().join(", ")) };
     let reads = lock(&HOST_READS);
     if !reads.is_empty() {
         s.push_str(&format!("; host properties read: {}", reads.iter().cloned().collect::<Vec<_>>().join(", ")));
@@ -1323,7 +1371,11 @@ unsafe extern "C" fn interact_get_property_set(_h: *mut c_void, out: *mut OfxPro
     }
     kOfxStatErrMissingHostFeature
 }
-pub static INTERACT_SUITE: OfxInteractSuiteV1 = OfxInteractSuiteV1 { interactSwapBuffers: interact_unsupported, interactRedraw: interact_unsupported, interactGetPropertySet: interact_get_property_set };
+pub static INTERACT_SUITE: OfxInteractSuiteV1 = OfxInteractSuiteV1 {
+    interactSwapBuffers: interact_unsupported,
+    interactRedraw: interact_unsupported,
+    interactGetPropertySet: interact_get_property_set,
+};
 
 /// The host's own properties: what Milan Pro supports.
 pub fn host_props() -> Box<Props> {
@@ -1344,8 +1396,18 @@ pub fn host_props() -> Box<Props> {
     p.i(kOfxImageEffectPropSupportsTiles, 0);
     p.i(kOfxImageEffectPropTemporalClipAccess, 0);
     p.set(kOfxImageEffectPropSupportedComponents, V::S(vec![kOfxImageComponentRGBA.to_owned()]));
-    p.set(kOfxImageEffectPropSupportedContexts, V::S([kOfxImageEffectContextFilter, kOfxImageEffectContextGeneral, kOfxImageEffectContextTransition, kOfxImageEffectContextGenerator].map(CStr::to_owned).to_vec()));
-    p.set(kOfxImageEffectPropSupportedPixelDepths, V::S([kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat].map(CStr::to_owned).to_vec()));
+    p.set(
+        kOfxImageEffectPropSupportedContexts,
+        V::S(
+            [kOfxImageEffectContextFilter, kOfxImageEffectContextGeneral, kOfxImageEffectContextTransition, kOfxImageEffectContextGenerator]
+                .map(CStr::to_owned)
+                .to_vec(),
+        ),
+    );
+    p.set(
+        kOfxImageEffectPropSupportedPixelDepths,
+        V::S([kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf, kOfxBitDepthFloat].map(CStr::to_owned).to_vec()),
+    );
     p.i(kOfxImageEffectPropSupportsMultipleClipDepths, 0);
     p.i(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
     p.i(kOfxImageEffectPropSetableFrameRate, 0);
@@ -1406,7 +1468,10 @@ mod tests {
             for (t, n) in [(kOfxParamTypeDouble, c"d"), (kOfxParamTypeRGBA, c"c"), (kOfxParamTypeInteger2D, c"i"), (kOfxParamTypeString, c"s")] {
                 assert_eq!((s.paramDefine)(set.handle(), t.as_ptr(), n.as_ptr(), std::ptr::null_mut()), kOfxStatOK);
             }
-            assert_eq!((s.paramDefine)(set.handle(), c"OfxParamTypeParametric".as_ptr(), c"p".as_ptr(), std::ptr::null_mut()), kOfxStatErrUnsupported);
+            assert_eq!(
+                (s.paramDefine)(set.handle(), c"OfxParamTypeParametric".as_ptr(), c"p".as_ptr(), std::ptr::null_mut()),
+                kOfxStatErrUnsupported
+            );
             let mut h = std::ptr::null_mut();
             (s.paramGetHandle)(set.handle(), c"c".as_ptr(), &mut h, std::ptr::null_mut());
             assert_eq!((s.paramSetValue)(h, 0.25f64, 0.5f64, 0.75f64, 1.0f64), kOfxStatOK);
@@ -1433,11 +1498,44 @@ mod tests {
         take();
         unsafe {
             let m = MESSAGE_SUITE_V1.message;
-            assert_eq!(m(std::ptr::null_mut(), kOfxMessageError.as_ptr(), c"render".as_ptr(), c"%s".as_ptr(), c"No Vulkan physical device is available.".as_ptr()), kOfxStatOK);
-            assert_eq!(m(std::ptr::null_mut(), kOfxMessageMessage.as_ptr(), c"".as_ptr(), c"%d of %5.1f%% done (%s, %lld, 0x%x) %.3s".as_ptr(), -3 as c_int, 12.25f64, c"x y".as_ptr(), 1i64 << 40, 255u32, c"abcdef".as_ptr()), kOfxStatOK);
-            assert_eq!(m(std::ptr::null_mut(), kOfxMessageQuestion.as_ptr(), std::ptr::null::<c_char>(), c"Plain 100%% text".as_ptr()), kOfxStatReplyNo);
+            assert_eq!(
+                m(
+                    std::ptr::null_mut(),
+                    kOfxMessageError.as_ptr(),
+                    c"render".as_ptr(),
+                    c"%s".as_ptr(),
+                    c"No Vulkan physical device is available.".as_ptr()
+                ),
+                kOfxStatOK
+            );
+            assert_eq!(
+                m(
+                    std::ptr::null_mut(),
+                    kOfxMessageMessage.as_ptr(),
+                    c"".as_ptr(),
+                    c"%d of %5.1f%% done (%s, %lld, 0x%x) %.3s".as_ptr(),
+                    -3 as c_int,
+                    12.25f64,
+                    c"x y".as_ptr(),
+                    1i64 << 40,
+                    255u32,
+                    c"abcdef".as_ptr()
+                ),
+                kOfxStatOK
+            );
+            assert_eq!(
+                m(std::ptr::null_mut(), kOfxMessageQuestion.as_ptr(), std::ptr::null::<c_char>(), c"Plain 100%% text".as_ptr()),
+                kOfxStatReplyNo
+            );
         }
-        assert_eq!(take(), ["Error: [render] No Vulkan physical device is available.", "Message: -3 of 12.2% done (x y, 1099511627776, 0xff) abc", "Question: Plain 100% text"]);
+        assert_eq!(
+            take(),
+            [
+                "Error: [render] No Vulkan physical device is available.",
+                "Message: -3 of 12.2% done (x y, 1099511627776, 0xff) abc",
+                "Question: Plain 100% text"
+            ]
+        );
     }
 
     #[test]

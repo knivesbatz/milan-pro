@@ -120,7 +120,13 @@ pub fn recipe_with(e: &FxEval, w: usize, h: usize, raw: &[Option<&Rgba8Image>]) 
 }
 
 /// `event_fx`'s combination on the CPU: `img` (the frame so far) with the earlier `frames` `e` asked for.
-pub fn combine(img: &mut Rgba8Image, e: &FxEval, frames: &[Option<std::sync::Arc<Rgba8Image>>], raw: &[Option<std::sync::Arc<Rgba8Image>>], k: usize) {
+pub fn combine(
+    img: &mut Rgba8Image,
+    e: &FxEval,
+    frames: &[Option<std::sync::Arc<Rgba8Image>>],
+    raw: &[Option<std::sync::Arc<Rgba8Image>>],
+    k: usize,
+) {
     let [w, h] = img.size;
     let raws: Vec<Option<&Rgba8Image>> = raw.iter().map(|r| r.as_deref()).collect();
     let steps = recipe_with(e, w, h, &raws);

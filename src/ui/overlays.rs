@@ -79,7 +79,18 @@ const SCRUB: f64 = 8.0;
 
 impl OverlaysView {
     pub fn new(dir: PathBuf, index: Option<PathBuf>) -> Self {
-        Self { lib: Library::new(dir, index), node: Node::All, details: false, sort: Sort::Name, query: String::new(), tree_w: 170.0, sel: None, dlg: None, pending: Vec::new(), opened: false }
+        Self {
+            lib: Library::new(dir, index),
+            node: Node::All,
+            details: false,
+            sort: Sort::Name,
+            query: String::new(),
+            tree_w: 170.0,
+            sel: None,
+            dlg: None,
+            pending: Vec::new(),
+            opened: false,
+        }
     }
 
     /// A dialog of this window is up (shortcuts wait).
@@ -173,7 +184,9 @@ pub fn draw_overlays_toolbar(ui: &mut Ui, v: &mut OverlaysView) {
         Some(_) => v.pending.push(Cmd::AddExisting),
         None => {}
     }
-    if tool_button(ui, Icon::GeneratedMedia, "Create Sample Pack (film grain, a light leak and a frame border, made by FFmpeg)", true, false).clicked() {
+    if tool_button(ui, Icon::GeneratedMedia, "Create Sample Pack (film grain, a light leak and a frame border, made by FFmpeg)", true, false)
+        .clicked()
+    {
         v.pending.push(Cmd::Sample);
     }
     let tp = target(v);
@@ -245,7 +258,16 @@ fn shown(v: &OverlaysView) -> Vec<usize> {
 
 /// Body: pack tree, splitter, and the overlays of the selected node. Clicks are carried out here.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_overlays(ui: &mut Ui, v: &mut OverlaysView, project: &mut Project, history: &mut History, sel: &mut Selection, thumbs: &mut Thumbs, actions: &mut Vec<WinAction>, still_len: f64) {
+pub fn draw_overlays(
+    ui: &mut Ui,
+    v: &mut OverlaysView,
+    project: &mut Project,
+    history: &mut History,
+    sel: &mut Selection,
+    thumbs: &mut Thumbs,
+    actions: &mut Vec<WinAction>,
+    still_len: f64,
+) {
     if !v.opened {
         v.opened = true;
         v.lib.refresh();
@@ -302,7 +324,8 @@ fn tree(ui: &mut Ui, v: &mut OverlaysView, cmds: &mut Vec<Cmd>) {
             v.node = n;
         }
     }
-    let packs: Vec<(PathBuf, String, bool)> = v.lib.index.packs.iter().map(|p| (p.path.clone(), p.name.clone(), v.lib.missing.contains(&p.path))).collect();
+    let packs: Vec<(PathBuf, String, bool)> =
+        v.lib.index.packs.iter().map(|p| (p.path.clone(), p.name.clone(), v.lib.missing.contains(&p.path))).collect();
     for (path, name, missing) in packs {
         let node = Node::Pack(path.clone());
         let (r, _) = widgets::tree_row(ui, 0, None, Some(Icon::Folder), &name, v.node == node);
@@ -362,7 +385,10 @@ fn grid(ui: &mut Ui, v: &mut OverlaysView, items: &[usize], thumbs: &mut Thumbs,
             match v.lib.probe(&path).cloned() {
                 Some(m) if m.media_type != MediaType::Audio => {
                     // Hover scrubbing: the frame under the pointer, else (still decoding) the tile's own.
-                    let scrub = resp.hover_pos().filter(|_| m.media_type == MediaType::Video && m.duration > 0.0).map(|p| scrub_time(&m, (p.x - th.min.x) / th.width()));
+                    let scrub = resp
+                        .hover_pos()
+                        .filter(|_| m.media_type == MediaType::Video && m.duration > 0.0)
+                        .map(|p| scrub_time(&m, (p.x - th.min.x) / th.width()));
                     let tex = scrub.and_then(|s| thumbs.get(&m, s).cloned()).or_else(|| thumbs.get(&m, thumb_time(&m)).cloned());
                     if let Some(tex) = tex {
                         widgets::paint_thumb(&p, th, &tex);
@@ -382,7 +408,11 @@ fn grid(ui: &mut Ui, v: &mut OverlaysView, items: &[usize], thumbs: &mut Thumbs,
         if fav || resp.hovered() {
             let star = Rect::from_min_size(pos2(th.max.x - 17.0, th.min.y + 1.0), vec2(16.0, 16.0));
             paint_icon(ui.painter(), star, Icon::Favorite, Some(if fav { t.amber.base } else { t.silver.s5 }));
-            if ui.interact(star, resp.id.with("fav"), Sense::click()).on_hover_text(if fav { "Remove from Favorites" } else { "Add to Favorites" }).clicked() {
+            if ui
+                .interact(star, resp.id.with("fav"), Sense::click())
+                .on_hover_text(if fav { "Remove from Favorites" } else { "Add to Favorites" })
+                .clicked()
+            {
                 cmds.push(Cmd::Favorite(path.clone()));
             }
         }
@@ -390,7 +420,16 @@ fn grid(ui: &mut Ui, v: &mut OverlaysView, items: &[usize], thumbs: &mut Thumbs,
     }
 }
 
-const COLS: [(&str, f32); 8] = [("Name", 200.0), ("Pack", 150.0), ("Length", 90.0), ("Frame Size", 90.0), ("Frame Rate", 80.0), ("Alpha", 50.0), ("Blend", 120.0), ("Tags", 200.0)];
+const COLS: [(&str, f32); 8] = [
+    ("Name", 200.0),
+    ("Pack", 150.0),
+    ("Length", 90.0),
+    ("Frame Size", 90.0),
+    ("Frame Rate", 80.0),
+    ("Alpha", 50.0),
+    ("Blend", 120.0),
+    ("Tags", 200.0),
+];
 
 fn details(ui: &mut Ui, v: &mut OverlaysView, items: &[usize], fps: f64, cmds: &mut Vec<Cmd>) {
     let t = theme::get();
@@ -424,7 +463,16 @@ fn details(ui: &mut Ui, v: &mut OverlaysView, items: &[usize], fps: f64, cmds: &
             ],
             None => {
                 let state = if v.lib.unreadable(&it.path) { "Unreadable" } else { "" };
-                [it.name.clone(), pack, state.into(), String::new(), String::new(), String::new(), String::new(), ix.tags.get(&it.path).map_or(String::new(), |ts| ts.join(", "))]
+                [
+                    it.name.clone(),
+                    pack,
+                    state.into(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    ix.tags.get(&it.path).map_or(String::new(), |ts| ts.join(", ")),
+                ]
             }
         };
         widgets::row_cells(ui, r.rect, &COLS, &values, widgets::list_ink(ui, selected));
@@ -505,17 +553,30 @@ fn folder_name(p: &Path) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(ctx: &Context, v: &mut OverlaysView, c: Cmd, project: &mut Project, history: &mut History, sel: &mut Selection, actions: &mut Vec<WinAction>, still_len: f64) {
+fn run(
+    ctx: &Context,
+    v: &mut OverlaysView,
+    c: Cmd,
+    project: &mut Project,
+    history: &mut History,
+    sel: &mut Selection,
+    actions: &mut Vec<WinAction>,
+    still_len: f64,
+) {
     let lib_dir = v.lib.dir.clone();
     match c {
         Cmd::ImportFolder => {
             if let Some(src) = rfd::FileDialog::new().set_title("Import Pack from Folder").pick_folder() {
-                v.lib.start(ctx, format!("Importing '{}'", folder_name(&src)), move |p| overlays::import_folder(&src, &lib_dir, p).map(|f| Done::Pack(f, Vec::new())));
+                v.lib.start(ctx, format!("Importing '{}'", folder_name(&src)), move |p| {
+                    overlays::import_folder(&src, &lib_dir, p).map(|f| Done::Pack(f, Vec::new()))
+                });
             }
         }
         Cmd::ImportZip => {
             if let Some(zip) = rfd::FileDialog::new().set_title("Import Pack from .zip").add_filter("Zip archives", &["zip"]).pick_file() {
-                v.lib.start(ctx, format!("Extracting '{}'", folder_name(&zip)), move |p| overlays::import_zip(&zip, &lib_dir, p).map(|f| Done::Pack(f, Vec::new())));
+                v.lib.start(ctx, format!("Extracting '{}'", folder_name(&zip)), move |p| {
+                    overlays::import_zip(&zip, &lib_dir, p).map(|f| Done::Pack(f, Vec::new()))
+                });
             }
         }
         Cmd::AddExisting => {
@@ -532,7 +593,9 @@ fn run(ctx: &Context, v: &mut OverlaysView, c: Cmd, project: &mut Project, histo
                 }
             }
         }
-        Cmd::Sample => v.lib.start(ctx, "Creating the sample pack".into(), move |p| overlays::create_sample(&lib_dir, p).map(|(f, b)| Done::Pack(f, b))),
+        Cmd::Sample => {
+            v.lib.start(ctx, "Creating the sample pack".into(), move |p| overlays::create_sample(&lib_dir, p).map(|(f, b)| Done::Pack(f, b)))
+        }
         Cmd::Remove(p) => {
             let Some(pk) = pack(&v.lib, &p) else { return };
             match overlays::removal(pk, &lib_dir, v.lib.missing.contains(&p), project) {
@@ -673,7 +736,10 @@ pub fn overlay_dialogs(ctx: &Context, v: &mut OverlaysView, dir: PathBuf) {
                 ui.add_space(4.0);
                 ui.label(match used {
                     0 => "The current project uses none of its files.".to_string(),
-                    n => format!("The current project uses {n} file{} from this pack: its events stay, and show as offline until the files are back.", if n == 1 { "" } else { "s" }),
+                    n => format!(
+                        "The current project uses {n} file{} from this pack: its events stay, and show as offline until the files are back.",
+                        if n == 1 { "" } else { "s" }
+                    ),
                 });
                 ui.label("You can restore the folder from the Recycle Bin.");
                 ui.add_space(8.0);
@@ -751,7 +817,8 @@ mod tests {
         assert_eq!(l.groups[0].tabs[5], Panel::Overlays);
         assert_eq!(l.groups[0].tabs[l.groups[0].active], Panel::Trimmer, "the active tab stays active");
         assert!(!place_in_layout(&mut l), "once");
-        let mut none: Layout = serde_json::from_str(r#"{"name":"","groups":[{"tabs":["Trimmer"],"active":0,"width":0}],"height":null,"track_list_w":200}"#).unwrap();
+        let mut none: Layout =
+            serde_json::from_str(r#"{"name":"","groups":[{"tabs":["Trimmer"],"active":0,"width":0}],"height":null,"track_list_w":200}"#).unwrap();
         assert!(!place_in_layout(&mut none) && none.groups[0].tabs == [Panel::Trimmer]);
         let t = theme::Theme::new();
         let mut d = super::super::dock::Dock::new(&t);

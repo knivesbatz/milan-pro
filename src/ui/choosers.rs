@@ -11,7 +11,8 @@ use super::icons::{Icon, paint_icon};
 use super::theme;
 use super::{PluginDrag, widgets};
 
-const CHIPS: [&str; 11] = ["All Plug-ins", "Favorites", "AI/ML", "Creative", "Color", "Utility", "Blur", "Light", "360°", "Third Party", "Filter Packages"];
+const CHIPS: [&str; 11] =
+    ["All Plug-ins", "Favorites", "AI/ML", "Creative", "Color", "Utility", "Blur", "Light", "360°", "Third Party", "Filter Packages"];
 /// The "Filter Packages" chip: the Video FX window lists FX Packages there.
 const PACKAGES: usize = 10;
 /// New thumbnails rendered per frame; the rest come on the next frames.
@@ -75,7 +76,23 @@ impl Chooser {
     pub fn new(kind: PluginKind) -> Self {
         let generation = ofx::generation();
         let plugins: Vec<_> = plugins::catalog(kind).collect();
-        Self { kind, plugins, generation, query: String::new(), plugin: Some(0), preset: None, chip: 0, tree_w: 166.0, thumbs: HashMap::new(), hover: None, users: Vec::new(), packages: Vec::new(), pkg_gen: None, pkg_thumbs: HashMap::new(), pkg_sel: None }
+        Self {
+            kind,
+            plugins,
+            generation,
+            query: String::new(),
+            plugin: Some(0),
+            preset: None,
+            chip: 0,
+            tree_w: 166.0,
+            thumbs: HashMap::new(),
+            hover: None,
+            users: Vec::new(),
+            packages: Vec::new(),
+            pkg_gen: None,
+            pkg_thumbs: HashMap::new(),
+            pkg_sel: None,
+        }
     }
 
     /// The Video FX window on its FX Packages (the "Filter Packages" chip).
@@ -222,7 +239,9 @@ pub fn draw_chooser(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorite
         }
     });
 
-    widgets::scroll_pane(ui, right, "chooser_presets", |ui| if c.packages_shown() { package_grid(ui, c, &mut out) } else { preset_grid(ui, c, users, favorites, &mut out) });
+    widgets::scroll_pane(ui, right, "chooser_presets", |ui| {
+        if c.packages_shown() { package_grid(ui, c, &mut out) } else { preset_grid(ui, c, users, favorites, &mut out) }
+    });
 
     // Description strip.
     let strip = Rect::from_min_max(pos2(area.min.x, body.max.y), area.max);
@@ -232,17 +251,34 @@ pub fn draw_chooser(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorite
     if let Some(pk) = package {
         let what = if pk.builtin { "FX Package" } else { "FX Package (yours)" };
         let text = format!("{}: {}{}{}, {what}", pk.name, pk.desc, if pk.desc.is_empty() { "" } else { " - " }, packages::summary(pk));
-        p.with_clip_rect(strip.intersect(ui.clip_rect())).text(pos2(strip.min.x + 6.0, strip.center().y), Align2::LEFT_CENTER, text, t.font(t.font.ui), t.text);
+        p.with_clip_rect(strip.intersect(ui.clip_rect())).text(
+            pos2(strip.min.x + 6.0, strip.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            t.font(t.font.ui),
+            t.text,
+        );
     } else if let Some(info) = c.plugin.and_then(|i| c.plugins.get(i)).filter(|_| !c.packages_shown()) {
         let text = if info.id.starts_with(crate::engine::aex::PREFIX) {
             format!("{}, Grouping: {}, {}", info.name, info.group, crate::engine::aex::KIND)
         } else if info.id.starts_with(ofx::PREFIX) {
             let v = info.id.rsplit_once('@').map_or("", |v| v.1);
-            format!("{}{}, Grouping: {}, OFX plug-in version {v}", info.name, if info.desc.is_empty() { String::new() } else { format!(": {}", info.desc) }, info.group)
+            format!(
+                "{}{}, Grouping: {}, OFX plug-in version {v}",
+                info.name,
+                if info.desc.is_empty() { String::new() } else { format!(": {}", info.desc) },
+                info.group
+            )
         } else {
             format!("{}: {}, Grouping: Milan\\{}, Version 1.0", info.name, info.desc, info.group)
         };
-        p.with_clip_rect(strip.intersect(ui.clip_rect())).text(pos2(strip.min.x + 6.0, strip.center().y), Align2::LEFT_CENTER, text, t.font(t.font.ui), t.text);
+        p.with_clip_rect(strip.intersect(ui.clip_rect())).text(
+            pos2(strip.min.x + 6.0, strip.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            t.font(t.font.ui),
+            t.text,
+        );
     }
     out
 }
@@ -253,7 +289,10 @@ fn preset_grid(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorites: &[
     let tile = thumb + vec2(16.0, 36.0);
     // The "All" node shows each plug-in's first preset.
     let tiles: Vec<(&'static PluginInfo, Tile)> = match c.plugin.and_then(|i| c.plugins.get(i)) {
-        Some(&info) => (0..info.presets.len()).map(|k| (info, Tile::Builtin(k))).chain(users.iter().filter(|u| u.plugin == info.id).map(|u| (info, Tile::User(u)))).collect(),
+        Some(&info) => (0..info.presets.len())
+            .map(|k| (info, Tile::Builtin(k)))
+            .chain(users.iter().filter(|u| u.plugin == info.id).map(|u| (info, Tile::User(u))))
+            .collect(),
         None => (0..c.plugins.len()).filter(|&i| c.visible(i, favorites)).map(|i| (c.plugins[i], Tile::Builtin(0))).collect(),
     };
     let width = ui.available_width().max(tile.x + gap);
@@ -295,7 +334,12 @@ fn preset_grid(ui: &mut Ui, c: &mut Chooser, users: &[UserPreset], favorites: &[
                 None
             };
             if let Some(tex) = tex {
-                ui.painter().with_clip_rect(th.intersect(ui.clip_rect())).image(tex, th, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                ui.painter().with_clip_rect(th.intersect(ui.clip_rect())).image(
+                    tex,
+                    th,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
             }
         }
         let drag = || PluginDrag { kind: info.kind, name: info.name.to_string(), fx: preset.instance(info), package: Vec::new() };
@@ -338,7 +382,8 @@ fn package_grid(ui: &mut Ui, c: &mut Chooser, out: &mut ChooserOut) {
                 Some(h) => Some(h.id()),
                 None if budget > 0 => {
                     budget -= 1;
-                    let h = ui.ctx().load_texture(format!("package_{}", pk.name), crate::pixels::into_egui(packages::thumb(pk)), TextureOptions::LINEAR);
+                    let h =
+                        ui.ctx().load_texture(format!("package_{}", pk.name), crate::pixels::into_egui(packages::thumb(pk)), TextureOptions::LINEAR);
                     let id = h.id();
                     c.pkg_thumbs.insert(pk.name.clone(), h);
                     Some(id)
@@ -349,7 +394,12 @@ fn package_grid(ui: &mut Ui, c: &mut Chooser, out: &mut ChooserOut) {
                 }
             };
             if let Some(tex) = tex {
-                ui.painter().with_clip_rect(th.intersect(ui.clip_rect())).image(tex, th, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                ui.painter().with_clip_rect(th.intersect(ui.clip_rect())).image(
+                    tex,
+                    th,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
             }
         }
         let drag = || {
@@ -391,7 +441,10 @@ fn thumb_rgba(info: &'static PluginInfo, preset: &Tile, p: f32) -> crate::engine
     }
     match preset {
         Tile::Builtin(k) => thumbs::preset_thumb(info, info.presets.get(*k), p),
-        Tile::User(u) => plugins::eval(&plugins::new_user_fx(info, u), 0.0).map_or_else(|| crate::engine::Rgba8Image::new([thumbs::W, thumbs::H], crate::engine::Rgba8::BLACK), |e| thumbs::eval_thumb(info.kind, &e, p)),
+        Tile::User(u) => plugins::eval(&plugins::new_user_fx(info, u), 0.0).map_or_else(
+            || crate::engine::Rgba8Image::new([thumbs::W, thumbs::H], crate::engine::Rgba8::BLACK),
+            |e| thumbs::eval_thumb(info.kind, &e, p),
+        ),
     }
 }
 

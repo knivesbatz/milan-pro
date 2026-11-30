@@ -48,7 +48,16 @@ impl ScopeView {
     ];
 
     fn label(self) -> &'static str {
-        ["Vectorscope", "Waveform", "Histogram", "RGB Parade", "Vectorscope/Waveform", "Vectorscope/Waveform/Histogram", "Vectorscope/RGB Parade", "All"][self as usize]
+        [
+            "Vectorscope",
+            "Waveform",
+            "Histogram",
+            "RGB Parade",
+            "Vectorscope/Waveform",
+            "Vectorscope/Waveform/Histogram",
+            "Vectorscope/RGB Parade",
+            "All",
+        ][self as usize]
     }
 
     fn panes(self) -> &'static [Pane] {
@@ -216,7 +225,14 @@ pub fn scopes_toolbar(ui: &mut Ui, s: &mut Scopes, p: &mut ScopePrefs) -> bool {
 /// The scopes of `frame` (the Video Preview's composited frame; `split`: Split-Screen View › Clipboard's snapshot and
 /// region). While `playing` they follow the frame only with Update Scopes while Playing on. True when the preferences
 /// changed.
-pub fn draw_scopes(ui: &mut Ui, s: &mut Scopes, p: &mut ScopePrefs, frame: Option<&Arc<Rgba8Image>>, split: Option<(&Arc<Rgba8Image>, [f32; 4])>, playing: bool) -> bool {
+pub fn draw_scopes(
+    ui: &mut Ui,
+    s: &mut Scopes,
+    p: &mut ScopePrefs,
+    frame: Option<&Arc<Rgba8Image>>,
+    split: Option<(&Arc<Rgba8Image>, [f32; 4])>,
+    playing: bool,
+) -> bool {
     let before = *p;
     let ctx = ui.ctx().clone();
     s.receive(&ctx);
@@ -240,7 +256,9 @@ pub fn draw_scopes(ui: &mut Ui, s: &mut Scopes, p: &mut ScopePrefs, frame: Optio
     let panes = p.view.panes();
     let cells = cells(rect, panes.len());
     for (&pane, &cell) in panes.iter().zip(&cells) {
-        let mut row = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(cell.min, vec2(cell.width(), t.m.button))).layout(Layout::left_to_right(Align::Center)));
+        let mut row = ui.new_child(
+            UiBuilder::new().max_rect(Rect::from_min_size(cell.min, vec2(cell.width(), t.m.button))).layout(Layout::left_to_right(Align::Center)),
+        );
         row.add_space(2.0);
         let plot = cell.with_min_y(cell.min.y + t.m.button).shrink(6.0);
         super::widgets::sunken(ui.painter(), plot.expand(3.0), Color32::BLACK, &t.metal);
@@ -378,7 +396,11 @@ fn waveform(ui: &mut Ui, r: Rect, tex: Option<&TextureHandle>, composite: bool, 
     let y_of = |ire: f32| r.max.y - (ire - lo) / (hi - lo) * r.height();
     let mut ire = lo;
     while ire <= hi + 0.1 {
-        p.hline(r.x_range(), y_of(ire).round() + 0.5, Stroke::new(1.0_f32, if ire == 0.0 || ire == 100.0 { Color32::from_gray(110) } else { line_color() }));
+        p.hline(
+            r.x_range(),
+            y_of(ire).round() + 0.5,
+            Stroke::new(1.0_f32, if ire == 0.0 || ire == 100.0 { Color32::from_gray(110) } else { line_color() }),
+        );
         if (ire as i32).rem_euclid(20) == 0 {
             label(&p, pos2(r.min.x + 2.0, y_of(ire)), above_or_below(ire >= hi - 1.0), ire as i32);
         }
@@ -427,7 +449,10 @@ fn histograms(ui: &mut Ui, r: Rect, hist: &[(Channel, Hist)]) {
         for (k, &c) in h.bins.iter().enumerate() {
             if c > 0 {
                 let x = g.min.x + k as f32 * bw;
-                mesh.add_colored_rect(Rect::from_min_max(pos2(x, g.max.y - c as f32 / max * g.height()), pos2(x + bw.max(1.0), g.max.y)), crate::pixels::color(ch.color()));
+                mesh.add_colored_rect(
+                    Rect::from_min_max(pos2(x, g.max.y - c as f32 / max * g.height()), pos2(x + bw.max(1.0), g.max.y)),
+                    crate::pixels::color(ch.color()),
+                );
             }
         }
         p.add(mesh);

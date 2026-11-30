@@ -383,7 +383,13 @@ fn media_ref(m: &MediaItem, rate: f64, extra: Value) -> MediaRef {
     if m.path.as_os_str().is_empty() {
         MediaRef::Missing { metadata, name: m.name.clone(), available_range: range, available_image_bounds: Value::Null }
     } else {
-        MediaRef::External { metadata, name: m.name.clone(), available_range: range, available_image_bounds: Value::Null, target_url: file_url(&m.path) }
+        MediaRef::External {
+            metadata,
+            name: m.name.clone(),
+            available_range: range,
+            available_image_bounds: Value::Null,
+            target_url: file_url(&m.path),
+        }
     }
 }
 
@@ -418,7 +424,10 @@ pub fn export(p: &Project) -> (Timeline, Vec<String>) {
                     starts[i] = mid;
                     trans[i] = Some((ov / 2.0, ov / 2.0));
                 } else {
-                    notes.push(format!("{at}: the event at {:.3} s overlaps more than one event; cut at its start for other readers", clips[i].position));
+                    notes.push(format!(
+                        "{at}: the event at {:.3} s overlaps more than one event; cut at its start for other readers",
+                        clips[i].position
+                    ));
                     ends[i - 1] = start;
                 }
             }
@@ -427,24 +436,43 @@ pub fn export(p: &Project) -> (Timeline, Vec<String>) {
         let mut t = 0.0;
         for (i, c) in clips.iter().enumerate() {
             if starts[i] > t + 1e-9 {
-                children.push(Child::Gap(GapNode { source_range: Some(TimeRange::new(0.0, starts[i] - t, rate)), name: "Gap".into(), ..Default::default() }));
+                children.push(Child::Gap(GapNode {
+                    source_range: Some(TimeRange::new(0.0, starts[i] - t, rate)),
+                    name: "Gap".into(),
+                    ..Default::default()
+                }));
             }
             if let Some((a, b)) = trans[i] {
                 let tr = c.transition.clone().unwrap_or(Transition { plugin: DISSOLVE.into(), ..Default::default() });
                 let name = plugin_name(&tr.plugin);
-                children.push(Child::Transition(TransitionNode { metadata: milan(&tr), name, transition_type: dissolve(), in_offset: RationalTime::new(a, rate), out_offset: RationalTime::new(b, rate) }));
+                children.push(Child::Transition(TransitionNode {
+                    metadata: milan(&tr),
+                    name,
+                    transition_type: dissolve(),
+                    in_offset: RationalTime::new(a, rate),
+                    out_offset: RationalTime::new(b, rate),
+                }));
             }
             let dur = ends[i] - starts[i];
             let span = |m: Option<&MediaItem>| m.map_or(0.0, |m| m.timecode.unwrap_or(0.0) + m.subclip.as_ref().map_or(0.0, |s| s.start));
             let m = c.media_id.as_deref().and_then(media);
             let src_start = span(m) + c.in_point + (starts[i] - c.position) * c.rate;
-            let mut node = ClipNode { metadata: milan(c), name: c.name.clone(), source_range: Some(TimeRange::new(src_start, dur, rate)), enabled: !c.muted, ..Default::default() };
+            let mut node = ClipNode {
+                metadata: milan(c),
+                name: c.name.clone(),
+                source_range: Some(TimeRange::new(src_start, dur, rate)),
+                enabled: !c.muted,
+                ..Default::default()
+            };
             match m {
                 Some(m) => {
                     node.media_references.insert(default_media(), media_ref(m, rate, json!({ "media_id": m.id })));
                 }
                 None => {
-                    node.media_references.insert(default_media(), MediaRef::Missing { metadata: Map::new(), name: c.name.clone(), available_range: None, available_image_bounds: Value::Null });
+                    node.media_references.insert(
+                        default_media(),
+                        MediaRef::Missing { metadata: Map::new(), name: c.name.clone(), available_range: None, available_image_bounds: Value::Null },
+                    );
                     if c.adjustment {
                         notes.push(format!("{at}: the adjustment event at {:.3} s has no media for other readers", c.position));
                     }
@@ -455,10 +483,17 @@ pub fn export(p: &Project) -> (Timeline, Vec<String>) {
             }
             for (k, tk) in c.takes.iter().enumerate() {
                 if let Some(tm) = media(&tk.media_id) {
-                    node.media_references.insert(format!("TAKE_{}", k + 1), media_ref(tm, rate, json!({ "media_id": tm.id, "in_point": tk.in_point, "name": tk.name })));
+                    node.media_references.insert(
+                        format!("TAKE_{}", k + 1),
+                        media_ref(tm, rate, json!({ "media_id": tm.id, "in_point": tk.in_point, "name": tk.name })),
+                    );
                 }
             }
-            let freeze = c.envelopes.iter().find(|e| e.kind == EnvKind::Velocity).is_some_and(|e| !e.points.keys.is_empty() && e.points.keys.iter().all(|k| k.v == 0.0));
+            let freeze = c
+                .envelopes
+                .iter()
+                .find(|e| e.kind == EnvKind::Velocity)
+                .is_some_and(|e| !e.points.keys.is_empty() && e.points.keys.iter().all(|k| k.v == 0.0));
             if freeze {
                 node.effects.push(Effect::FreezeFrame { metadata: Map::new(), name: "Freeze Frame".into(), effect_name: ff(), time_scalar: 0.0 });
             } else if (c.rate - 1.0).abs() > 1e-9 || c.reverse {
@@ -471,7 +506,11 @@ pub fn export(p: &Project) -> (Timeline, Vec<String>) {
                 node.effects.push(Effect::Effect { metadata: milan(f), name: plugin_name(&f.plugin), effect_name: f.plugin.clone() });
             }
             if !c.fx.is_empty() {
-                notes.push(format!("{at}: event FX at {:.3} s ({}) are named for other readers, not played by them", c.position, c.fx.iter().map(|f| plugin_name(&f.plugin)).collect::<Vec<_>>().join(", ")));
+                notes.push(format!(
+                    "{at}: event FX at {:.3} s ({}) are named for other readers, not played by them",
+                    c.position,
+                    c.fx.iter().map(|f| plugin_name(&f.plugin)).collect::<Vec<_>>().join(", ")
+                ));
             }
             if c.fade_in > 0.0 || c.fade_out > 0.0 {
                 notes.push(format!("{at}: the fades at {:.3} s are Milan metadata only", c.position));
@@ -484,15 +523,41 @@ pub fn export(p: &Project) -> (Timeline, Vec<String>) {
         if !tr.fx.is_empty() || !tr.envelopes.is_empty() || !tr.motion.is_empty() {
             notes.push(format!("{at}: track FX, envelopes and Track Motion are Milan metadata only"));
         }
-        tracks.push(Child::Track(Composition { metadata: milan(&shell_track), name: tr.name.clone(), enabled: !tr.muted, children, kind: Some(if video { "Video" } else { "Audio" }.into()), ..Default::default() }));
+        tracks.push(Child::Track(Composition {
+            metadata: milan(&shell_track),
+            name: tr.name.clone(),
+            enabled: !tr.muted,
+            children,
+            kind: Some(if video { "Video" } else { "Audio" }.into()),
+            ..Default::default()
+        }));
     }
     let tl = &p.timeline;
-    let mut markers: Vec<MarkerNode> = tl.markers.iter().map(|m| MarkerNode { schema: s_marker(), metadata: Map::new(), name: m.name.clone(), color: color_name(m.color), marked_range: TimeRange::new(m.position, 0.0, rate), comment: String::new() }).collect();
-    markers.extend(tl.regions.iter().map(|r| MarkerNode { schema: s_marker(), metadata: Map::new(), name: r.name.clone(), color: green(), marked_range: TimeRange::new(r.start, r.end - r.start, rate), comment: String::new() }));
+    let mut markers: Vec<MarkerNode> = tl
+        .markers
+        .iter()
+        .map(|m| MarkerNode {
+            schema: s_marker(),
+            metadata: Map::new(),
+            name: m.name.clone(),
+            color: color_name(m.color),
+            marked_range: TimeRange::new(m.position, 0.0, rate),
+            comment: String::new(),
+        })
+        .collect();
+    markers.extend(tl.regions.iter().map(|r| MarkerNode {
+        schema: s_marker(),
+        metadata: Map::new(),
+        name: r.name.clone(),
+        color: green(),
+        marked_range: TimeRange::new(r.start, r.end - r.start, rate),
+        comment: String::new(),
+    }));
     let stack = Composition { name: "tracks".into(), markers, children: tracks, ..Default::default() };
     let mut metadata = Map::new();
     metadata.insert("milan".into(), json!({ "version": 1, "project": shell }));
-    let timeline = Timeline { schema: s_timeline(), metadata, name: p.name.clone(), global_start_time: Some(RationalTime::new(0.0, rate)), tracks: stack };
+    let timeline =
+        Timeline { schema: s_timeline(), metadata, name: p.name.clone(), global_start_time: Some(RationalTime::new(0.0, rate)), tracks: stack };
     (timeline, notes)
 }
 
@@ -546,7 +611,9 @@ fn from_milan<T: for<'de> Deserialize<'de>>(m: &Map<String, Value>) -> Option<T>
 /// The pool item for a media reference (added on first use).
 fn ref_media(b: &mut Build, pool: &mut Vec<MediaItem>, r: Option<&MediaRef>, clip_name: &str, video: bool) -> (String, f64) {
     let (name, metadata, range, url) = match r {
-        Some(MediaRef::External { name, metadata, available_range, target_url, .. }) => (name.clone(), Some(metadata), available_range.as_ref(), Some(target_url)),
+        Some(MediaRef::External { name, metadata, available_range, target_url, .. }) => {
+            (name.clone(), Some(metadata), available_range.as_ref(), Some(target_url))
+        }
         Some(MediaRef::Missing { name, metadata, available_range, .. }) => (name.clone(), Some(metadata), available_range.as_ref(), None),
         _ => (String::new(), None, None, None),
     };
@@ -572,12 +639,24 @@ fn ref_media(b: &mut Build, pool: &mut Vec<MediaItem>, r: Option<&MediaRef>, cli
         return (id, m.timecode.unwrap_or(avail_start));
     }
     // Missing media: one offline item per name.
-    let name = if !name.is_empty() { name } else if !clip_name.is_empty() { clip_name.to_string() } else { "Missing media".into() };
+    let name = if !name.is_empty() {
+        name
+    } else if !clip_name.is_empty() {
+        clip_name.to_string()
+    } else {
+        "Missing media".into()
+    };
     if let Some(m) = pool.iter().find(|m| m.name == name && m.path.as_os_str().is_empty() && m.generator.is_none()) {
         return (m.id.clone(), avail_start);
     }
     b.warnings.push(format!("Media missing: {name} (the file has no path for it)"));
-    let m = MediaItem { id: uuid::Uuid::new_v4().to_string(), name, media_type: if video { MediaType::Video } else { MediaType::Audio }, duration: range.map_or(0.0, |r| r.duration.seconds()), ..Default::default() };
+    let m = MediaItem {
+        id: uuid::Uuid::new_v4().to_string(),
+        name,
+        media_type: if video { MediaType::Video } else { MediaType::Audio },
+        duration: range.map_or(0.0, |r| r.duration.seconds()),
+        ..Default::default()
+    };
     let id = m.id.clone();
     pool.push(m);
     (id, avail_start)
@@ -585,7 +664,16 @@ fn ref_media(b: &mut Build, pool: &mut Vec<MediaItem>, r: Option<&MediaRef>, cli
 
 /// Lay `children` on `track` from `t0`; nested stacks flatten (their first track into this one, the rest into
 /// `extra`). Returns the end time.
-fn lay(b: &mut Build, pool: &mut Vec<MediaItem>, children: &[Child], t0: f64, video: bool, track: &mut Track, extra: &mut Vec<Track>, markers: &mut Vec<(f64, String, String)>) -> f64 {
+fn lay(
+    b: &mut Build,
+    pool: &mut Vec<MediaItem>,
+    children: &[Child],
+    t0: f64,
+    video: bool,
+    track: &mut Track,
+    extra: &mut Vec<Track>,
+    markers: &mut Vec<(f64, String, String)>,
+) -> f64 {
     let fps = b.fps;
     let snap = |t: f64| edit::quantize(t.max(0.0), fps);
     let mut t = t0;
@@ -603,7 +691,11 @@ fn lay(b: &mut Build, pool: &mut Vec<MediaItem>, children: &[Child], t0: f64, vi
             }
             Child::Clip(c) => {
                 let range = c.source_range.as_ref();
-                let active = c.media_references.get(&c.active_media_reference_key).or_else(|| c.media_references.values().next()).or(c.media_reference.as_ref());
+                let active = c
+                    .media_references
+                    .get(&c.active_media_reference_key)
+                    .or_else(|| c.media_references.values().next())
+                    .or(c.media_reference.as_ref());
                 let (id, avail_start) = ref_media(b, pool, active, &c.name, video);
                 let m = pool.iter().find(|m| m.id == id).expect("just added").clone();
                 let (src_start, dur) = match range {
@@ -629,13 +721,25 @@ fn lay(b: &mut Build, pool: &mut Vec<MediaItem>, children: &[Child], t0: f64, vi
                                     clip.reverse = *time_scalar < 0.0;
                                 }
                                 Effect::FreezeFrame { .. } => {
-                                    clip.envelopes.push(Envelope { kind: EnvKind::Velocity, points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Hold }] } });
+                                    clip.envelopes.push(Envelope {
+                                        kind: EnvKind::Velocity,
+                                        points: Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Hold }] },
+                                    });
                                 }
                                 Effect::Effect { metadata, effect_name, name, .. } => match from_milan::<Fx>(metadata) {
-                                    Some(fx) if crate::engine::plugins::find(&fx.plugin).is_some() || fx.plugin.starts_with("ofx:") => clip.fx.push(fx),
-                                    _ => b.warnings.push(format!("{}: the effect {} on the event at {:.3} s is not available in Milan Pro and was left out", track.name, if name.is_empty() { effect_name } else { name }, t)),
+                                    Some(fx) if crate::engine::plugins::find(&fx.plugin).is_some() || fx.plugin.starts_with("ofx:") => {
+                                        clip.fx.push(fx)
+                                    }
+                                    _ => b.warnings.push(format!(
+                                        "{}: the effect {} on the event at {:.3} s is not available in Milan Pro and was left out",
+                                        track.name,
+                                        if name.is_empty() { effect_name } else { name },
+                                        t
+                                    )),
                                 },
-                                Effect::Other => b.warnings.push(format!("{}: an effect of an unknown schema on the event at {:.3} s was left out", track.name, t)),
+                                Effect::Other => {
+                                    b.warnings.push(format!("{}: an effect of an unknown schema on the event at {:.3} s was left out", track.name, t))
+                                }
                             }
                         }
                         clip.out_point = clip.in_point + clip.duration * clip.rate;
@@ -650,7 +754,8 @@ fn lay(b: &mut Build, pool: &mut Vec<MediaItem>, children: &[Child], t0: f64, vi
                                 MediaRef::External { metadata, .. } | MediaRef::Missing { metadata, .. } => metadata.get("milan"),
                                 MediaRef::Other => None,
                             };
-                            let in_point = extra_meta.and_then(|m| m.get("in_point")).and_then(Value::as_f64).unwrap_or((src_start - tavail).max(0.0));
+                            let in_point =
+                                extra_meta.and_then(|m| m.get("in_point")).and_then(Value::as_f64).unwrap_or((src_start - tavail).max(0.0));
                             let name = extra_meta.and_then(|m| m.get("name")).and_then(Value::as_str).map_or(tm.name.clone(), str::to_string);
                             clip.takes.push(Take { media_id: tid, in_point, name });
                         }
@@ -693,7 +798,11 @@ fn lay(b: &mut Build, pool: &mut Vec<MediaItem>, children: &[Child], t0: f64, vi
                     if nt_video != video && !first {
                         continue;
                     }
-                    let mut target = if first { std::mem::replace(track, Track::new("", track.kind)) } else { Track::new(&format!("{} ({})", track.name, if nt.name.is_empty() { "nested" } else { &nt.name }), track.kind) };
+                    let mut target = if first {
+                        std::mem::replace(track, Track::new("", track.kind))
+                    } else {
+                        Track::new(&format!("{} ({})", track.name, if nt.name.is_empty() { "nested" } else { &nt.name }), track.kind)
+                    };
                     let before = target.clips.len();
                     let e = lay(b, pool, &nt.children, t - offset, video, &mut target, extra, markers);
                     // Trim what the stack's range leaves out.
@@ -717,7 +826,12 @@ fn lay(b: &mut Build, pool: &mut Vec<MediaItem>, children: &[Child], t0: f64, vi
                     }
                     first = false;
                 }
-                b.warnings.push(format!("{}: the nested stack {} at {:.3} s was flattened", track.name, if s.name.is_empty() { "(unnamed)" } else { &s.name }, t));
+                b.warnings.push(format!(
+                    "{}: the nested stack {} at {:.3} s was flattened",
+                    track.name,
+                    if s.name.is_empty() { "(unnamed)" } else { &s.name },
+                    t
+                ));
                 t = end;
             }
             Child::Track(nt) => {
@@ -756,7 +870,12 @@ pub fn to_project(tl: &Timeline, probed: &HashMap<String, Result<MediaItem, Stri
     let (mut video, mut audio): (Vec<Track>, Vec<Track>) = (Vec::new(), Vec::new());
     let mut clip_markers: Vec<(f64, String, String)> = Vec::new();
     let mut pool = std::mem::take(&mut p.media_pool);
-    let add_track = |b: &mut Build, pool: &mut Vec<MediaItem>, tr: &Composition, video: &mut Vec<Track>, audio: &mut Vec<Track>, markers: &mut Vec<(f64, String, String)>| {
+    let add_track = |b: &mut Build,
+                     pool: &mut Vec<MediaItem>,
+                     tr: &Composition,
+                     video: &mut Vec<Track>,
+                     audio: &mut Vec<Track>,
+                     markers: &mut Vec<(f64, String, String)>| {
         let is_video = match tr.kind.as_deref().unwrap_or("Video") {
             "Video" => true,
             "Audio" => false,
@@ -770,7 +889,8 @@ pub fn to_project(tl: &Timeline, probed: &HashMap<String, Result<MediaItem, Stri
         let mut track = match from_milan::<Track>(&tr.metadata).filter(|_| b.shell) {
             Some(t) => t,
             None => {
-                let mut t = Track::new(&if tr.name.is_empty() { format!("{} {n}", if is_video { "Video" } else { "Audio" }) } else { tr.name.clone() }, kind);
+                let mut t =
+                    Track::new(&if tr.name.is_empty() { format!("{} {n}", if is_video { "Video" } else { "Audio" }) } else { tr.name.clone() }, kind);
                 t.muted = !tr.enabled;
                 t
             }
@@ -792,7 +912,9 @@ pub fn to_project(tl: &Timeline, probed: &HashMap<String, Result<MediaItem, Stri
                     }
                 }
             }
-            Child::Clip(_) | Child::Gap(_) | Child::Transition(_) => b.warnings.push("An item directly in the timeline's stack (not in a track) was skipped".into()),
+            Child::Clip(_) | Child::Gap(_) | Child::Transition(_) => {
+                b.warnings.push("An item directly in the timeline's stack (not in a track) was skipped".into())
+            }
             Child::Other => b.warnings.push("A child of an unknown schema in the timeline's stack was skipped".into()),
         }
     }
@@ -826,13 +948,16 @@ pub fn to_project(tl: &Timeline, probed: &HashMap<String, Result<MediaItem, Stri
     (p, b.warnings)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn probed(p: &Project) -> HashMap<String, Result<MediaItem, String>> {
-        p.media_pool.iter().filter(|m| m.generator.is_none() && !m.path.as_os_str().is_empty()).map(|m| (m.path.display().to_string(), Ok(m.clone()))).collect()
+        p.media_pool
+            .iter()
+            .filter(|m| m.generator.is_none() && !m.path.as_os_str().is_empty())
+            .map(|m| (m.path.display().to_string(), Ok(m.clone())))
+            .collect()
     }
 
     /// Milan → OTIO → Milan gives the very same project (transitions, takes, markers, regions, envelopes, a speed
@@ -860,7 +985,10 @@ mod tests {
         let tracks = v["tracks"]["children"].as_array().unwrap();
         assert_eq!(tracks.len(), 3);
         // Bottom to top: Child, Parent, then audio.
-        assert_eq!((tracks[0]["name"].as_str(), tracks[0]["kind"].as_str(), tracks[2]["kind"].as_str()), (Some("Child"), Some("Video"), Some("Audio")));
+        assert_eq!(
+            (tracks[0]["name"].as_str(), tracks[0]["kind"].as_str(), tracks[2]["kind"].as_str()),
+            (Some("Child"), Some("Video"), Some("Audio"))
+        );
         let parent = tracks[1]["children"].as_array().unwrap();
         // Gap to 1 s, the clip (with its take as a second reference and a time warp), gap, the generated clip.
         assert_eq!(parent[0]["OTIO_SCHEMA"], "Gap.1");
@@ -884,7 +1012,16 @@ mod tests {
         p.timeline.video_tracks[0].clips[1].fx.clear();
         let (tl, _) = export(&p);
         let Child::Track(v) = &tl.tracks.children[0] else { panic!() };
-        let kinds: Vec<&str> = v.children.iter().map(|c| match c { Child::Clip(_) => "clip", Child::Gap(_) => "gap", Child::Transition(_) => "tr", _ => "?" }).collect();
+        let kinds: Vec<&str> = v
+            .children
+            .iter()
+            .map(|c| match c {
+                Child::Clip(_) => "clip",
+                Child::Gap(_) => "gap",
+                Child::Transition(_) => "tr",
+                _ => "?",
+            })
+            .collect();
         assert_eq!(kinds, ["clip", "tr", "clip", "gap", "clip"]);
         let Child::Transition(tr) = &v.children[1] else { panic!() };
         assert_eq!((tr.in_offset.seconds(), tr.out_offset.seconds()), (0.5, 0.5));

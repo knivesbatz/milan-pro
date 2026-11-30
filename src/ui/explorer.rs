@@ -55,7 +55,9 @@ impl Default for Explorer {
 }
 
 pub fn is_media(p: &Path) -> bool {
-    p.extension().and_then(|e| e.to_str()).is_some_and(|e| crate::media::classify_extension(&e.to_ascii_lowercase()) != crate::project::MediaType::Unknown)
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| crate::media::classify_extension(&e.to_ascii_lowercase()) != crate::project::MediaType::Unknown)
 }
 
 /// Existing drive roots, A:\ … Z:\.
@@ -113,9 +115,9 @@ impl Explorer {
     }
 
     fn children(&mut self, p: &Path) -> &[PathBuf] {
-        self.subdirs.entry(p.to_path_buf()).or_insert_with(|| {
-            list_dir(p).map(|v| v.into_iter().filter(|e| e.is_dir).map(|e| e.path).collect()).unwrap_or_default()
-        })
+        self.subdirs
+            .entry(p.to_path_buf())
+            .or_insert_with(|| list_dir(p).map(|v| v.into_iter().filter(|e| e.is_dir).map(|e| e.path).collect()).unwrap_or_default())
     }
 }
 
@@ -223,11 +225,18 @@ pub fn draw_explorer(ui: &mut Ui, ex: &mut Explorer, actions: &mut Vec<WinAction
         for (path, name, is_dir, size) in rows {
             let sel = ex.selected.as_ref() == Some(&path);
             let r = widgets::list_row(ui, ROW_H, sel);
-            let icon = if is_dir { Icon::Folder } else if is_audio(&path) { Icon::TrackAudio } else { Icon::TrackVideo };
+            let icon = if is_dir {
+                Icon::Folder
+            } else if is_audio(&path) {
+                Icon::TrackAudio
+            } else {
+                Icon::TrackVideo
+            };
             paint_icon(ui.painter(), Rect::from_min_size(pos2(r.rect.min.x + 6.0, r.rect.center().y - 8.0), vec2(16.0, 16.0)), icon, None);
             let color = widgets::list_ink(ui, sel);
             if ex.details {
-                let kind = if is_dir { "Folder".to_owned() } else { path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default() };
+                let kind =
+                    if is_dir { "Folder".to_owned() } else { path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default() };
                 let size = if is_dir { String::new() } else { format!("{} KB", size.div_ceil(1024)) };
                 let rest = Rect::from_min_max(pos2(r.rect.min.x + 22.0, r.rect.min.y), r.rect.max);
                 widgets::row_cells(ui, rest, &cols, &[name, size, kind], color);

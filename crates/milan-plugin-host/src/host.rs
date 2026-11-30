@@ -70,10 +70,18 @@ impl Host {
         // SAFETY: loading the plug-in runs its initialisers; that is what this isolated process is for. The altered
         // search path finds the DLLs a plug-in ships beside its binary (as other OFX hosts load them).
         const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 8;
-        let lib = match unsafe { libloading::os::windows::Library::load_with_flags(binary, if binary.is_absolute() { LOAD_WITH_ALTERED_SEARCH_PATH } else { 0 }) } {
+        let lib = match unsafe {
+            libloading::os::windows::Library::load_with_flags(binary, if binary.is_absolute() { LOAD_WITH_ALTERED_SEARCH_PATH } else { 0 })
+        } {
             Ok(l) => libloading::Library::from(l),
             // The OS error names the cause (a DLL it imports is missing, a wrong architecture...).
-            Err(e) => return Reply::Error(format!("cannot load {}: {e}{}", binary.display(), std::error::Error::source(&e).map_or(String::new(), |s| format!(": {s}")))),
+            Err(e) => {
+                return Reply::Error(format!(
+                    "cannot load {}: {e}{}",
+                    binary.display(),
+                    std::error::Error::source(&e).map_or(String::new(), |s| format!(": {s}"))
+                ));
+            }
         };
         unsafe {
             // OFX 1.5: a binary may take the host before it lists its plug-ins.
@@ -227,7 +235,12 @@ impl Host {
 
     /// Run `run` on the instance `r` names (made if needed, with Milan's values applied), then report what the plug-in
     /// changed. `picture`: the request carries a frame in shared memory.
-    fn with_instance(&mut self, r: &Render, picture: bool, run: impl FnOnce(&Host, &mut Instance, &Frame) -> Result<(), String>) -> Result<Outcome, String> {
+    fn with_instance(
+        &mut self,
+        r: &Render,
+        picture: bool,
+        run: impl FnOnce(&Host, &mut Instance, &Frame) -> Result<(), String>,
+    ) -> Result<Outcome, String> {
         // Messages from before this request belong to nothing.
         lock(&suites::MESSAGES).clear();
         let n = r.w as u64 * r.h as u64 * r.depth.bpp() as u64;
@@ -252,7 +265,17 @@ impl Host {
         let (scale, time) = (r.scale.clamp(1e-3, 1.0), r.time);
         suites::NOW.store(time.to_bits(), std::sync::atomic::Ordering::Relaxed);
         let src = [0, 1].map(|k| if picture && k < r.inputs as usize { base + k * n as usize } else { 0 });
-        let frame = Frame { live: false, src, dst: if picture { base + r.out as usize } else { 0 }, w: r.w, h: r.h, depth: r.depth, scale, par: if r.par > 0.0 { r.par } else { 1.0 }, time };
+        let frame = Frame {
+            live: false,
+            src,
+            dst: if picture { base + r.out as usize } else { 0 },
+            w: r.w,
+            h: r.h,
+            depth: r.depth,
+            scale,
+            par: if r.par > 0.0 { r.par } else { 1.0 },
+            time,
+        };
         let key = (r.instance.clone(), r.index, r.depth);
         self.clock += 1;
         let (mut inst, fresh) = match self.instances.remove(&key) {
@@ -361,7 +384,11 @@ impl Host {
         lock(&e.frame).live = true;
         // SAFETY: the output region is inside the mapping (checked by `with_instance`).
         unsafe { std::ptr::write_bytes(f.dst as *mut u8, 0, f.w as usize * f.h as usize * f.depth.bpp()) };
-        let before: Vec<(String, PVal)> = lock(&e.params.params).iter().filter(|p| class(&p.kind) != Class::None).map(|p| (p.name.clone(), stored(&p.kind, &lock(&p.value)))).collect();
+        let before: Vec<(String, PVal)> = lock(&e.params.params)
+            .iter()
+            .filter(|p| class(&p.kind) != Class::None)
+            .map(|p| (p.name.clone(), stored(&p.kind, &lock(&p.value))))
+            .collect();
         let res = self.render_actions(r.index, e, f, begin);
         lock(&e.frame).live = false;
         // What the render wrote stays the plug-in's own: not reported as an edit, not set back next frame.
@@ -486,9 +513,28 @@ impl Host {
         out.i(kOfxImageEffectFrameVarying, 0);
         self.call(index, kOfxImageEffectActionGetClipPreferences, e.handle(), None, Some(&out));
         // What the instance holds now: Milan's values are compared with these.
-        let sent = lock(&e.params.params).iter().filter(|p| class(&p.kind) != Class::None).map(|p| (p.name.clone(), stored(&p.kind, &lock(&p.value)))).collect();
+        let sent = lock(&e.params.params)
+            .iter()
+            .filter(|p| class(&p.kind) != Class::None)
+            .map(|p| (p.name.clone(), stored(&p.kind, &lock(&p.value))))
+            .collect();
         // The parameters as described: a change the plug-in made while creating the instance is reported.
-        let state = self.descs.get(&index).map(|d| d.2.params.iter().map(|p| ParamState { name: p.name.clone(), secret: p.secret, enabled: p.enabled, label: p.label.clone(), options: p.options.clone() }).collect()).unwrap_or_default();
+        let state = self
+            .descs
+            .get(&index)
+            .map(|d| {
+                d.2.params
+                    .iter()
+                    .map(|p| ParamState {
+                        name: p.name.clone(),
+                        secret: p.secret,
+                        enabled: p.enabled,
+                        label: p.label.clone(),
+                        options: p.options.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Instance { effect: e, sent, began: None, used: self.clock, state, owned: Default::default() })
     }
 
@@ -564,7 +610,11 @@ fn set_param(e: &Effect, k: &str, v: &PVal) {
 fn stored(kind: &str, v: &PV) -> PVal {
     let int = matches!(class(kind), Class::Int(_));
     match v {
-        PV::N(x) => PVal::N(x.iter().map(|&d| if d.is_finite() { (if int { d.round() } else { d }).clamp(-f32::MAX as f64, f32::MAX as f64) as f32 as f64 } else { 0.0 }).collect()),
+        PV::N(x) => PVal::N(
+            x.iter()
+                .map(|&d| if d.is_finite() { (if int { d.round() } else { d }).clamp(-f32::MAX as f64, f32::MAX as f64) as f32 as f64 } else { 0.0 })
+                .collect(),
+        ),
         PV::S(s) => PVal::S(s.to_string_lossy().into_owned()),
     }
 }
@@ -595,7 +645,23 @@ fn param_desc(name: &str, kind: &str, p: &Props) -> ParamDesc {
 }
 
 pub fn status(s: OfxStatus) -> String {
-    let n = ["OK", "Failed", "ErrFatal", "ErrUnknown", "ErrMissingHostFeature", "ErrUnsupported", "ErrExists", "ErrFormat", "ErrMemory", "ErrBadHandle", "ErrBadIndex", "ErrValue", "ReplyYes", "ReplyNo", "ReplyDefault"];
+    let n = [
+        "OK",
+        "Failed",
+        "ErrFatal",
+        "ErrUnknown",
+        "ErrMissingHostFeature",
+        "ErrUnsupported",
+        "ErrExists",
+        "ErrFormat",
+        "ErrMemory",
+        "ErrBadHandle",
+        "ErrBadIndex",
+        "ErrValue",
+        "ReplyYes",
+        "ReplyNo",
+        "ReplyDefault",
+    ];
     n.get(s as usize).map_or_else(|| format!("status {s}"), |n| format!("kOfxStat{n}"))
 }
 
@@ -653,8 +719,25 @@ pub fn gpu_check() -> Reply {
         ) else {
             return Reply::Error("the Vulkan loader lacks its entry points".into());
         };
-        let app = AppInfo { s_type: 0, next: std::ptr::null(), app: c"Milan Pro plug-in host".as_ptr(), app_version: 1, engine: c"Milan Pro".as_ptr(), engine_version: 1, api: (1 << 22) | (1 << 12) };
-        let info = CreateInfo { s_type: 1, next: std::ptr::null(), flags: 0, app: &app, layers: 0, layer_names: std::ptr::null(), exts: 0, ext_names: std::ptr::null() };
+        let app = AppInfo {
+            s_type: 0,
+            next: std::ptr::null(),
+            app: c"Milan Pro plug-in host".as_ptr(),
+            app_version: 1,
+            engine: c"Milan Pro".as_ptr(),
+            engine_version: 1,
+            api: (1 << 22) | (1 << 12),
+        };
+        let info = CreateInfo {
+            s_type: 1,
+            next: std::ptr::null(),
+            flags: 0,
+            app: &app,
+            layers: 0,
+            layer_names: std::ptr::null(),
+            exts: 0,
+            ext_names: std::ptr::null(),
+        };
         let mut inst = std::ptr::null_mut();
         let r = create(&info, std::ptr::null(), &mut inst);
         if r != 0 {
@@ -677,7 +760,10 @@ pub fn gpu_check() -> Reply {
             names.push(format!("{name} ({}compute queue)", if compute { "" } else { "no " }));
         }
         destroy(inst, std::ptr::null());
-        Reply::Rendered(Outcome { messages: vec![format!("Vulkan 1.1 instance made; {n} physical device(s): {}", names.join(", "))], ..Default::default() })
+        Reply::Rendered(Outcome {
+            messages: vec![format!("Vulkan 1.1 instance made; {n} physical device(s): {}", names.join(", "))],
+            ..Default::default()
+        })
     }
 }
 

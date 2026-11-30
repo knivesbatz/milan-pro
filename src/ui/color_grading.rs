@@ -28,7 +28,8 @@ pub struct ColorGrading {
 
 const TARGETS: [&str; 3] = ["Event FX:", "Track FX:", "Video Output FX"];
 /// (title, key prefix, neutral value, R/G/B change with the puck at the rim).
-const WHEELS: [(&str, &str, f32, f32); 4] = [("Lift", "lift", 0.0, 0.25), ("Gamma", "gamma", 1.0, 0.5), ("Gain", "gain", 1.0, 0.5), ("Offset", "offset", 0.0, 0.25)];
+const WHEELS: [(&str, &str, f32, f32); 4] =
+    [("Lift", "lift", 0.0, 0.25), ("Gamma", "gamma", 1.0, 0.5), ("Gain", "gain", 1.0, 0.5), ("Offset", "offset", 0.0, 0.25)];
 const S3: f32 = 0.866_025_4;
 /// Screen directions of R, G and B on a wheel: red up, green lower left, blue lower right.
 const AXES: [Vec2; 3] = [vec2(0.0, -1.0), vec2(-S3, 0.5), vec2(S3, 0.5)];
@@ -243,7 +244,8 @@ fn wheel(ui: &mut Ui, fx: &mut Fx, e: &FxEval, title: &str, prefix: &str, neutra
     ui.horizontal(|ui| {
         for (i, k) in keys.iter().enumerate() {
             let mut v = vals[i];
-            let dv = DragValue::new(&mut v).speed(0.005).range(range(k)).fixed_decimals(3).prefix(["R ", "G ", "B ", "Y "][i]).update_while_editing(false);
+            let dv =
+                DragValue::new(&mut v).speed(0.005).range(range(k)).fixed_decimals(3).prefix(["R ", "G ", "B ", "Y "][i]).update_while_editing(false);
             if ui.add(dv).changed() {
                 set_num(fx, k, v, vals[i], key_at, fps);
             }
@@ -262,7 +264,13 @@ fn curves(ui: &mut Ui, st: &mut ColorGrading, fx: &mut Fx, e: &FxEval) {
                 // Chrome buttons, the current channel pressed in.
                 let w = ui.painter().layout_no_wrap(name.to_owned(), t.font(t.font.ui), t.text).size().x + 12.0;
                 let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
-                let state = if selected { widgets::Chrome::Active } else if resp.hovered() { widgets::Chrome::Hover } else { widgets::Chrome::Raised };
+                let state = if selected {
+                    widgets::Chrome::Active
+                } else if resp.hovered() {
+                    widgets::Chrome::Hover
+                } else {
+                    widgets::Chrome::Raised
+                };
                 widgets::chrome_button(ui.painter(), r, state, &t.metal);
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, name, t.font(t.font.ui), t.text);
                 resp
@@ -280,7 +288,13 @@ fn curves(ui: &mut Ui, st: &mut ColorGrading, fx: &mut Fx, e: &FxEval) {
     let hit = |pts: &[(f32, f32)], q: Pos2| pts.iter().position(|&p| to_screen(p).distance(q) <= 7.0);
     let mut edited = false;
     // egui clears press_origin on release, the frame `clicked` is true in.
-    let q = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()) } else if resp.clicked() { resp.interact_pointer_pos() } else { None };
+    let q = if resp.drag_started() {
+        ui.input(|i| i.pointer.press_origin())
+    } else if resp.clicked() {
+        resp.interact_pointer_pos()
+    } else {
+        None
+    };
     if let Some(q) = q {
         st.drag = hit(&pts, q);
         if st.drag.is_none() {
@@ -321,7 +335,8 @@ fn curves(ui: &mut Ui, st: &mut ColorGrading, fx: &mut Fx, e: &FxEval) {
         widgets::dotted(&p, pos2(rect.min.x + f * rect.width(), rect.min.y), pos2(rect.min.x + f * rect.width(), rect.max.y), t.grid_line);
         widgets::dotted(&p, pos2(rect.min.x, rect.min.y + f * rect.height()), pos2(rect.max.x, rect.min.y + f * rect.height()), t.grid_line);
     }
-    let ink = [Color32::WHITE, Color32::from_rgb(0xDC, 0x50, 0x50), Color32::from_rgb(0x50, 0xC8, 0x78), Color32::from_rgb(0x3C, 0x8C, 0xDC)][st.channel];
+    let ink =
+        [Color32::WHITE, Color32::from_rgb(0xDC, 0x50, 0x50), Color32::from_rgb(0x50, 0xC8, 0x78), Color32::from_rgb(0x3C, 0x8C, 0xDC)][st.channel];
     let line: Vec<Pos2> = (0..=64).map(|i| i as f32 / 64.0).map(|x| to_screen((x, vfx::monotone(&pts, x).clamp(0.0, 1.0)))).collect();
     p.add(Shape::line(line, Stroke::new(1.5_f32, ink)));
     for &q in &pts {

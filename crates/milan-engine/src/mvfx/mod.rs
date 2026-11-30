@@ -104,9 +104,7 @@ pub fn event_fx(img: &mut Rgba8Image, e: &EventPlan, src: &mut dyn Sources, size
                 // A5: an AE-format effect may check out this event's source at other times (its raw source: the chain
                 // before it is not run again, shortcut).
                 let shape = img.size;
-                let mut fetch = |_layer: i32, offset: f64| {
-                    raw_frame(e, -(offset.round() as i64), src, size).filter(|i| i.size == shape)
-                };
+                let mut fetch = |_layer: i32, offset: f64| raw_frame(e, -(offset.round() as i64), src, size).filter(|i| i.size == shape);
                 crate::ofx::apply_with(img, f, &mut fetch);
             }
             None => vfx::apply(img, f, k),
@@ -140,7 +138,6 @@ pub fn earlier(e: &EventPlan, f: &FxEval) -> Option<Vec<i64>> {
     Some(temporal::offsets(f))
 }
 
-
 // ---- recipes: what both compositors run ----
 
 /// A kernel: the pixel at (x, y) from settings `m`, tables `d` and pictures A and B (B is A when a step reads one).
@@ -171,7 +168,12 @@ pub(crate) fn k(entry: &'static str, m: pm::M, data: Vec<u32>, a: Src, b: Src) -
 
 /// Every kernel, by entry name.
 pub fn kernel(entry: &str) -> Kernel {
-    [looks::KERNELS, optics::KERNELS, temporal::KERNELS, trans::KERNELS].iter().flat_map(|s| s.iter()).find(|k| k.0 == entry).map(|k| k.1).unwrap_or_else(|| panic!("no MVFX kernel {entry}"))
+    [looks::KERNELS, optics::KERNELS, temporal::KERNELS, trans::KERNELS]
+        .iter()
+        .flat_map(|s| s.iter())
+        .find(|k| k.0 == entry)
+        .map(|k| k.1)
+        .unwrap_or_else(|| panic!("no MVFX kernel {entry}"))
 }
 
 /// A recipe on the CPU: the reference.
@@ -273,7 +275,14 @@ mod tests {
     #[test]
     fn every_entry_renders_striped_as_single() {
         use crate::{thumbs, transition};
-        let pic = crate::generate::fill(160, 90, |x, y| crate::Rgba8::from_rgba_premultiplied((x * 3 % 256) as u8 / 2, (y * 5 % 256) as u8 / 2, ((x + y) % 128) as u8, if (x / 20 + y / 20) % 5 == 0 { 128 } else { 255 }));
+        let pic = crate::generate::fill(160, 90, |x, y| {
+            crate::Rgba8::from_rgba_premultiplied(
+                (x * 3 % 256) as u8 / 2,
+                (y * 5 % 256) as u8 / 2,
+                ((x + y) % 128) as u8,
+                if (x / 20 + y / 20) % 5 == 0 { 128 } else { 255 },
+            )
+        });
         for info in all() {
             for pr in info.presets {
                 let mut e = crate::plugins::preset_eval(info, Some(pr));
@@ -293,7 +302,12 @@ mod tests {
                         assert!(transition::mix(&e, &pic, &b, 1.0, 2).pixels == b.pixels, "{} {}", info.id, pr.name);
                         let mid = transition::mix(&e, &pic, &b, 0.5, 1);
                         assert!(mid.pixels == transition::mix(&e, &pic, &b, 0.5, 4).pixels, "{} {}", info.id, pr.name);
-                        assert!(mid.pixels != pic.pixels || transition::mix(&e, &pic, &b, 0.25, 1).pixels != pic.pixels, "{} {} moves", info.id, pr.name);
+                        assert!(
+                            mid.pixels != pic.pixels || transition::mix(&e, &pic, &b, 0.25, 1).pixels != pic.pixels,
+                            "{} {} moves",
+                            info.id,
+                            pr.name
+                        );
                     }
                 }
             }

@@ -74,7 +74,8 @@ pub struct RenderDialog {
 
 impl Default for RenderDialog {
     fn default() -> Self {
-        let folder = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Videos")).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
+        let folder =
+            std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Videos")).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
         Self {
             open: false,
             quickfade: true,
@@ -219,7 +220,9 @@ impl RenderDialog {
         BUILTIN
             .iter()
             .chain(&prefs.render_templates)
-            .filter(|t| q.is_empty() || t.name.to_lowercase().contains(&q) || t.format().to_lowercase().contains(&q) || t.notes.to_lowercase().contains(&q))
+            .filter(|t| {
+                q.is_empty() || t.name.to_lowercase().contains(&q) || t.format().to_lowercase().contains(&q) || t.notes.to_lowercase().contains(&q)
+            })
             .filter(|t| !self.filter.favorites || prefs.render_favorites.contains(&t.name))
             .filter(|t| !self.filter.match_video || t.matches_video(s))
             .filter(|t| !self.filter.match_audio || t.matches_audio(s))
@@ -271,10 +274,14 @@ impl RenderDialog {
         widgets::checkbox_enabled(ui, video && project.settings.rotation != 0, &mut self.opts.rotate, "Use project output rotation setting")
             .on_disabled_hover_text("The project's Output rotation is 0°.");
         let chapters = self.chosen.container().is_some_and(|c| c.chapters);
-        widgets::checkbox_enabled(ui, chapters, &mut self.opts.markers, "Save project markers in media file").on_disabled_hover_text("This format cannot hold markers.");
+        widgets::checkbox_enabled(ui, chapters, &mut self.opts.markers, "Save project markers in media file")
+            .on_disabled_hover_text("This format cannot hold markers.");
         // R16c: `<name>_loud.txt` beside the file, measured after the master and before the codec (VEGAS).
         let mut loud = self.opts.loudness_log.is_some();
-        if widgets::checkbox_enabled(ui, self.chosen.audio.is_some(), &mut loud, "Save loudness log next to media file").on_disabled_hover_text("This format has no audio.").changed() {
+        if widgets::checkbox_enabled(ui, self.chosen.audio.is_some(), &mut loud, "Save loudness log next to media file")
+            .on_disabled_hover_text("This format has no audio.")
+            .changed()
+        {
             self.opts.loudness_log = loud.then_some(prefs.loudness.mode);
         }
         // R10a: a stereo project's busses onto the pairs of a surround template (the master on 1-2, Bus A on 3-4, ...).
@@ -313,8 +320,13 @@ impl RenderDialog {
                 .response
                 .on_hover_text("The track whose Titles & Text events are the subtitles");
             });
-            widgets::checkbox_enabled(ui, self.opts.subs != crate::render::SubsOut::BurnedIn, &mut self.opts.subs_burn, "Burn the subtitles into the picture")
-                .on_hover_text("Off: the subtitle track is left out of the picture, so they are only in the file or stream");
+            widgets::checkbox_enabled(
+                ui,
+                self.opts.subs != crate::render::SubsOut::BurnedIn,
+                &mut self.opts.subs_burn,
+                "Burn the subtitles into the picture",
+            )
+            .on_hover_text("Off: the subtitle track is left out of the picture, so they are only in the file or stream");
         }
         *changed |= ui
             .checkbox(&mut prefs.render_background, "Render in the background (keep editing; progress in the status bar)")
@@ -372,7 +384,10 @@ impl RenderDialog {
         let has_loop = project.timeline.loop_region.is_some_and(|(a, b)| b > a);
         let running = self.running();
         let bad = self.out_error().map(String::from).or_else(|| self.chosen.check().err());
-        let bad = bad.or_else(|| (self.to_new_track && self.chosen.sequence()).then(|| "Render to New Track needs a video or audio file, not an image sequence.".to_string()));
+        let bad = bad.or_else(|| {
+            (self.to_new_track && self.chosen.sequence())
+                .then(|| "Render to New Track needs a video or audio file, not an image sequence.".to_string())
+        });
         if let (Some(e), false) = (bad.as_ref().or(self.error.as_ref()), running) {
             ui.colored_label(theme::get().warning_text, e);
         }
@@ -390,7 +405,11 @@ impl RenderDialog {
                 action = Some(false);
             }
             // R12: rendered while editing goes on (the dialog closes); the Render Queue window lists it.
-            if !self.to_new_track && super::sized_button(ui, "Add to Render Queue", super::BUTTON, ok).on_hover_text("Render a copy of the project as it is now, in the background").clicked() {
+            if !self.to_new_track
+                && super::sized_button(ui, "Add to Render Queue", super::BUTTON, ok)
+                    .on_hover_text("Render a copy of the project as it is now, in the background")
+                    .clicked()
+            {
                 action = Some(true);
             }
             let mut on = self.loop_only && has_loop;
@@ -485,13 +504,23 @@ impl RenderDialog {
                                     let (r, hit) = ui.allocate_exact_size(vec2(170.0, 56.0), Sense::click());
                                     let p = ui.painter();
                                     // A raised bevelled tile, pressed in (blue tint) when chosen.
-                                    let state = if self.chosen == **tp { widgets::Chrome::Active } else if hit.hovered() { widgets::Chrome::Hover } else { widgets::Chrome::Raised };
+                                    let state = if self.chosen == **tp {
+                                        widgets::Chrome::Active
+                                    } else if hit.hovered() {
+                                        widgets::Chrome::Hover
+                                    } else {
+                                        widgets::Chrome::Raised
+                                    };
                                     widgets::chrome_button(p, r, state, &t.dialog_metal());
                                     let icon = Rect::from_min_size(r.min + vec2(4.0, 8.0), vec2(34.0, 26.0));
                                     p.rect_stroke(icon, 0.0, Stroke::new(1.0_f32, d.text), StrokeKind::Inside);
                                     if tp.video.is_some() {
                                         let c = icon.center();
-                                        p.add(Shape::convex_polygon(vec![c + vec2(-4.0, -6.0), c + vec2(6.0, 0.0), c + vec2(-4.0, 6.0)], d.text, Stroke::NONE));
+                                        p.add(Shape::convex_polygon(
+                                            vec![c + vec2(-4.0, -6.0), c + vec2(6.0, 0.0), c + vec2(-4.0, 6.0)],
+                                            d.text,
+                                            Stroke::NONE,
+                                        ));
                                     } else {
                                         p.circle_filled(icon.center(), 6.0, d.text);
                                     }
@@ -499,7 +528,8 @@ impl RenderDialog {
                                     let w = r.max.x - icon.max.x - 10.0;
                                     // R48: a name longer than the tile ends in "…" (the hover has it whole).
                                     let mut job = text::LayoutJob::simple_singleline(tp.name.clone(), t.bold(11.0), d.text);
-                                    job.wrap = text::TextWrapping { max_width: w, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                                    job.wrap =
+                                        text::TextWrapping { max_width: w, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
                                     let title = p.layout_job(job);
                                     p.with_clip_rect(r).galley(pos2(icon.max.x + 6.0, r.min.y + 6.0), title, d.text);
                                     let desc = p.layout(tp.notes.clone(), t.font(11.0), ink, w);
@@ -668,7 +698,10 @@ mod tests {
         let mut prefs = Prefs { render_favorites: vec!["Web 720p".into()], ..Default::default() };
         prefs.render_templates.push(Template { name: "My 4K".into(), ..BUILTIN[6].clone() });
         let mut d = RenderDialog { search: "dnxhr".into(), ..Default::default() };
-        assert!(d.listed(&p, &prefs).iter().all(|t| t.format().contains("DNxHR") || t.name.contains("DNxHR")) && d.listed(&p, &prefs).len() == 7, "the DNxHR templates and MXF DNxHD 145 1080 (the same encoder)");
+        assert!(
+            d.listed(&p, &prefs).iter().all(|t| t.format().contains("DNxHR") || t.name.contains("DNxHR")) && d.listed(&p, &prefs).len() == 7,
+            "the DNxHR templates and MXF DNxHD 145 1080 (the same encoder)"
+        );
         d.search = "4k".into();
         assert_eq!(d.listed(&p, &prefs).iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["YouTube 2160p", "My 4K"]);
         d.search.clear();

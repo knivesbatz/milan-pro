@@ -10,9 +10,7 @@ pub fn media_limit(project: &Project, clip: &Clip) -> Option<f64> {
     if loop_len(clip, m).is_some() {
         return Some(f64::INFINITY);
     }
-    (m.generator.is_none() && matches!(m.media_type, MediaType::Video | MediaType::Audio))
-        .then_some(m.duration)
-        .filter(|d| *d > 0.0)
+    (m.generator.is_none() && matches!(m.media_type, MediaType::Video | MediaType::Audio)).then_some(m.duration).filter(|d| *d > 0.0)
 }
 
 /// The event's active take's media.
@@ -293,7 +291,14 @@ impl Switch {
 /// the last listed of the kind, or (that one locked) the last of them.
 fn events_of<'a>(project: &'a mut Project, ids: &[String], video: bool) -> (Vec<&'a mut Clip>, Option<usize>) {
     let focus = ids.iter().rev().find(|id| project.find_clip(id).is_some_and(|r| r.is_video == video)).cloned();
-    let v: Vec<&mut Clip> = project.timeline.tracks_mut(video).iter_mut().filter(|t| !t.locked).flat_map(|t| &mut t.clips).filter(|c| !c.locked && ids.contains(&c.id)).collect();
+    let v: Vec<&mut Clip> = project
+        .timeline
+        .tracks_mut(video)
+        .iter_mut()
+        .filter(|t| !t.locked)
+        .flat_map(|t| &mut t.clips)
+        .filter(|c| !c.locked && ids.contains(&c.id))
+        .collect();
     let at = focus.and_then(|f| v.iter().position(|c| c.id == f)).or(v.len().checked_sub(1));
     (v, at)
 }
@@ -351,7 +356,14 @@ pub fn channel_pairs(project: &Project, c: &Clip, probe: fn(&std::path::Path, u3
 
 /// R10b: Channels ▸ of multichannel audio events `ids`: stereo pair `pair` (from 0), or None for the downmix.
 pub fn set_pair(project: &mut Project, ids: &[String], pair: Option<u32>, probe: fn(&std::path::Path, u32) -> Option<usize>) -> bool {
-    let pairs: HashMap<String, u32> = project.timeline.audio_tracks.iter().flat_map(|t| &t.clips).filter(|c| ids.contains(&c.id)).map(|c| (c.id.clone(), channel_pairs(project, c, probe))).collect();
+    let pairs: HashMap<String, u32> = project
+        .timeline
+        .audio_tracks
+        .iter()
+        .flat_map(|t| &t.clips)
+        .filter(|c| ids.contains(&c.id))
+        .map(|c| (c.id.clone(), channel_pairs(project, c, probe)))
+        .collect();
     let mut done = false;
     for c in project.timeline.audio_tracks.iter_mut().flat_map(|t| t.clips.iter_mut()).filter(|c| c.pair != pair) {
         if pairs.get(&c.id).is_some_and(|&n| n > 1 && pair.is_none_or(|k| k < n)) {
@@ -365,7 +377,11 @@ pub fn set_pair(project: &mut Project, ids: &[String], pair: Option<u32>, probe:
 /// R10b: Stream ▸ Add All Streams as Tracks: audio event `id`'s other streams, each as a copy of the event on a new
 /// audio track under its own (in stream order), as VEGAS adds a multi-stream file. The new events' ids.
 pub fn add_stream_tracks(project: &mut Project, id: &str) -> Vec<String> {
-    let Some((ti, c)) = project.timeline.audio_tracks.iter().enumerate().find_map(|(i, t)| t.clips.iter().find(|c| c.id == id).map(|c| (i, c.clone()))) else { return Vec::new() };
+    let Some((ti, c)) =
+        project.timeline.audio_tracks.iter().enumerate().find_map(|(i, t)| t.clips.iter().find(|c| c.id == id).map(|c| (i, c.clone())))
+    else {
+        return Vec::new();
+    };
     let Some(n) = media_of(project, &c).map(|m| m.audio_streams).filter(|n| *n > 1) else { return Vec::new() };
     let name = project.timeline.audio_tracks[ti].name.clone();
     let mut ids = Vec::new();
@@ -410,9 +426,7 @@ pub fn norm_span(c: &Clip) -> NormSpan {
 /// Normalize or Auto Normalize is on and the gain is not measured yet, or (Auto Normalize) was measured on audio the
 /// event no longer plays. Plain Normalize keeps its gain through trims, as in VEGAS (Event Properties › Recalculate).
 pub fn needs_normalize(c: &Clip) -> bool {
-    (c.normalize || c.auto_normalize)
-        && c.media_id.is_some()
-        && c.normalized.as_ref().is_none_or(|n| c.auto_normalize && n.span != norm_span(c))
+    (c.normalize || c.auto_normalize) && c.media_id.is_some() && c.normalized.as_ref().is_none_or(|n| c.auto_normalize && n.span != norm_span(c))
 }
 
 /// The Normalize gain the event plays with (dB), 0 when Normalize is off or not measured yet.
@@ -430,11 +444,7 @@ fn switch_clips(project: &mut Project, ids: &[String], switch: impl Fn(&mut Clip
 
 /// Nearest target within `threshold` of `t`.
 pub fn snap(t: f64, targets: &[f64], threshold: f64) -> Option<f64> {
-    targets
-        .iter()
-        .copied()
-        .filter(|x| (x - t).abs() <= threshold)
-        .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
+    targets.iter().copied().filter(|x| (x - t).abs() <= threshold).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
 }
 
 /// What a drag snaps to: `points`, and with Snap to Grid the grid lines `step` seconds apart through `phase`.
@@ -537,11 +547,7 @@ pub fn split_clip(clip: &Clip, at: f64) -> Option<(Clip, Clip)> {
 }
 
 fn unlocked_track<'a>(project: &'a mut Project, sel: &ClipRef) -> Option<&'a mut Track> {
-    project
-        .timeline
-        .tracks_mut(sel.is_video)
-        .get_mut(sel.track_idx)
-        .filter(|t| !t.locked && t.clips.get(sel.clip_idx).is_some_and(|c| !c.locked))
+    project.timeline.tracks_mut(sel.is_video).get_mut(sel.track_idx).filter(|t| !t.locked && t.clips.get(sel.clip_idx).is_some_and(|c| !c.locked))
 }
 
 /// Trim the selected event so it covers only `[start, end]` (either side may be None to leave it).
@@ -742,7 +748,13 @@ fn extract_to_project(p: &Project, picked: &HashSet<String>, plain: [Option<usiz
     let clips = tl.video_tracks.iter().chain(&tl.audio_tracks).flat_map(|t| &t.clips).filter(|c| picked.contains(&c.id));
     let mut used: HashSet<&str> = clips.flat_map(|c| c.media_id.as_deref().into_iter().chain(c.takes.iter().map(|t| t.media_id.as_str()))).collect();
     // A subclip's parent item comes along.
-    used.extend(p.media_pool.iter().filter(|m| used.contains(m.id.as_str())).filter_map(|m| m.subclip.as_ref().map(|s| s.parent.as_str())).collect::<Vec<_>>());
+    used.extend(
+        p.media_pool
+            .iter()
+            .filter(|m| used.contains(m.id.as_str()))
+            .filter_map(|m| m.subclip.as_ref().map(|s| s.parent.as_str()))
+            .collect::<Vec<_>>(),
+    );
     // The Video Bus Track's motion blur and supersampling act inside a nested timeline (Fade to Color stays outside).
     let blur = tl.master.video_envelopes.iter().filter(|e| matches!(e.kind, EnvKind::MotionBlur | EnvKind::Supersampling)).cloned().collect();
     let timeline = Timeline {
@@ -862,7 +874,8 @@ fn all_clips(tl: &Timeline) -> impl Iterator<Item = &Clip> {
 pub fn expand_groups(project: &Project, ids: &[String]) -> Vec<String> {
     let tl = &project.timeline;
     let groups: Vec<&String> = all_clips(tl).filter(|c| ids.contains(&c.id)).filter_map(|c| c.group.as_ref()).collect();
-    let mut out: Vec<String> = all_clips(tl).filter(|c| !ids.contains(&c.id) && c.group.as_ref().is_some_and(|g| groups.contains(&g))).map(|c| c.id.clone()).collect();
+    let mut out: Vec<String> =
+        all_clips(tl).filter(|c| !ids.contains(&c.id) && c.group.as_ref().is_some_and(|g| groups.contains(&g))).map(|c| c.id.clone()).collect();
     out.extend(ids.iter().cloned());
     out
 }
@@ -928,13 +941,22 @@ pub fn auto_crossfade(project: &mut Project, before: &Project, ids: &[String]) -
         for w in sorted(t).windows(2) {
             let (a, b) = (&t.clips[w[0]], &t.clips[w[1]]);
             let o = overlap(a, b);
-            if t.locked || a.locked || b.locked || !(touched(a) || touched(b)) || o <= EPS || (a.fade_out - o).abs() > EPS || (b.fade_in - o).abs() > EPS {
+            if t.locked
+                || a.locked
+                || b.locked
+                || !(touched(a) || touched(b))
+                || o <= EPS
+                || (a.fade_out - o).abs() > EPS
+                || (b.fade_in - o).abs() > EPS
+            {
                 continue;
             }
             let (ra, rb) = (project.find_clip(&a.id), project.find_clip(&b.id));
             let still = ra.as_ref().zip(rb.as_ref()).is_some_and(|(ra, rb)| {
                 let (na, nb) = (project.clip(&a.id).unwrap(), project.clip(&b.id).unwrap());
-                (ra.is_video, ra.track_idx) == (rb.is_video, rb.track_idx) && na.position < nb.position + nb.duration && nb.position < na.position + na.duration
+                (ra.is_video, ra.track_idx) == (rb.is_video, rb.track_idx)
+                    && na.position < nb.position + nb.duration
+                    && nb.position < na.position + na.duration
             });
             if still {
                 continue;
@@ -982,7 +1004,8 @@ pub fn auto_crossfade(project: &mut Project, before: &Project, ids: &[String]) -
 /// crossfades, and crossfades it pulled apart lose their fades.
 pub fn crossfade_moved(project: &mut Project, before: &Project) -> bool {
     let was: HashMap<&str, f64> = all_clips(&before.timeline).map(|c| (c.id.as_str(), c.position)).collect();
-    let ids: Vec<String> = all_clips(&project.timeline).filter(|c| was.get(c.id.as_str()).is_some_and(|p| *p != c.position)).map(|c| c.id.clone()).collect();
+    let ids: Vec<String> =
+        all_clips(&project.timeline).filter(|c| was.get(c.id.as_str()).is_some_and(|p| *p != c.position)).map(|c| c.id.clone()).collect();
     !ids.is_empty() && auto_crossfade(project, before, &ids)
 }
 
@@ -1031,7 +1054,15 @@ pub fn ripple(project: &mut Project, op: &RippleOp, mode: RippleMode) -> bool {
     let hit = |t: &Track| !t.locked && (all || op.tracks.contains(&t.id));
     let moves = |c: &Clip| !c.locked && c.position >= op.from - EPS && !exclude.contains(c.id.as_str());
     let tl = &mut project.timeline;
-    let min = tl.video_tracks.iter().chain(&tl.audio_tracks).filter(|t| hit(t)).flat_map(|t| &t.clips).filter(|c| moves(c)).map(|c| c.position).fold(f64::INFINITY, f64::min);
+    let min = tl
+        .video_tracks
+        .iter()
+        .chain(&tl.audio_tracks)
+        .filter(|t| hit(t))
+        .flat_map(|t| &t.clips)
+        .filter(|c| moves(c))
+        .map(|c| c.position)
+        .fold(f64::INFINITY, f64::min);
     let d = op.delta.max(-if min.is_finite() { min } else { op.from.max(0.0) });
     if d == 0.0 {
         return false;
@@ -1130,7 +1161,12 @@ pub fn gaps(project: &Project, ids: &[String]) -> Vec<RippleOp> {
             let mut s = a;
             while s < b - EPS {
                 // Past a kept event that covers `s`, else up to the next one that starts inside the span.
-                if let Some(e) = kept.iter().filter(|k| k.position <= s + EPS && k.position + k.duration > s + EPS).map(|k| k.position + k.duration).reduce(f64::max) {
+                if let Some(e) = kept
+                    .iter()
+                    .filter(|k| k.position <= s + EPS && k.position + k.duration > s + EPS)
+                    .map(|k| k.position + k.duration)
+                    .reduce(f64::max)
+                {
                     s = e;
                     continue;
                 }
@@ -1165,7 +1201,8 @@ pub fn delete_range(project: &mut Project, a: f64, b: f64, tracks: &[String], mo
         done |= t.clips.len() != n;
     }
     dissolve_lone_groups(&mut project.timeline);
-    let ids: Vec<String> = project.timeline.video_tracks.iter().chain(&project.timeline.audio_tracks).filter(|t| on(t)).map(|t| t.id.clone()).collect();
+    let ids: Vec<String> =
+        project.timeline.video_tracks.iter().chain(&project.timeline.audio_tracks).filter(|t| on(t)).map(|t| t.id.clone()).collect();
     done |= ripple(project, &RippleOp { from: b, delta: a - b, tracks: ids, ..Default::default() }, mode);
     changed(project, done)
 }
@@ -1228,7 +1265,8 @@ pub fn move_clips(project: &mut Project, ids: &[String], dt: f64, dtrack: isize,
     if dt == 0.0 && dtrack == 0 {
         return false;
     }
-    let spans: Vec<_> = refs.iter().zip(&targets).map(|(r, &to)| (r.is_video, r.track_idx, to, at(r).position, at(r).position + at(r).duration)).collect();
+    let spans: Vec<_> =
+        refs.iter().zip(&targets).map(|(r, &to)| (r.is_video, r.track_idx, to, at(r).position, at(r).position + at(r).duration)).collect();
     // Take them out from the highest index down so the other indices stay valid, then place them.
     let mut order: Vec<usize> = (0..refs.len()).collect();
     order.sort_by_key(|&k| std::cmp::Reverse((refs[k].is_video, refs[k].track_idx, refs[k].clip_idx)));
@@ -1324,7 +1362,14 @@ pub fn paste_clips(project: &mut Project, clips: &[(bool, usize, Clip)], at: f64
 
 /// Paste Repeat (Ctrl+B): `clips` pasted `n` times from `at`, end to end (`every` None: each copy starts where the
 /// last ends) or with a copy starting every `every` seconds. Returns all the new ids; empty if a locked track refuses.
-pub fn paste_repeat(project: &mut Project, clips: &[(bool, usize, Clip)], at: f64, focus: Option<(bool, usize)>, n: usize, every: Option<f64>) -> Vec<String> {
+pub fn paste_repeat(
+    project: &mut Project,
+    clips: &[(bool, usize, Clip)],
+    at: f64,
+    focus: Option<(bool, usize)>,
+    n: usize,
+    every: Option<f64>,
+) -> Vec<String> {
     let len = clips.iter().map(|(_, _, c)| c.position + c.duration).fold(0.0, f64::max);
     let step = every.filter(|e| *e > 0.0).unwrap_or(len);
     let mut ids = Vec::new();
@@ -1376,8 +1421,11 @@ pub fn extend_selection(sel: Option<(f64, f64)>, cursor: f64, to: f64) -> (f64, 
 /// (where two events meet, the outgoing end comes before the incoming start). Returns (event, end, time).
 pub fn next_edge(project: &Project, id: &str, end: bool, forward: bool) -> Option<(String, bool, f64)> {
     let r = project.find_clip(id)?;
-    let mut edges: Vec<(f64, bool, &str)> =
-        project.timeline.tracks(r.is_video)[r.track_idx].clips.iter().flat_map(|c| [(c.position, false, c.id.as_str()), (c.position + c.duration, true, c.id.as_str())]).collect();
+    let mut edges: Vec<(f64, bool, &str)> = project.timeline.tracks(r.is_video)[r.track_idx]
+        .clips
+        .iter()
+        .flat_map(|c| [(c.position, false, c.id.as_str()), (c.position + c.duration, true, c.id.as_str())])
+        .collect();
     edges.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
     let k = edges.iter().position(|e| e.2 == id && e.1 == end)?;
     let e = if forward { edges.get(k + 1) } else { k.checked_sub(1).and_then(|k| edges.get(k)) }?;
@@ -1533,7 +1581,8 @@ pub fn tidy_track_groups(tl: &mut Timeline) {
 /// under the first of them, or just after a group that first one would split.
 pub fn group_tracks(project: &mut Project, ids: &[String]) -> bool {
     let tl = &mut project.timeline;
-    let ids: Vec<String> = [true, false].into_iter().flat_map(|v| tl.tracks(v).iter().map(|t| t.id.clone()).collect::<Vec<_>>()).filter(|t| ids.contains(t)).collect();
+    let ids: Vec<String> =
+        [true, false].into_iter().flat_map(|v| tl.tracks(v).iter().map(|t| t.id.clone()).collect::<Vec<_>>()).filter(|t| ids.contains(t)).collect();
     if ids.is_empty() {
         return false;
     }
@@ -1544,7 +1593,14 @@ pub fn group_tracks(project: &mut Project, ids: &[String]) -> bool {
     let n = (1..).find(|n| !tl.track_groups.iter().any(|g| g.name == format!("Track Group {n}"))).unwrap_or(1);
     let gid = uuid::Uuid::new_v4().to_string();
     // In place before the gathering moves, so no other group takes these tracks in on the way.
-    tl.track_groups.push(TrackGroup { id: gid.clone(), name: format!("Track Group {n}"), tracks: ids.clone(), collapsed: false, muted: false, solo: false });
+    tl.track_groups.push(TrackGroup {
+        id: gid.clone(),
+        name: format!("Track Group {n}"),
+        tracks: ids.clone(),
+        collapsed: false,
+        muted: false,
+        solo: false,
+    });
     for v in [true, false] {
         let list: Vec<&String> = project.timeline.tracks(v).iter().map(|t| &t.id).collect();
         let Some(mut to) = list.iter().position(|t| ids.contains(t)) else { continue };
@@ -1655,7 +1711,14 @@ pub enum DropMode {
 }
 
 /// `plan_drop` with a drop mode.
-pub fn plan_drop_as(tl: &Timeline, items: &[(&MediaItem, Option<(f64, f64)>)], target: Option<(bool, usize)>, time: f64, still_len: f64, mode: DropMode) -> DropPlan {
+pub fn plan_drop_as(
+    tl: &Timeline,
+    items: &[(&MediaItem, Option<(f64, f64)>)],
+    target: Option<(bool, usize)>,
+    time: f64,
+    still_len: f64,
+    mode: DropMode,
+) -> DropPlan {
     let target = target.filter(|&(v, i)| i < tl.tracks(v).len());
     let pick = |v: bool| match target {
         Some((tv, i)) if tv == v => i,
@@ -1766,15 +1829,31 @@ pub fn apply_drop(project: &mut Project, plan: DropPlan, xfade: bool) -> Vec<Str
 }
 
 /// Drop pool media `idxs` (each with source range `range`) on `target` at `time`: `plan_drop` + `apply_drop`.
-pub fn drop_media(project: &mut Project, idxs: &[usize], range: Option<(f64, f64)>, target: Option<(bool, usize)>, time: f64, still_len: f64, xfade: bool) -> Vec<String> {
+pub fn drop_media(
+    project: &mut Project,
+    idxs: &[usize],
+    range: Option<(f64, f64)>,
+    target: Option<(bool, usize)>,
+    time: f64,
+    still_len: f64,
+    xfade: bool,
+) -> Vec<String> {
     drop_media_as(project, idxs, range, target, time, still_len, xfade, DropMode::AcrossTime)
 }
 
 /// `drop_media` as the drop menu's `mode` says: Add as Takes over an event adds the media to it (`add_takes_to`),
 /// anything else is `plan_drop_as` + `apply_drop`. The new or changed event ids (none when refused).
 #[allow(clippy::too_many_arguments)]
-pub fn drop_media_as(project: &mut Project, idxs: &[usize], range: Option<(f64, f64)>, target: Option<(bool, usize)>, time: f64, still_len: f64, xfade: bool, mode: DropMode) -> Vec<String> {
-
+pub fn drop_media_as(
+    project: &mut Project,
+    idxs: &[usize],
+    range: Option<(f64, f64)>,
+    target: Option<(bool, usize)>,
+    time: f64,
+    still_len: f64,
+    xfade: bool,
+    mode: DropMode,
+) -> Vec<String> {
     let pool = project.media_pool.clone();
     let items: Vec<_> = idxs.iter().filter_map(|&i| pool.get(i)).map(|m| (m, range)).collect();
     if let Some(id) = target.filter(|_| mode == DropMode::AsTakes).and_then(|t| add_takes_to(project, t, time, &items)) {
@@ -1848,7 +1927,9 @@ pub struct SyncPlan {
 /// with a reference locked it is refused.
 pub fn plan_sync(p: &Project, units: &[SyncUnit], results: Vec<Result<f64, String>>) -> SyncPlan {
     let name = |u: &SyncUnit| u.key.iter().chain(&u.ids).find_map(|id| p.clip(id)).map_or_else(String::new, |c| format!("\"{}\"", c.name));
-    let start = |ids: &[String]| p.find_clips(ids).iter().map(|r| p.timeline.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].position).fold(f64::INFINITY, f64::min);
+    let start = |ids: &[String]| {
+        p.find_clips(ids).iter().map(|r| p.timeline.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].position).fold(f64::INFINITY, f64::min)
+    };
     let (refs, others): (Vec<&SyncUnit>, Vec<&SyncUnit>) = units.iter().partition(|u| u.reference);
     let mut plan = SyncPlan::default();
     let mut moves = Vec::new();
@@ -1886,7 +1967,14 @@ pub fn plan_sync(p: &Project, units: &[SyncUnit], results: Vec<Result<f64, Strin
 /// Events, when nothing ripples), with automatic crossfades when `xfade`. Each move leaves a ripple (its tracks from
 /// where it was, by what it moved), applied with `mode` (Auto Ripple) or returned for Post-Edit Ripple; it never moves
 /// an event of `units`, so a ripple cannot undo the alignment. None when nothing moved.
-pub fn apply_sync(p: &mut Project, units: &[SyncUnit], moves: &[(Vec<String>, f64)], mode: Option<RippleMode>, lock_env: bool, xfade: bool) -> Option<Vec<RippleOp>> {
+pub fn apply_sync(
+    p: &mut Project,
+    units: &[SyncUnit],
+    moves: &[(Vec<String>, f64)],
+    mode: Option<RippleMode>,
+    lock_env: bool,
+    xfade: bool,
+) -> Option<Vec<RippleOp>> {
     let before = p.clone();
     let keep: Vec<String> = units.iter().flat_map(|u| u.ids.clone()).collect();
     let mut ops = Vec::new();
@@ -1919,7 +2007,12 @@ pub fn apply_sync(p: &mut Project, units: &[SyncUnit], moves: &[(Vec<String>, f6
 /// the new event ids and how many were skipped.
 pub fn lay_out_tracks(project: &mut Project, idxs: &[usize], at: f64, stamp: impl Fn(&MediaItem) -> Option<f64>) -> (Vec<String>, usize) {
     let pool = project.media_pool.clone();
-    let picked: Vec<(&MediaItem, f64)> = idxs.iter().filter_map(|&i| pool.get(i)).filter(|m| matches!(m.media_type, MediaType::Video | MediaType::Audio)).filter_map(|m| Some((m, stamp(m)?))).collect();
+    let picked: Vec<(&MediaItem, f64)> = idxs
+        .iter()
+        .filter_map(|&i| pool.get(i))
+        .filter(|m| matches!(m.media_type, MediaType::Video | MediaType::Audio))
+        .filter_map(|m| Some((m, stamp(m)?)))
+        .collect();
     let skipped = idxs.len() - picked.len();
     let Some(t0) = picked.iter().map(|p| p.1).reduce(f64::min) else { return (Vec::new(), skipped) };
     let items: Vec<_> = picked.iter().map(|(m, _)| (*m, None)).collect();
@@ -1959,7 +2052,11 @@ pub fn cycle_take(c: &mut Clip, forward: bool) -> bool {
         (false, _) => c.takes.pop().expect("takes"),
     };
     let old = make_active(c, t);
-    if forward { c.takes.push(old) } else { c.takes.insert(0, old) }
+    if forward {
+        c.takes.push(old)
+    } else {
+        c.takes.insert(0, old)
+    }
     let n = c.takes.len() as u32 + 1;
     c.take_no = (c.take_no % n + if forward { 1 } else { n - 1 }) % n;
     true
@@ -2134,9 +2231,15 @@ pub fn is_multicam(c: &Clip) -> bool {
 /// Tracks of kind `video` whose unmuted multicamera events overlap [a, b) (a point when b <= a), topmost first, with
 /// the last such event's index. Video tracks out of the preview (hidden, muted or not soloed) are skipped.
 fn multicam_tracks(tl: &Timeline, video: bool, a: f64, b: f64) -> impl Iterator<Item = (usize, usize)> + '_ {
-    let hit = move |c: &Clip| !c.muted && is_multicam(c) && c.position + c.duration > a + 1e-9 && if b > a { c.position < b - 1e-9 } else { c.position <= a + 1e-9 };
+    let hit = move |c: &Clip| {
+        !c.muted && is_multicam(c) && c.position + c.duration > a + 1e-9 && if b > a { c.position < b - 1e-9 } else { c.position <= a + 1e-9 }
+    };
     let any_solo = tl.any_solo(true);
-    tl.tracks(video).iter().enumerate().filter(move |(_, t)| !video || (t.visible && tl.plays(t, any_solo))).filter_map(move |(i, t)| t.clips.iter().rposition(hit).map(|j| (i, j)))
+    tl.tracks(video)
+        .iter()
+        .enumerate()
+        .filter(move |(_, t)| !video || (t.visible && tl.plays(t, any_solo)))
+        .filter_map(move |(i, t)| t.clips.iter().rposition(hit).map(|j| (i, j)))
 }
 
 /// The topmost multicamera event of kind `video` playing at `t` (track, event index): with overlapping video it is
@@ -2235,7 +2338,8 @@ pub fn switch_take(p: &mut Project, video: bool, t: f64, range: Option<(f64, f64
         }
     };
     let mut done = false;
-    for c in tr.clips.iter_mut().filter(|c| is_multicam(c) && !c.locked && !c.muted && c.position >= a - 1e-9 && c.position + c.duration <= b + 1e-9) {
+    for c in tr.clips.iter_mut().filter(|c| is_multicam(c) && !c.locked && !c.muted && c.position >= a - 1e-9 && c.position + c.duration <= b + 1e-9)
+    {
         if take_list(c).0.get(k).is_some_and(|t| !t.media_id.is_empty()) {
             done |= set_take(c, k);
         }
@@ -2304,9 +2408,19 @@ fn make_multicam(p: &mut Project, ids: &[String]) -> Result<Vec<String>, String>
         let mut events = Vec::new();
         for w in cuts.windows(2) {
             let mid = (w[0] + w[1]) * 0.5;
-            let at: Vec<Option<&Clip>> = pieces.iter().map(|ps| ps.iter().rev().find(|c| c.position <= mid && mid < c.position + c.duration)).collect();
+            let at: Vec<Option<&Clip>> =
+                pieces.iter().map(|ps| ps.iter().rev().find(|c| c.position <= mid && mid < c.position + c.duration)).collect();
             let Some(k) = at.iter().position(Option::is_some) else { continue };
-            let list = at.iter().map(|c| c.map_or(Take { media_id: String::new(), in_point: 0.0, name: String::new() }, |c| Take { media_id: c.media_id.clone().unwrap_or_default(), in_point: c.in_point, name: c.name.clone() })).collect();
+            let list = at
+                .iter()
+                .map(|c| {
+                    c.map_or(Take { media_id: String::new(), in_point: 0.0, name: String::new() }, |c| Take {
+                        media_id: c.media_id.clone().unwrap_or_default(),
+                        in_point: c.in_point,
+                        name: c.name.clone(),
+                    })
+                })
+                .collect();
             let mut e = Clip { group: None, takes: Vec::new(), take_no: 0, ..at[k].expect("found").clone() };
             set_take_list(&mut e, list, k);
             made.push(e.id.clone());
@@ -2343,7 +2457,8 @@ pub fn expand_multicam(p: &mut Project, ids: &[String], keep_unused: bool) -> bo
         if tr.locked || n < 2 {
             continue;
         }
-        let mut lanes: Vec<Track> = (0..n).map(|_| Track { id: uuid::Uuid::new_v4().to_string(), clips: Vec::new(), armed: false, ..tr.clone() }).collect();
+        let mut lanes: Vec<Track> =
+            (0..n).map(|_| Track { id: uuid::Uuid::new_v4().to_string(), clips: Vec::new(), armed: false, ..tr.clone() }).collect();
         (lanes[0].id, lanes[0].name) = (tr.id.clone(), tr.name.clone());
         for c in &tr.clips {
             if !is_multicam(c) {
@@ -2356,7 +2471,11 @@ pub fn expand_multicam(p: &mut Project, ids: &[String], keep_unused: bool) -> bo
                     lanes[k].name = t.name.clone();
                 }
                 if k == active || keep_unused {
-                    let mut e = Clip { id: if k == active { c.id.clone() } else { uuid::Uuid::new_v4().to_string() }, muted: c.muted || k != active, ..c.clone() };
+                    let mut e = Clip {
+                        id: if k == active { c.id.clone() } else { uuid::Uuid::new_v4().to_string() },
+                        muted: c.muted || k != active,
+                        ..c.clone()
+                    };
                     set_take_list(&mut e, vec![t], 0);
                     lanes[k].clips.push(e);
                 }
@@ -2458,8 +2577,14 @@ pub fn paste_attrs(project: &mut Project, from: &[(bool, usize, Clip)], ids: &[S
     let mut done = false;
     for video in [true, false] {
         let Some(src) = from.iter().find(|c| c.0 == video).map(|c| &c.2) else { continue };
-        let limits: HashMap<String, Option<f64>> =
-            project.timeline.tracks(video).iter().flat_map(|t| &t.clips).filter(|c| ids.contains(&c.id)).map(|c| (c.id.clone(), media_limit(project, c))).collect();
+        let limits: HashMap<String, Option<f64>> = project
+            .timeline
+            .tracks(video)
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter(|c| ids.contains(&c.id))
+            .map(|c| (c.id.clone(), media_limit(project, c)))
+            .collect();
         for t in project.timeline.tracks_mut(video).iter_mut().filter(|t| !t.locked) {
             for c in t.clips.iter_mut().filter(|c| !c.locked && ids.contains(&c.id)) {
                 let before = c.clone();
@@ -2576,7 +2701,11 @@ pub fn env_clamp(kind: EnvKind, v: f32) -> f32 {
 /// The track envelopes Milan Pro plays: Volume, Pan and Mute on audio tracks, Mute, Composite Level and Fade to
 /// Color on video tracks.
 pub fn env_fits(kind: EnvKind, video: bool) -> bool {
-    matches!((kind, video), (EnvKind::Volume | EnvKind::Pan | EnvKind::Mute | EnvKind::SurroundX | EnvKind::SurroundY, false) | (EnvKind::Mute | EnvKind::CompositeLevel | EnvKind::FadeToColor, true))
+    matches!(
+        (kind, video),
+        (EnvKind::Volume | EnvKind::Pan | EnvKind::Mute | EnvKind::SurroundX | EnvKind::SurroundY, false)
+            | (EnvKind::Mute | EnvKind::CompositeLevel | EnvKind::FadeToColor, true)
+    )
 }
 
 /// Height of value `v` in the envelope's lane, 0 (bottom) ..= 1 (top). Volume: 0 dB at 0.7, linear up to +6 dB at the
@@ -2634,7 +2763,8 @@ fn free_video_events<'a>(project: &'a mut Project, ids: &[String]) -> impl Itera
 fn velocity_followers(project: &Project, id: &str) -> Vec<String> {
     let Some(c) = project.clip(id) else { return Vec::new() };
     let Some(g) = &c.group else { return Vec::new() };
-    let same = |a: &Clip| a.group.as_ref() == Some(g) && !a.locked && (a.position - c.position).abs() < 1e-6 && (a.duration - c.duration).abs() < 1e-6;
+    let same =
+        |a: &Clip| a.group.as_ref() == Some(g) && !a.locked && (a.position - c.position).abs() < 1e-6 && (a.duration - c.duration).abs() < 1e-6;
     project.timeline.audio_tracks.iter().filter(|t| !t.locked).flat_map(|t| &t.clips).filter(|a| same(a)).map(|a| a.id.clone()).collect()
 }
 
@@ -2655,7 +2785,14 @@ fn sync_velocity(project: &mut Project, id: &str) {
 pub fn set_audio_follows_velocity(project: &mut Project, on: bool) -> bool {
     let done = project.timeline.audio_follows_velocity != on;
     project.timeline.audio_follows_velocity = on;
-    let ids: Vec<String> = project.timeline.video_tracks.iter().flat_map(|t| &t.clips).filter(|c| c.envelopes.iter().any(|e| e.kind == EnvKind::Velocity)).map(|c| c.id.clone()).collect();
+    let ids: Vec<String> = project
+        .timeline
+        .video_tracks
+        .iter()
+        .flat_map(|t| &t.clips)
+        .filter(|c| c.envelopes.iter().any(|e| e.kind == EnvKind::Velocity))
+        .map(|c| c.id.clone())
+        .collect();
     for id in &ids {
         sync_velocity(project, id);
     }
@@ -2749,7 +2886,11 @@ pub fn transition_span(clips: &[Clip], c: &Clip, out: bool) -> Option<(f64, f64)
     let (a, b) = if out {
         (end - c.fade_out, end)
     } else {
-        let from = clips.iter().filter(|a| a.position < c.position && a.position + a.duration > c.position).map(|a| a.position + a.duration).reduce(f64::max);
+        let from = clips
+            .iter()
+            .filter(|a| a.position < c.position && a.position + a.duration > c.position)
+            .map(|a| a.position + a.duration)
+            .reduce(f64::max);
         (c.position, from.map_or(c.position + c.fade_in, |e| e.min(end)))
     };
     (b > a).then_some((a, b - a))
@@ -3134,7 +3275,9 @@ pub fn ensure_envelope(project: &mut Project, owner: &str, kind: EnvKind) -> boo
         return toggle_fx_envelope(project, parent, fx, key);
     }
     match project.find_track(owner) {
-        Some((false, i)) if !project.timeline.audio_tracks[i].locked && env_fits(kind, false) => project.timeline.audio_tracks[i].envelopes.push(new_envelope(kind)),
+        Some((false, i)) if !project.timeline.audio_tracks[i].locked && env_fits(kind, false) => {
+            project.timeline.audio_tracks[i].envelopes.push(new_envelope(kind))
+        }
         Some(_) => return false,
         None if project.timeline.audio.bus(owner).is_some() || owner == MASTER => return toggle_bus_envelope(project, Some(owner), kind),
         None => return false,
@@ -3373,7 +3516,10 @@ fn sorted_keys(mut keys: Vec<(Keyframe<f32>, bool)>) -> Keyframes<f32> {
             && match out.get(i + 1).map(|n| &n.0) {
                 None => flat(p.v, k.v),
                 Some(n) => {
-                    let on_line = p.curve == Curve::Linear && k.curve == Curve::Linear && n.t - p.t > KEY_EPS && flat(p.v + (n.v - p.v) * ((k.t - p.t) / (n.t - p.t)) as f32, k.v);
+                    let on_line = p.curve == Curve::Linear
+                        && k.curve == Curve::Linear
+                        && n.t - p.t > KEY_EPS
+                        && flat(p.v + (n.v - p.v) * ((k.t - p.t) / (n.t - p.t)) as f32, k.v);
                     (flat(p.v, k.v) && flat(k.v, n.v)) || on_line
                 }
             };
@@ -3800,7 +3946,15 @@ pub fn set_fx_list(p: &mut Project, target: &FxTarget, list: Vec<Fx>) -> bool {
 /// A transition's settings as a plug-in instance (each value one key at 0), for the FX window.
 pub fn fx_of_transition(tr: &Transition) -> Fx {
     let key = |v| Keyframes { keys: vec![Keyframe { t: 0.0, v, curve: Curve::Linear }] };
-    Fx { id: "transition".into(), plugin: tr.plugin.clone(), enabled: true, params: tr.params.iter().map(|(k, &v)| (k.clone(), key(v))).collect(), text: Default::default(), auto: Default::default(), blob: Default::default() }
+    Fx {
+        id: "transition".into(),
+        plugin: tr.plugin.clone(),
+        enabled: true,
+        params: tr.params.iter().map(|(k, &v)| (k.clone(), key(v))).collect(),
+        text: Default::default(),
+        auto: Default::default(),
+        blob: Default::default(),
+    }
 }
 
 /// A plug-in instance as a transition (transitions are not keyframed: each value at 0).
@@ -3853,7 +4007,12 @@ fn transition_edge(clips: &[Clip], at: f64, tol: f64) -> Option<Edge> {
     let live: Vec<usize> = (0..clips.len()).filter(|&k| clips[k].position <= at && at < end(&clips[k])).collect();
     let b = live.iter().copied().max_by(|&x, &y| clips[x].position.total_cmp(&clips[y].position))?;
     // An overlap within `tol` (float error, an unsnapped drag) is a cut.
-    if let Some(a) = live.iter().copied().filter(|&k| clips[k].position < clips[b].position && end(&clips[k]) - clips[b].position > tol).max_by(|&x, &y| end(&clips[x]).total_cmp(&end(&clips[y]))) {
+    if let Some(a) = live
+        .iter()
+        .copied()
+        .filter(|&k| clips[k].position < clips[b].position && end(&clips[k]) - clips[b].position > tol)
+        .max_by(|&x, &y| end(&clips[x]).total_cmp(&end(&clips[y])))
+    {
         return Some(Edge::Overlap(a, b));
     }
     let e = &clips[b];
@@ -4037,7 +4196,16 @@ pub fn insert_generated(p: &mut Project, track: Option<usize>, at: f64, fx: Fx, 
     let duration = if fx.plugin == crate::plugins::CREDITS { len } else { 86400.0 };
     // R18b: made at the project's frame size, which it keeps (VEGAS; Resize Generated Media matches it to the project).
     let (width, height) = (Some(p.settings.width), Some(p.settings.height));
-    let m = MediaItem { id: uuid::Uuid::new_v4().to_string(), name: name.into(), media_type: MediaType::Image, duration, generator: Some(fx), width, height, ..Default::default() };
+    let m = MediaItem {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: name.into(),
+        media_type: MediaType::Image,
+        duration,
+        generator: Some(fx),
+        width,
+        height,
+        ..Default::default()
+    };
     let mut c = Clip::from_media(&m, at.max(0.0));
     (c.duration, c.out_point) = (len, len);
     let id = c.id.clone();
@@ -4147,7 +4315,8 @@ pub struct Slideshow {
 /// crossfade or the next transition. The new ids; empty (nothing changed) when the track is locked or no picture is
 /// usable.
 pub fn insert_slideshow(p: &mut Project, idxs: &[usize], track: Option<usize>, at: f64, s: &Slideshow) -> Vec<String> {
-    let pics: Vec<MediaItem> = idxs.iter().filter_map(|&i| p.media_pool.get(i)).filter(|m| m.media_type == MediaType::Image && m.generator.is_none()).cloned().collect();
+    let pics: Vec<MediaItem> =
+        idxs.iter().filter_map(|&i| p.media_pool.get(i)).filter(|m| m.media_type == MediaType::Image && m.generator.is_none()).cloned().collect();
     let tl = &mut p.timeline;
     let i = track.unwrap_or(0).min(tl.video_tracks.len());
     if pics.is_empty() || s.len <= 0.0 || tl.video_tracks.get(i).is_some_and(|t| t.locked) {
@@ -4234,7 +4403,17 @@ mod tests {
     #[test]
     fn a_three_stream_mov_adds_three_audio_events_when_asked() {
         let mut p = Project::new("t");
-        let m = MediaItem { id: "m".into(), name: "three.mov".into(), media_type: MediaType::Video, duration: 4.0, sample_rate: Some(48_000), audio_streams: 3, video_streams: 1, channels: 6, ..Default::default() };
+        let m = MediaItem {
+            id: "m".into(),
+            name: "three.mov".into(),
+            media_type: MediaType::Video,
+            duration: 4.0,
+            sample_rate: Some(48_000),
+            audio_streams: 3,
+            video_streams: 1,
+            channels: 6,
+            ..Default::default()
+        };
         p.media_pool = vec![m.clone()];
         let c = Clip::from_media(&m, 0.0);
         let id = c.id.clone();
@@ -4265,8 +4444,22 @@ mod tests {
     fn rendered_file_goes_on_new_tracks() {
         let mut p = Project::new("t");
         p.timeline.audio_tracks[0].clips.push(Clip::new("old", 0.0, 9.0));
-        let av = MediaItem { id: "r".into(), name: "r.mp4".into(), media_type: MediaType::Video, duration: 4.0, sample_rate: Some(48_000), ..Default::default() };
-        let wav = MediaItem { id: "w".into(), name: "w.wav".into(), media_type: MediaType::Audio, duration: 2.0, sample_rate: Some(48_000), ..Default::default() };
+        let av = MediaItem {
+            id: "r".into(),
+            name: "r.mp4".into(),
+            media_type: MediaType::Video,
+            duration: 4.0,
+            sample_rate: Some(48_000),
+            ..Default::default()
+        };
+        let wav = MediaItem {
+            id: "w".into(),
+            name: "w.wav".into(),
+            media_type: MediaType::Audio,
+            duration: 2.0,
+            sample_rate: Some(48_000),
+            ..Default::default()
+        };
         p.media_pool = vec![av, wav];
         let ids = place_on_new_tracks(&mut p, 0, 3.0);
         let tl = &p.timeline;
@@ -4324,7 +4517,15 @@ mod tests {
         let mut c = Clip::from_media(&m, 0.0);
         c.looping = false;
         assert_eq!(media_limit(&p, &c), Some(8.0));
-        m.generator = Some(Fx { id: "f".into(), plugin: "milan.gen.solid".into(), enabled: true, params: Default::default(), text: Default::default(), auto: Default::default(), blob: Default::default() });
+        m.generator = Some(Fx {
+            id: "f".into(),
+            plugin: "milan.gen.solid".into(),
+            enabled: true,
+            params: Default::default(),
+            text: Default::default(),
+            auto: Default::default(),
+            blob: Default::default(),
+        });
         p.media_pool[0] = m;
         assert_eq!(media_limit(&p, &c), None);
     }
@@ -4379,7 +4580,15 @@ mod tests {
     fn attribute_paste_copies_only_what_is_chosen() {
         let mut p = Project::new("t");
         let mut src = Clip::new("src", 0.0, 4.0);
-        src.fx = vec![Fx { id: "fx1".into(), plugin: "milan.fx.invert".into(), enabled: true, params: Default::default(), text: Default::default(), auto: Default::default(), blob: Default::default() }];
+        src.fx = vec![Fx {
+            id: "fx1".into(),
+            plugin: "milan.fx.invert".into(),
+            enabled: true,
+            params: Default::default(),
+            text: Default::default(),
+            auto: Default::default(),
+            blob: Default::default(),
+        }];
         (src.fade_in, src.fade_out, src.gain_db, src.rate) = (1.0, 1.0, -6.0, 2.0);
         src.pan_crop = Keyframes { keys: vec![Keyframe { t: 0.0, v: PanCrop { w: 0.5, ..Default::default() }, curve: Curve::Linear }] };
         let mut dst = Clip::new("dst", 10.0, 4.0);
@@ -4729,7 +4938,8 @@ mod tests {
         assert!(toggle_track_groups(&mut p, &[t[3].clone()], false));
         h.push(before);
         let tl = &p.timeline;
-        let plays = |id: &str| [true, false].into_iter().find_map(|v| tl.tracks(v).iter().find(|x| x.id == id).map(|x| tl.plays(x, tl.any_solo(v)))).unwrap();
+        let plays =
+            |id: &str| [true, false].into_iter().find_map(|v| tl.tracks(v).iter().find(|x| x.id == id).map(|x| tl.plays(x, tl.any_solo(v)))).unwrap();
         assert!(!plays(&t[1]) && !plays(&t[3]) && !plays(&a[1]) && plays(&t[0]) && plays(&a[0]));
         assert!(!tl.any_solo(true), "a muted group's own soloed track solos nothing");
         let mut undone = p.clone();
@@ -4739,7 +4949,8 @@ mod tests {
         p.timeline.video_tracks[2].muted = true; // V3 (gathered to index 2)
         assert!(toggle_track_groups(&mut p, &[a[1].clone()], true));
         let tl = &p.timeline;
-        let plays = |id: &str| [true, false].into_iter().find_map(|v| tl.tracks(v).iter().find(|x| x.id == id).map(|x| tl.plays(x, tl.any_solo(v)))).unwrap();
+        let plays =
+            |id: &str| [true, false].into_iter().find_map(|v| tl.tracks(v).iter().find(|x| x.id == id).map(|x| tl.plays(x, tl.any_solo(v)))).unwrap();
         assert!(plays(&t[3]) && plays(&a[1]) && !plays(&t[0]) && !plays(&a[0]));
         assert!(!toggle_track_groups(&mut p, &[t[0].clone()], true), "V0 is in no group");
 
@@ -4773,15 +4984,27 @@ mod tests {
         // A second group gets the next free name, and grouping takes tracks out of the group they were in.
         let v: Vec<String> = order(&p);
         assert!(group_tracks(&mut p, &v[..2]) && group_tracks(&mut p, &v[1..2]));
-        assert_eq!(p.timeline.track_groups.iter().map(|g| (g.name.as_str(), g.tracks.len())).collect::<Vec<_>>(), [("Track Group 1", 1), ("Track Group 2", 1)]);
+        assert_eq!(
+            p.timeline.track_groups.iter().map(|g| (g.name.as_str(), g.tracks.len())).collect::<Vec<_>>(),
+            [("Track Group 1", 1), ("Track Group 2", 1)]
+        );
         assert!(!group_tracks(&mut p, &[]));
     }
 
     /// Pool: 0 video with audio (10 s), 1 still, 2 audio (4 s).
     fn media_project() -> Project {
         let mut p = Project::new("t");
-        let m = |id: &str, media_type, duration, sample_rate| MediaItem { id: id.into(), path: id.into(), name: id.into(), media_type, duration, sample_rate, ..Default::default() };
-        p.media_pool = vec![m("v", MediaType::Video, 10.0, Some(48_000)), m("i", MediaType::Image, 0.04, None), m("a", MediaType::Audio, 4.0, Some(48_000))];
+        let m = |id: &str, media_type, duration, sample_rate| MediaItem {
+            id: id.into(),
+            path: id.into(),
+            name: id.into(),
+            media_type,
+            duration,
+            sample_rate,
+            ..Default::default()
+        };
+        p.media_pool =
+            vec![m("v", MediaType::Video, 10.0, Some(48_000)), m("i", MediaType::Image, 0.04, None), m("a", MediaType::Audio, 4.0, Some(48_000))];
         p
     }
 
@@ -4927,8 +5150,13 @@ mod tests {
     fn drop_with_source_range() {
         let mut p = Project::new("t");
         let mut m = MediaItem {
-            id: "m".into(), path: "m.mp4".into(), name: "m".into(), media_type: MediaType::Video, duration: 10.0,
-            sample_rate: Some(48_000), ..Default::default()
+            id: "m".into(),
+            path: "m.mp4".into(),
+            name: "m".into(),
+            media_type: MediaType::Video,
+            duration: 10.0,
+            sample_rate: Some(48_000),
+            ..Default::default()
         };
         p.media_pool.push(m.clone());
         assert_eq!(drop_media(&mut p, &[0], Some((2.0, 3.5)), Some((true, 0)), 5.0, 5.0, false).len(), 2);
@@ -5098,7 +5326,10 @@ mod tests {
         let op = RippleOp { from: 3.0, delta: 2.0, tracks: vec![tr[0].clone()], ..Default::default() };
         assert!(ripple(&mut p, &op, RippleMode::Affected));
         let tl = &p.timeline;
-        assert_eq!((starts(&tl.video_tracks[0]), starts(&tl.video_tracks[1]), starts(&tl.audio_tracks[0])), (vec![0.0, 5.0, 10.0], vec![4.0], vec![5.0]));
+        assert_eq!(
+            (starts(&tl.video_tracks[0]), starts(&tl.video_tracks[1]), starts(&tl.audio_tracks[0])),
+            (vec![0.0, 5.0, 10.0], vec![4.0], vec![5.0])
+        );
         assert_eq!((tl.markers[1].position, tl.regions[0].end), (4.0, 6.0));
 
         let (mut p, _) = ripple_project();
@@ -5129,7 +5360,9 @@ mod tests {
             (p, op)
         };
         let bus_keys = |p: &Project| (p.timeline.audio.buses[0].envelopes[0].points.times(), p.timeline.master.video_envelopes[0].points.times());
-        for (mode, at) in [(RippleMode::AffectedMarkers, 6.0), (RippleMode::All, 6.0), (RippleMode::AffectedMarkersOnly, 4.0), (RippleMode::Affected, 4.0)] {
+        for (mode, at) in
+            [(RippleMode::AffectedMarkers, 6.0), (RippleMode::All, 6.0), (RippleMode::AffectedMarkersOnly, 4.0), (RippleMode::Affected, 4.0)]
+        {
             let (mut p, op) = bus_project();
             assert!(ripple(&mut p, &op, mode), "{mode:?}");
             assert_eq!(bus_keys(&p), (vec![0.0, at], vec![0.0, at]), "{mode:?}");
@@ -5139,7 +5372,11 @@ mod tests {
         // A negative delta stops where the first moved event reaches 0; excluded events stay.
         let (mut p, tr) = ripple_project();
         let id = p.timeline.video_tracks[0].clips[2].id.clone();
-        ripple(&mut p, &RippleOp { from: 3.0, delta: -10.0, tracks: vec![tr[0].clone()], exclude: vec![id], ..Default::default() }, RippleMode::Affected);
+        ripple(
+            &mut p,
+            &RippleOp { from: 3.0, delta: -10.0, tracks: vec![tr[0].clone()], exclude: vec![id], ..Default::default() },
+            RippleMode::Affected,
+        );
         assert_eq!(starts(&p.timeline.video_tracks[0]), [0.0, 0.0, 8.0]);
     }
 
@@ -5859,7 +6096,12 @@ mod tests {
         let mut c = Clip::new("c", 0.0, 4.0);
         let path = |x: f32| vec![[x, 0.0, 0.0, 0.0, 0.0, 0.0]; 3];
         let key = |t, x| Keyframe { t, v: path(x), curve: Curve::Linear };
-        c.masks = vec![crate::project::Mask { path: Keyframes { keys: vec![key(1.0, 0.0), key(3.0, 1.0)] }, mode: crate::project::MaskMode::Positive, opacity: 1.0, feather: 0.0 }];
+        c.masks = vec![crate::project::Mask {
+            path: Keyframes { keys: vec![key(1.0, 0.0), key(3.0, 1.0)] },
+            mode: crate::project::MaskMode::Positive,
+            opacity: 1.0,
+            feather: 0.0,
+        }];
         shift_clip_keys(&mut c, -2.0);
         assert_eq!(c.masks[0].path.times(), vec![0.0, 1.0]);
         assert!((c.masks[0].path.at(0.0)[0][0] - 0.5).abs() < 1e-6);
@@ -6276,7 +6518,22 @@ mod tests {
         assert_eq!(p.timeline.audio.fx.len(), MAX_FX_CHAINS);
         // Bus FX are edited as a chain.
         let t = FxTarget::Bus(f2.clone());
-        assert!(fx_is_audio(&p, &t) && add_fx(&mut p, &t, Fx { id: "x".into(), plugin: "milan.afx.eq".into(), enabled: true, params: Default::default(), text: Default::default(), auto: Default::default(), blob: Default::default() }));
+        assert!(
+            fx_is_audio(&p, &t)
+                && add_fx(
+                    &mut p,
+                    &t,
+                    Fx {
+                        id: "x".into(),
+                        plugin: "milan.afx.eq".into(),
+                        enabled: true,
+                        params: Default::default(),
+                        text: Default::default(),
+                        auto: Default::default(),
+                        blob: Default::default()
+                    }
+                )
+        );
         assert_eq!(fx_list(&p, &t).unwrap().0.len(), 1);
         // Pan Type on the tracks given.
         let all: Vec<String> = p.timeline.audio_tracks.iter().map(|t| t.id.clone()).collect();
@@ -6364,7 +6621,14 @@ mod tests {
             c.group = group.map(String::from);
             c
         };
-        let (v1, a1, v2, a2, x, a3) = (ev("v1", 0.0, 10.0, Some("g1")), ev("a1", 0.0, 10.0, Some("g1")), ev("v2", 5.0, 10.0, Some("g2")), ev("a2", 5.0, 10.0, Some("g2")), ev("x", 20.0, 2.0, None), ev("a3", 1.0, 4.0, None));
+        let (v1, a1, v2, a2, x, a3) = (
+            ev("v1", 0.0, 10.0, Some("g1")),
+            ev("a1", 0.0, 10.0, Some("g1")),
+            ev("v2", 5.0, 10.0, Some("g2")),
+            ev("a2", 5.0, 10.0, Some("g2")),
+            ev("x", 20.0, 2.0, None),
+            ev("a3", 1.0, 4.0, None),
+        );
         let ids = [&v1, &a1, &v2, &a2, &x, &a3].map(|c| c.id.clone());
         let tl = &mut p.timeline;
         (tl.video_tracks[0].clips, tl.video_tracks[1].clips) = (vec![v1], vec![v2, x]);
@@ -6382,8 +6646,16 @@ mod tests {
         let sound = |_: &Clip, video: bool| !video;
         let sel = [v1.clone(), a2.clone(), a3.clone()];
         let units = sync_units(&p, &sel, false, sound);
-        let want = |ids: &[&String], key: &String, reference| SyncUnit { ids: ids.iter().map(|s| s.to_string()).collect(), key: Some(key.clone()), reference };
-        assert_eq!(units, [want(&[&a1, &v1], &a1, true), want(&[&v2, &a2], &a2, false), want(&[&a3], &a3, false)], "a selected picture is matched by its sound");
+        let want = |ids: &[&String], key: &String, reference| SyncUnit {
+            ids: ids.iter().map(|s| s.to_string()).collect(),
+            key: Some(key.clone()),
+            reference,
+        };
+        assert_eq!(
+            units,
+            [want(&[&a1, &v1], &a1, true), want(&[&v2, &a2], &a2, false), want(&[&a3], &a3, false)],
+            "a selected picture is matched by its sound"
+        );
         // Ignore Event Grouping: only selected events move; the picture's unselected sound is still what is read.
         let loose = sync_units(&p, &sel, true, sound);
         assert_eq!(loose, [want(&[&v1], &a1, true), want(&[&a2], &a2, false), want(&[&a3], &a3, false)]);
@@ -6457,10 +6729,13 @@ mod tests {
 
     /// (position, end, active take, each take's (media, in point)) of a track's events.
     fn takes_of(t: &Track) -> Vec<(f64, f64, usize, Vec<(String, f64)>)> {
-        t.clips.iter().map(|c| {
-            let (list, k) = take_list(c);
-            (c.position, c.position + c.duration, k, list.into_iter().map(|t| (t.media_id, t.in_point)).collect())
-        }).collect()
+        t.clips
+            .iter()
+            .map(|c| {
+                let (list, k) = take_list(c);
+                (c.position, c.position + c.duration, k, list.into_iter().map(|t| (t.media_id, t.in_point)).collect())
+            })
+            .collect()
     }
 
     #[test]
@@ -6471,13 +6746,16 @@ mod tests {
         assert_eq!((p.timeline.video_tracks.len(), p.timeline.audio_tracks.len(), made.len()), (1, 1, 4 + 3));
         let s = |m: &str, i: f64| (m.to_string(), i);
         let none = (String::new(), 0.0);
-        assert_eq!(takes_of(&p.timeline.video_tracks[0]), vec![
-            (0.0, 1.0, 0, vec![s("a", 10.0), none.clone(), none.clone()]),
-            (1.0, 2.0, 0, vec![s("a", 11.0), s("b", 10.0), none.clone()]),
-            (2.0, 6.0, 0, vec![s("a", 12.0), s("b", 11.0), s("c", 10.0)]),
-            // Take 1 has nothing here: the first camera that has something plays.
-            (6.0, 8.0, 1, vec![none.clone(), s("b", 15.0), none.clone()]),
-        ]);
+        assert_eq!(
+            takes_of(&p.timeline.video_tracks[0]),
+            vec![
+                (0.0, 1.0, 0, vec![s("a", 10.0), none.clone(), none.clone()]),
+                (1.0, 2.0, 0, vec![s("a", 11.0), s("b", 10.0), none.clone()]),
+                (2.0, 6.0, 0, vec![s("a", 12.0), s("b", 11.0), s("c", 10.0)]),
+                // Take 1 has nothing here: the first camera that has something plays.
+                (6.0, 8.0, 1, vec![none.clone(), s("b", 15.0), none.clone()]),
+            ]
+        );
         assert_eq!(takes_of(&p.timeline.audio_tracks[0]).len(), 3);
         assert!(p.modified && p.timeline.video_tracks[0].clips.iter().all(|c| c.group.is_none()));
         // One track selected, a locked event or a locked camera track: nothing changes.
@@ -6608,7 +6886,12 @@ mod tests {
         assert!(!set_command(&mut p, Some(0), m(2.0, "Text")) && !set_command(&mut p, Some(9), m(1.0, "X")));
         assert!(set_command(&mut p, Some(0), m(7.0, "Text")));
         assert_eq!(p.timeline.commands[1].position, 7.0);
-        assert!(insert_cd_track(&mut p, (4.0, 8.0)) && insert_cd_track(&mut p, (0.0, 4.0)) && !insert_cd_track(&mut p, (0.0, 4.0)) && !insert_cd_track(&mut p, (3.0, 3.0)));
+        assert!(
+            insert_cd_track(&mut p, (4.0, 8.0))
+                && insert_cd_track(&mut p, (0.0, 4.0))
+                && !insert_cd_track(&mut p, (0.0, 4.0))
+                && !insert_cd_track(&mut p, (3.0, 3.0))
+        );
         assert_eq!(p.timeline.cd_tracks[0].start, 0.0);
         assert!(insert_cd_index(&mut p, 6.0) && insert_cd_index(&mut p, 5.0) && !insert_cd_index(&mut p, 5.0));
         assert_eq!(p.timeline.cd_indexes, [5.0, 6.0]);
@@ -6639,7 +6922,8 @@ mod tests {
         l.locked = true;
         p.timeline.video_tracks[0].clips = vec![a, b, l];
         p.timeline.audio_tracks[0].clips = vec![Clip::new("s", 4.0, 1.0)];
-        p.timeline.markers = vec![Marker { position: 2.0, name: "m1".into(), color: [0; 3] }, Marker { position: 3.5, name: "m2".into(), color: [0; 3] }];
+        p.timeline.markers =
+            vec![Marker { position: 2.0, name: "m1".into(), color: [0; 3] }, Marker { position: 3.5, name: "m2".into(), color: [0; 3] }];
         p.timeline.regions = vec![Region { start: 4.0, end: 5.0, name: "r1".into() }, Region { start: 2.0, end: 4.0, name: "r2".into() }];
         p.timeline.loop_region = Some((3.5, 4.5));
         assert!(!insert_time(&mut p, 3.0, 0.0, &[]));
@@ -6721,7 +7005,10 @@ mod tests {
     #[test]
     fn slideshow_adjustments_and_generated_resize() {
         let mut p = Project::new("t");
-        for (i, (kind, name)) in [(MediaType::Image, "a.png"), (MediaType::Audio, "s.wav"), (MediaType::Image, "b.png"), (MediaType::Image, "c.png")].into_iter().enumerate() {
+        for (i, (kind, name)) in [(MediaType::Image, "a.png"), (MediaType::Audio, "s.wav"), (MediaType::Image, "b.png"), (MediaType::Image, "c.png")]
+            .into_iter()
+            .enumerate()
+        {
             p.media_pool.push(MediaItem { id: format!("m{i}"), path: name.into(), name: name.into(), media_type: kind, ..Default::default() });
         }
         let wipe = Transition { plugin: "milan.tr.linear_wipe".into(), ..Default::default() };
@@ -6729,7 +7016,10 @@ mod tests {
         let ids = insert_slideshow(&mut p, &[0, 1, 2, 3], None, 2.0, &s);
         assert_eq!(ids.len(), 3, "the sound is not a picture");
         let c = &p.timeline.video_tracks[0].clips;
-        assert_eq!(c.iter().map(|c| (c.position, c.duration, c.fade_in, c.fade_out)).collect::<Vec<_>>(), [(2.0, 4.0, 0.0, 1.0), (5.0, 4.0, 1.0, 1.0), (8.0, 4.0, 1.0, 0.0)]);
+        assert_eq!(
+            c.iter().map(|c| (c.position, c.duration, c.fade_in, c.fade_out)).collect::<Vec<_>>(),
+            [(2.0, 4.0, 0.0, 1.0), (5.0, 4.0, 1.0, 1.0), (8.0, 4.0, 1.0, 0.0)]
+        );
         assert!(c[0].transition.is_none() && c[1].transition == Some(wipe.clone()) && c[2].transition == Some(wipe));
         p.timeline.video_tracks[0].locked = true;
         assert!(insert_slideshow(&mut p, &[0], Some(0), 0.0, &s).is_empty());

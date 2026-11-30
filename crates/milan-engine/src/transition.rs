@@ -145,7 +145,10 @@ mod tests {
     use crate::plugins::{PluginKind, catalog, preset_eval};
 
     fn pic(w: usize, h: usize, seed: u32) -> Rgba8Image {
-        Rgba8Image { size: [w, h], pixels: (0..w * h).map(|i| Rgba8::from_rgb((i as u32 * 7 + seed) as u8, (i as u32 / 3 + seed * 5) as u8, seed as u8)).collect() }
+        Rgba8Image {
+            size: [w, h],
+            pixels: (0..w * h).map(|i| Rgba8::from_rgb((i as u32 * 7 + seed) as u8, (i as u32 / 3 + seed * 5) as u8, seed as u8)).collect(),
+        }
     }
 
     #[test]

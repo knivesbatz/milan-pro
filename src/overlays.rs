@@ -425,20 +425,49 @@ pub fn import_zip(zip: &Path, lib: &Path, progress: &AtomicU32) -> Result<PathBu
 /// Create Sample Pack: overlays made by FFmpeg from scratch (nothing third-party), with the blend each is made for.
 const SAMPLES: [(&str, Blend, &[&str]); 3] = [
     // Animated noise on mid grey: Overlay leaves grey alone and keeps the grain.
-    ("Film Grain.mp4", Blend::Overlay, &[
-        "-f", "lavfi", "-i", "color=c=gray:s=1280x720:r=24:d=3,noise=alls=25:allf=t+u,format=gray,format=yuv420p",
-        "-c:v", "libx264", "-preset", "veryfast", "-tune", "grain", "-crf", "28", "-pix_fmt", "yuv420p",
-    ]),
+    (
+        "Film Grain.mp4",
+        Blend::Overlay,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=gray:s=1280x720:r=24:d=3,noise=alls=25:allf=t+u,format=gray,format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-tune",
+            "grain",
+            "-crf",
+            "28",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    ),
     // A drifting warm gradient into black: Screen adds the light.
-    ("Light Leak.mp4", Blend::Screen, &[
-        "-f", "lavfi", "-i", "gradients=s=1280x720:r=24:d=4:n=3:c0=0xffb040:c1=0xff3a20:c2=0x000000:x0=0:y0=0:x1=1280:y1=720:speed=0.02:seed=7,gblur=sigma=40,format=yuv420p",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-    ]),
+    (
+        "Light Leak.mp4",
+        Blend::Screen,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "gradients=s=1280x720:r=24:d=4:n=3:c0=0xffb040:c1=0xff3a20:c2=0x000000:x0=0:y0=0:x1=1280:y1=720:speed=0.02:seed=7,gblur=sigma=40,format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+        ],
+    ),
     // A white border on a transparent frame (PNG with alpha): Normal.
-    ("Frame Border.png", Blend::Normal, &[
-        "-f", "lavfi", "-i", "color=c=black@0.0:s=1280x720,format=rgba,drawbox=x=0:y=0:w=iw:h=ih:t=36:color=white@1.0:replace=1",
-        "-frames:v", "1",
-    ]),
+    (
+        "Frame Border.png",
+        Blend::Normal,
+        &["-f", "lavfi", "-i", "color=c=black@0.0:s=1280x720,format=rgba,drawbox=x=0:y=0:w=iw:h=ih:t=36:color=white@1.0:replace=1", "-frames:v", "1"],
+    ),
 ];
 
 pub const SAMPLE_PACK: &str = "Milan Sample Overlays";
@@ -508,7 +537,12 @@ fn scan(packs: Vec<PathBuf>, lib: PathBuf) -> Scan {
         })
         .collect();
     let subdirs = std::fs::read_dir(&lib)
-        .map(|rd| rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).collect())
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.'))
+                .map(|e| e.path())
+                .collect()
+        })
         .unwrap_or_default();
     Scan { packs, subdirs }
 }
@@ -550,7 +584,8 @@ pub struct Library {
 impl Library {
     pub fn new(dir: PathBuf, file: Option<PathBuf>) -> Self {
         let loaded = file.as_deref().map(Index::load);
-        let message = matches!(loaded, Some(None)).then(|| "The overlay library index could not be read; changes to it are not saved this session.".to_string());
+        let message = matches!(loaded, Some(None))
+            .then(|| "The overlay library index could not be read; changes to it are not saved this session.".to_string());
         // An unreadable index is never saved over.
         let file = file.filter(|_| message.is_none());
         Self {
@@ -748,7 +783,10 @@ mod tests {
         assert_eq!(Blend::suggest("16mm Film Grain", false), Blend::Screen);
         assert_eq!(Blend::suggest("Light Leaks", true), Blend::Normal, "alpha clips composite as they are");
         assert_eq!(Blend::suggest("Frames and Borders", false), Blend::Normal);
-        let mut ix = Index { packs: vec![Pack { name: "Light Leaks".into(), path: r"C:\Lib\Light Leaks".into(), linked: false, blend: None }], ..Default::default() };
+        let mut ix = Index {
+            packs: vec![Pack { name: "Light Leaks".into(), path: r"C:\Lib\Light Leaks".into(), linked: false, blend: None }],
+            ..Default::default()
+        };
         let a = Path::new(r"C:\Lib\Light Leaks\sub\a.mp4");
         assert_eq!(ix.blend_for(a, false), Some(Blend::Screen));
         assert_eq!(ix.blend_for(Path::new(r"c:/lib/light leaks/b.mov"), true), Some(Blend::Normal), "any case or slash");
@@ -774,7 +812,10 @@ mod tests {
     fn index_saves_loads_and_survives_bad_fields() {
         let d = temp("index");
         let f = d.join("overlays.json");
-        let mut ix = Index { packs: vec![Pack { name: "Leaks".into(), path: d.join("Leaks"), linked: true, blend: Some(Blend::Screen) }], ..Default::default() };
+        let mut ix = Index {
+            packs: vec![Pack { name: "Leaks".into(), path: d.join("Leaks"), linked: true, blend: Some(Blend::Screen) }],
+            ..Default::default()
+        };
         ix.favorites.push(d.join("Leaks").join("a.mp4"));
         ix.tags.insert(d.join("Leaks").join("a.mp4"), vec!["warm".into(), "35mm".into()]);
         ix.blends.insert(d.join("Leaks").join("b.png"), Blend::Normal);
@@ -820,7 +861,11 @@ mod tests {
         assert_eq!(removal(&copied, lib, false, &p), Removal::Recycle { used: 0 });
         p.media_pool.push(MediaItem { path: lib.join("Leaks").join("a.mp4"), ..Default::default() });
         p.media_pool.push(MediaItem { path: lib.join("Leaks2").join("b.mp4"), ..Default::default() });
-        assert_eq!(removal(&copied, Path::new(&lib.to_string_lossy().to_uppercase()), false, &p), Removal::Recycle { used: 1 }, "used by the project");
+        assert_eq!(
+            removal(&copied, Path::new(&lib.to_string_lossy().to_uppercase()), false, &p),
+            Removal::Recycle { used: 1 },
+            "used by the project"
+        );
         assert_eq!(removal(&Pack { linked: true, ..copied.clone() }, lib, false, &p), Removal::Forget, "linked: only forgotten");
         assert_eq!(removal(&copied, lib, true, &p), Removal::Forget, "missing folder");
         let elsewhere = Pack { path: r"D:\Footage\Leaks".into(), ..copied.clone() };

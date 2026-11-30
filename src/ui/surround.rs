@@ -111,7 +111,11 @@ impl SurroundWin {
                 ui.add_space(8.0);
                 ui.label("Smoothness:");
                 let mut pc = sp.smooth * 100.0;
-                if ui.add(DragValue::new(&mut pc).range(0.0..=100.0).speed(0.5).suffix(" %")).on_hover_text("Pulls the sound towards the middle of the room: at 100% it is heard everywhere alike").changed() {
+                if ui
+                    .add(DragValue::new(&mut pc).range(0.0..=100.0).speed(0.5).suffix(" %"))
+                    .on_hover_text("Pulls the sound towards the middle of the room: at 100% it is heard everywhere alike")
+                    .changed()
+                {
                     sp.smooth = pc / 100.0;
                 }
                 ui.add_space(8.0);
@@ -141,18 +145,38 @@ impl SurroundWin {
                 let r = Rect::from_center_size(centre, vec2(30.0, 22.0));
                 let on = sp.speaker_on(c);
                 let lit = gains.get(c).copied().unwrap_or(0.0);
-                let fill = if !on { t.workspace_grid } else if lit > 1e-4 { t.meter_green.lerp_to_gamma(Color32::WHITE, 1.0 - lit.min(1.0)) } else { Color32::WHITE };
+                let fill = if !on {
+                    t.workspace_grid
+                } else if lit > 1e-4 {
+                    t.meter_green.lerp_to_gamma(Color32::WHITE, 1.0 - lit.min(1.0))
+                } else {
+                    Color32::WHITE
+                };
                 p.rect_filled(r, 3.0, fill);
                 p.rect_stroke(r, 3.0, Stroke::new(1.0_f32, if on { t.workspace_frame } else { t.workspace_grid }), StrokeKind::Inside);
                 // The cone facing the listener.
                 let dir = (room.center() - centre).normalized();
                 let tip = centre + dir * 15.0;
                 let n = vec2(-dir.y, dir.x) * 6.0;
-                p.add(Shape::convex_polygon(vec![centre + dir * 11.0 + n, centre + dir * 11.0 - n, tip], if on { t.workspace_frame } else { t.workspace_grid }, Stroke::NONE));
-                p.text(centre, Align2::CENTER_CENTER, names.get(c).copied().unwrap_or("?"), t.font(t.font.meter), if on { Color32::BLACK } else { t.workspace_frame });
+                p.add(Shape::convex_polygon(
+                    vec![centre + dir * 11.0 + n, centre + dir * 11.0 - n, tip],
+                    if on { t.workspace_frame } else { t.workspace_grid },
+                    Stroke::NONE,
+                ));
+                p.text(
+                    centre,
+                    Align2::CENTER_CENTER,
+                    names.get(c).copied().unwrap_or("?"),
+                    t.font(t.font.meter),
+                    if on { Color32::BLACK } else { t.workspace_frame },
+                );
                 let db = if lit > 1e-5 { format!("{:.1}", 20.0 * lit.log10()) } else { "-Inf".into() };
                 p.text(centre + vec2(0.0, 13.0), Align2::CENTER_TOP, db, t.font(t.font.meter), t.workspace_frame);
-                let resp = ui.interact(r, ui.id().with(("speaker", c)), Sense::click()).on_hover_text(format!("{}: click to switch it {}", names.get(c).copied().unwrap_or("?"), if on { "off" } else { "on" }));
+                let resp = ui.interact(r, ui.id().with(("speaker", c)), Sense::click()).on_hover_text(format!(
+                    "{}: click to switch it {}",
+                    names.get(c).copied().unwrap_or("?"),
+                    if on { "off" } else { "on" }
+                ));
                 if resp.clicked() && editable {
                     sp.off ^= 1 << c;
                 }
@@ -187,7 +211,8 @@ impl SurroundWin {
             ui.painter().text(info.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, txt, t.font(t.font.ui), t.text);
 
             // Keyframes: the Surround X envelope's keys (both envelopes are keyed together).
-            let lanes: Vec<(f64, Curve)> = envs.iter().find(|e| e.kind == EnvKind::SurroundX).map_or(Vec::new(), |e| e.points.keys.iter().map(|k| (k.t, k.curve)).collect());
+            let lanes: Vec<(f64, Curve)> =
+                envs.iter().find(|e| e.kind == EnvKind::SurroundX).map_or(Vec::new(), |e| e.points.keys.iter().map(|k| (k.t, k.curve)).collect());
             if let Some(r) = keyframes::controller(ui, kf_r, &mut self.kf, "Position", &lanes, span, f64::INFINITY, at, fps) {
                 if lanes.is_empty() && r == keyframes::KfResponse::Add {
                     key_pan(&mut envs, &sp, at, cur, fps);
@@ -255,7 +280,14 @@ mod tests {
         let mut p = Project::new("t");
         p.settings.layout = BusMode::Surround51;
         p.timeline.audio_tracks[0].envelopes = envs;
-        let m = crate::project::MediaItem { id: "a".into(), path: "a.wav".into(), media_type: crate::project::MediaType::Audio, duration: 10.0, sample_rate: Some(48_000), ..Default::default() };
+        let m = crate::project::MediaItem {
+            id: "a".into(),
+            path: "a.wav".into(),
+            media_type: crate::project::MediaType::Audio,
+            duration: 10.0,
+            sample_rate: Some(48_000),
+            ..Default::default()
+        };
         p.timeline.audio_tracks[0].clips.push(crate::project::Clip::from_media(&m, 0.0));
         p.media_pool.push(m);
         let plan = crate::engine::plan::compile_audio(&p);

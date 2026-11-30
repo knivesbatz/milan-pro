@@ -26,7 +26,13 @@ fn db_text(gain: f32) -> String {
 
 fn pan_text(pan: f32) -> String {
     let p = (pan * 100.0).round();
-    if p == 0.0 { "Center".into() } else if p < 0.0 { format!("L {:.0}%", -p) } else { format!("R {p:.0}%") }
+    if p == 0.0 {
+        "Center".into()
+    } else if p < 0.0 {
+        format!("L {:.0}%", -p)
+    } else {
+        format!("R {p:.0}%")
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -89,7 +95,11 @@ struct SendCx {
 fn send_cx(tl: &Timeline, tr: &Track) -> SendCx {
     let a = &tl.audio;
     let b = tr.send_view.as_deref().and_then(|id| a.bus(id)).or_else(|| a.buses.first().or(a.fx.first()));
-    SendCx { to: b.map(|b| b.id.clone()), name: b.map_or(String::new(), |b| b.name.clone()), pre: b.is_some_and(|b| edit::send_pre_default(tl, &b.id)) }
+    SendCx {
+        to: b.map(|b| b.id.clone()),
+        name: b.map_or(String::new(), |b| b.name.clone()),
+        pre: b.is_some_and(|b| edit::send_pre_default(tl, &b.id)),
+    }
 }
 
 impl Slider {
@@ -290,7 +300,15 @@ fn members(project: &Project, g: &TrackGroup) -> Vec<String> {
 
 /// Group headers: a click selects the group's tracks, the disclosure collapses / expands it (view state, no undo
 /// step), M / S toggle the group's Mute / Solo (one undo step), a double-click on the name renames it.
-pub(super) fn interact_heads(ui: &mut Ui, g: &Geo, heads: &[Head], project: &mut Project, history: &mut History, sel: &mut Selection, st: &mut TlState) {
+pub(super) fn interact_heads(
+    ui: &mut Ui,
+    g: &Geo,
+    heads: &[Head],
+    project: &mut Project,
+    history: &mut History,
+    sel: &mut Selection,
+    st: &mut TlState,
+) {
     let shown = |r: Rect| r.min.y >= g.list.min.y && r.max.y <= g.list.max.y;
     for (k, h) in heads.iter().enumerate() {
         let l = head_layout(g, h);
@@ -507,7 +525,11 @@ pub(super) fn interact(ui: &mut Ui, g: &Geo, rows: &[Row], project: &mut Project
         // The meter: a click resets the peak readout and the clip lamps.
         if let Some(m) = l.meter.filter(|m| visible(*m)) {
             let hit = if l.hmeter { m } else { m.with_min_y(l.body.min.y + 2.0) };
-            let tip = if project.timeline.tracks(row.is_video)[row.idx].armed { "Recording input level" } else { "Playback level: click to reset the peaks" };
+            let tip = if project.timeline.tracks(row.is_video)[row.idx].armed {
+                "Recording input level"
+            } else {
+                "Playback level: click to reset the peaks"
+            };
             if ui.interact(hit, id.with("meter"), Sense::click()).on_hover_text(tip).clicked() {
                 crate::ui::mixer::reset_level(ui.ctx(), &tid);
             }
@@ -531,14 +553,31 @@ pub(super) fn interact(ui: &mut Ui, g: &Geo, rows: &[Row], project: &mut Project
                 if resp.clicked() || resp.double_clicked() {
                     crate::ui::open_tool(ui.ctx(), crate::ui::ToolWin::Surround(tid.clone()));
                 }
-                resp.on_hover_text(format!("Surround pan: {:+.0}% left/right, {:+.0}% front/rear (click for the Surround Panner)", x * 100.0, y * 100.0));
+                resp.on_hover_text(format!(
+                    "Surround pan: {:+.0}% left/right, {:+.0}% front/rear (click for the Surround Panner)",
+                    x * 100.0,
+                    y * 100.0
+                ));
                 continue;
             }
             if let Some((kind, mode, v)) = auto_ctl(ui.ctx(), project, tr, *s) {
                 let span = groove.span();
                 let to_v = |np: f32| if kind == EnvKind::Volume { automation::db_of(fader_gain(np)) } else { np * 2.0 - 1.0 };
                 let reset = if kind == EnvKind::Volume { fader_pos(1.0) } else { 0.5 };
-                automation::slider(ui, &resp, project, history, &tid, kind, mode, auto_pos(kind, v), reset, |p| (p.x - groove.min) / span, |d| d.x / span, to_v);
+                automation::slider(
+                    ui,
+                    &resp,
+                    project,
+                    history,
+                    &tid,
+                    kind,
+                    mode,
+                    auto_pos(kind, v),
+                    reset,
+                    |p| (p.x - groove.min) / span,
+                    |d| d.x / span,
+                    to_v,
+                );
                 resp.on_hover_text(format!("{} (automation: {})", auto_text(kind, v), mode.name()));
                 continue;
             }
@@ -619,7 +658,8 @@ pub(super) fn interact(ui: &mut Ui, g: &Geo, rows: &[Row], project: &mut Project
         if let Some(p) = ptr {
             // The gap before the first row of the kind below the pointer (rows skip hidden and collapsed tracks).
             let len = project.timeline.tracks(d.is_video).len();
-            d.to = ((p.y - d.origin_y).abs() > 4.0).then(|| rows.iter().find(|r| r.is_video == d.is_video && r.top + r.h * 0.5 >= p.y).map_or(len, |r| r.idx));
+            d.to = ((p.y - d.origin_y).abs() > 4.0)
+                .then(|| rows.iter().find(|r| r.is_video == d.is_video && r.top + r.h * 0.5 >= p.y).map_or(len, |r| r.idx));
         }
         if !down {
             if let Some(to) = d.to {
@@ -682,7 +722,8 @@ pub(super) fn paint_reorder(p: &Painter, g: &Geo, rows: &[Row], st: &TlState) {
     let kind: Vec<&Row> = rows.iter().filter(|r| r.is_video == v).collect();
     let Some(y) = kind.iter().find(|r| r.idx == to).map(|r| r.top).or_else(|| kind.last().map(|r| r.top + r.h)) else { return };
     let x = Rangef::new(g.rect.min.x, g.lanes.max.x);
-    let r = Rect::from_x_y_ranges(x, Rangef::new(y.round() - 1.0, y.round() + 1.0)).intersect(Rect::from_x_y_ranges(x, Rangef::new(g.list.min.y, g.list.max.y)));
+    let r = Rect::from_x_y_ranges(x, Rangef::new(y.round() - 1.0, y.round() + 1.0))
+        .intersect(Rect::from_x_y_ranges(x, Rangef::new(g.list.min.y, g.list.max.y)));
     p.rect_filled(r, 0.0, theme::get().accent);
 }
 

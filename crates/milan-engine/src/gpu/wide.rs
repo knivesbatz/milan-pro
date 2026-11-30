@@ -31,21 +31,42 @@ pub struct Pipes {
 impl Pipes {
     pub fn new(device: &wgpu::Device) -> Pipes {
         let src = include_str!("wide.wgsl");
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("wide.wgsl"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let module =
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("wide.wgsl"), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let stage = wgpu::ShaderStages::FRAGMENT;
-        let tex = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: stage, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None };
-        let buf = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: stage, ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
+        let tex = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: stage,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let buf = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: stage,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("wide"),
             entries: &[tex(0), tex(1), buf(2, wgpu::BufferBindingType::Uniform), buf(3, wgpu::BufferBindingType::Storage { read_only: true })],
         });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
+        let pl =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[] });
         let pipe = |fs: &str, format: wgpu::TextureFormat| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
-                fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(fs), targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                    compilation_options: Default::default(),
+                }),
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
@@ -53,7 +74,13 @@ impl Pipes {
                 cache: None,
             })
         };
-        Pipes { draw: pipe("fs_draw", FORMAT), blend: pipe("fs_blend", FORMAT), fade: pipe("fs_fade", FORMAT), view: pipe("fs_view", wgpu::TextureFormat::Rgba8Unorm), layout }
+        Pipes {
+            draw: pipe("fs_draw", FORMAT),
+            blend: pipe("fs_blend", FORMAT),
+            fade: pipe("fs_fade", FORMAT),
+            view: pipe("fs_view", wgpu::TextureFormat::Rgba8Unorm),
+            layout,
+        }
     }
 }
 
@@ -75,7 +102,10 @@ fn new_tex(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat) -
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
@@ -111,8 +141,25 @@ impl GpuCompositor {
 
     /// `wide::compose::compose` on the GPU, the frame left there; None when this frame is the CPU's.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn compose_wide_gpu(&self, fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize, wk: &Arc<Working>) -> Option<Picture> {
-        if self.broken() || !self.wide_ok || w == 0 || h == 0 || w.max(h) > self.max as usize || wk.out == Out::Lut || !fp.out_fx.is_empty() || fp.layers.iter().any(|l| !l.adjust.is_empty()) {
+    pub(super) fn compose_wide_gpu(
+        &self,
+        fp: &FramePlan,
+        src: &mut dyn Sources,
+        w: usize,
+        h: usize,
+        bilinear: bool,
+        k: usize,
+        wk: &Arc<Working>,
+    ) -> Option<Picture> {
+        if self.broken()
+            || !self.wide_ok
+            || w == 0
+            || h == 0
+            || w.max(h) > self.max as usize
+            || wk.out == Out::Lut
+            || !fp.out_fx.is_empty()
+            || fp.layers.iter().any(|l| !l.adjust.is_empty())
+        {
             return None;
         }
         let run = || {
@@ -136,7 +183,12 @@ impl GpuCompositor {
         self.readbacks.fetch_add(1, Relaxed);
         let (w, h) = (t.w as usize, t.h as usize);
         let row = (t.w * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: row as u64 * t.h as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: row as u64 * t.h as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let mut enc = self.device.create_command_encoder(&Default::default());
         let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
         enc.copy_texture_to_buffer(t.tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout }, t.tex.size());
@@ -287,7 +339,12 @@ impl WFrame<'_> {
             _ => 3,
         };
         let plain = (wk.enc == Enc::Video && wk.prim == Prim::Rec709) as u32;
-        let u = U { k: [enc, view, plain, 0], g: [wide::HDR_PEAK / wide::REF_WHITE, 0.0, 0.0, 0.0], m: m.map(|r| [r[0], r[1], r[2], 0.0]), ..Default::default() };
+        let u = U {
+            k: [enc, view, plain, 0],
+            g: [wide::HDR_PEAK / wide::REF_WHITE, 0.0, 0.0, 0.0],
+            m: m.map(|r| [r[0], r[1], r[2], 0.0]),
+            ..Default::default()
+        };
         let _step = lock(&g.record);
         let bind = self.bind(acc, None, &u, &[]);
         let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store };
@@ -345,7 +402,15 @@ impl WFrame<'_> {
                     let evs = composite::events(item);
                     let last = evs.len().saturating_sub(1);
                     for (i, e) in evs.into_iter().enumerate() {
-                        let alpha = e.alpha * gain * if out { 1.0 - p } else if i == last { p } else { 1.0 };
+                        let alpha = e.alpha
+                            * gain
+                            * if out {
+                                1.0 - p
+                            } else if i == last {
+                                p
+                            } else {
+                                1.0
+                            };
                         if alpha <= 0.0 {
                             continue;
                         }
@@ -373,7 +438,10 @@ impl WFrame<'_> {
         let (u, rows) = match composite::whole_pixel(m) {
             Some((ox, oy)) => {
                 let Some([x0, x1, y0, y1]) = composite::spans((ox, oy), size, out) else { return dst };
-                (U { rect: [x0, y0, x1, y1].map(|v| v as i32), off: [i32_of(ox), i32_of(oy), 1, 0], f: [a, 0.0, 0.0, 0.0], ..Default::default() }, Vec::new())
+                (
+                    U { rect: [x0, y0, x1, y1].map(|v| v as i32), off: [i32_of(ox), i32_of(oy), 1, 0], f: [a, 0.0, 0.0, 0.0], ..Default::default() },
+                    Vec::new(),
+                )
             }
             None => {
                 let (du, dv) = ((inv.a * composite::ONE).round() as i64, (inv.c * composite::ONE).round() as i64);
@@ -384,7 +452,16 @@ impl WFrame<'_> {
                     })
                     .collect();
                 let uv = [i32_of(du), i32_of(dv), i32_of((s.w as i64) << 16), i32_of((s.h as i64) << 16)];
-                (U { rect: [x0, y0, x1, y1].map(|v| v as i32), uv, off: [0, 0, 0, self.bilinear as i32], f: [a, 0.0, 0.0, 0.0], ..Default::default() }, rows)
+                (
+                    U {
+                        rect: [x0, y0, x1, y1].map(|v| v as i32),
+                        uv,
+                        off: [0, 0, 0, self.bilinear as i32],
+                        f: [a, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    },
+                    rows,
+                )
             }
         };
         let words: Vec<u32> = rows.iter().flatten().map(|v| *v as u32).collect();
@@ -431,8 +508,18 @@ impl WFrame<'_> {
 
     fn bind(&self, dst: &WTex, src: Option<&WTex>, u: &U, data: &[u32]) -> wgpu::BindGroup {
         let g = self.g;
-        let uniform = g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&u.words()), usage: wgpu::BufferUsages::UNIFORM });
-        let data = (!data.is_empty()).then(|| g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::STORAGE }));
+        let uniform = g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&u.words()),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let data = (!data.is_empty()).then(|| {
+            g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::cast_slice(data),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        });
         g.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &g.wide.layout,
@@ -498,7 +585,6 @@ enum Pass {
     Blend,
     Fade,
 }
-
 
 #[cfg(test)]
 mod tests {

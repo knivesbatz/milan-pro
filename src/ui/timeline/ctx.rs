@@ -224,7 +224,8 @@ pub(super) fn menu(
             transition_items(ui, project, history, b, mid, xf);
             sub(ui, "&Fade Type", true, |ui| {
                 // A curve pair: the outgoing event's fade-out, then the incoming one's fade-in.
-                const CURVES: [(&str, Curve); 5] = [("Linear", Curve::Linear), ("Fast", Curve::Fast), ("Slow", Curve::Slow), ("Smooth", Curve::Smooth), ("Sharp", Curve::Sharp)];
+                const CURVES: [(&str, Curve); 5] =
+                    [("Linear", Curve::Linear), ("Fast", Curve::Fast), ("Slow", Curve::Slow), ("Smooth", Curve::Smooth), ("Sharp", Curve::Sharp)];
                 let cur = project.clip(a).map(|c| c.fade_out_curve).zip(project.clip(b).map(|c| c.fade_in_curve));
                 for (out_name, out) in CURVES {
                     sub(ui, &format!("{out_name} Out"), true, |ui| {
@@ -248,7 +249,9 @@ pub(super) fn menu(
                 }
                 sep(ui);
                 let cur = project.clip(id).map(|c| if is_in { c.fade_in_curve } else { c.fade_out_curve });
-                for (name, curve) in [("&Linear", Curve::Linear), ("S&mooth", Curve::Smooth), ("&Fast", Curve::Fast), ("&Slow", Curve::Slow), ("S&harp", Curve::Sharp)] {
+                for (name, curve) in
+                    [("&Linear", Curve::Linear), ("S&mooth", Curve::Smooth), ("&Fast", Curve::Fast), ("&Slow", Curve::Slow), ("S&harp", Curve::Sharp)]
+                {
                     if entry(ui, name, "", true, Mark::Radio(cur == Some(curve))) {
                         let before = project.clone();
                         if edit::set_fade_curve(project, id, is_in, curve) {
@@ -373,7 +376,6 @@ fn drop_menu(ui: &mut Ui, project: &mut Project, history: &mut History, sel: &mu
             let before = project.clone();
             let ids = edit::drop_media_as(project, &req.idxs, req.range, req.target, req.time, req.still_len, req.xfade, mode);
             if !ids.is_empty() {
-
                 history.push(before);
                 (sel.clips, sel.list_focus, sel.env) = (ids, false, None);
             }
@@ -567,7 +569,8 @@ fn env_line(ui: &mut Ui, project: &mut Project, history: &mut History, sel: &mut
     sep(ui);
     env_curves(ui, project, history, track, kind, seg, &[seg]);
     sep(ui);
-    let all: [(&str, fn(&mut Envelope) -> bool); 3] = [("Fl&ip All Points", edit::env_flip), ("Thi&n All Points", edit::env_thin), ("&Reset All", edit::env_reset)];
+    let all: [(&str, fn(&mut Envelope) -> bool); 3] =
+        [("Fl&ip All Points", edit::env_flip), ("Thi&n All Points", edit::env_thin), ("&Reset All", edit::env_reset)];
     for (label, f) in all {
         if entry(ui, label, "", true, Mark::None) {
             env_edit(project, history, track, kind, f);
@@ -672,7 +675,11 @@ fn hidden_buttons(ui: &mut Ui, project: &mut Project, history: &mut History, v: 
         if set.hides(v, key) && entry(ui, label, "", true, Mark::Check(on)) {
             history.push(project.clone());
             let tr = &mut project.timeline.tracks_mut(v)[i];
-            if key == "mute" { tr.muted = !tr.muted } else { tr.solo = !tr.solo }
+            if key == "mute" {
+                tr.muted = !tr.muted
+            } else {
+                tr.solo = !tr.solo
+            }
             project.mark_modified();
         }
     }
@@ -747,7 +754,10 @@ fn track_group(ui: &mut Ui, project: &mut Project, history: &mut History, sel: &
     }
     sep(ui);
     let first = grp.as_ref().and_then(|g| g.tracks.first().cloned());
-    for (label, solo, c, on) in [("&Mute Track Group", false, GroupMute, grp.as_ref().is_some_and(|g| g.muted)), ("&Solo Track Group", true, GroupSolo, grp.as_ref().is_some_and(|g| g.solo))] {
+    for (label, solo, c, on) in [
+        ("&Mute Track Group", false, GroupMute, grp.as_ref().is_some_and(|g| g.muted)),
+        ("&Solo Track Group", true, GroupSolo, grp.as_ref().is_some_and(|g| g.solo)),
+    ] {
         if entry(ui, label, &super::super::keymap::shortcut_text(c), first.is_some(), Mark::Check(on)) {
             if let Some(f) = &first {
                 undoable(project, history, &|p| edit::toggle_track_groups(p, std::slice::from_ref(f), solo));
@@ -1052,7 +1062,10 @@ const VIDEO_EVENT: &[M] = &[
     C("Rever&se", EventReverse),
     S,
     C("Select Events to E&nd", SelectEventsToEnd),
-    Sub("Insert/Remove &Envelope", &[C("Velocity", EventVelocity), C("Freeze Frame at Cursor", FreezeFrame), C("Transition Progress", TransitionProgress)]),
+    Sub(
+        "Insert/Remove &Envelope",
+        &[C("Velocity", EventVelocity), C("Freeze Frame at Cursor", FreezeFrame), C("Transition Progress", TransitionProgress)],
+    ),
     S,
     Sub("Switc&hes", &[Inline(EVENT_SWITCHES), Inline(menus::VIDEO_SWITCHES)]),
     Inline(EVENT_TAIL),
@@ -1073,7 +1086,10 @@ const AUDIO_EVENT: &[M] = &[
     C("&Reverse", EventReverse),
     S,
     C("Select Events to E&nd", SelectEventsToEnd),
-    Sub("Insert/Remove &Envelope", &[C("&Volume", EventEnvelope(EnvKind::Volume)), C("&Pan", EventEnvelope(EnvKind::Pan)), C("&Mute", EventEnvelope(EnvKind::Mute))]),
+    Sub(
+        "Insert/Remove &Envelope",
+        &[C("&Volume", EventEnvelope(EnvKind::Volume)), C("&Pan", EventEnvelope(EnvKind::Pan)), C("&Mute", EventEnvelope(EnvKind::Mute))],
+    ),
     Sub("Channe&ls", menus::CHANNELS),
     S,
     Sub("Switc&hes", &[Inline(EVENT_SWITCHES), Inline(menus::AUDIO_SWITCHES)]),
@@ -1158,7 +1174,19 @@ mod tests {
         edit::toggle_envelope(&mut p.timeline.audio_tracks[0], EnvKind::Pan); // centre: y 74 on the row 50..100
         let a1 = p.timeline.audio_tracks[0].id.clone();
         let lanes = Rect::from_min_max(Pos2::ZERO, pos2(1000.0, 300.0));
-        let g = Geo { rect: lanes, header_w: 0.0, list: Rect::ZERO, band: Rect::ZERO, lanes, vscroll: Rect::ZERO, hscroll: Rect::ZERO, pps: 10.0, scroll_x: 0.0, grid: (1.0, 0.0), grid_snap: false };
+        let g = Geo {
+            rect: lanes,
+            header_w: 0.0,
+            list: Rect::ZERO,
+            band: Rect::ZERO,
+            lanes,
+            vscroll: Rect::ZERO,
+            hscroll: Rect::ZERO,
+            pps: 10.0,
+            scroll_x: 0.0,
+            grid: (1.0, 0.0),
+            grid_snap: false,
+        };
         let rows = [Row { is_video: true, idx: 0, num: 0, top: 0.0, h: 50.0 }, Row { is_video: false, idx: 0, num: 1, top: 50.0, h: 50.0 }];
         let sel = Selection::default();
         let on = Some(0);

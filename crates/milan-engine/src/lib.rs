@@ -9,26 +9,26 @@ pub mod aex;
 pub mod afx;
 pub mod aplug;
 pub mod audio;
+#[cfg(test)]
+mod bitexact;
 pub mod cache;
 pub mod caches;
 pub mod camera;
 pub mod caps;
-#[cfg(test)]
-mod bitexact;
+pub mod color;
+pub mod composite;
 #[cfg(test)]
 mod core_tests;
-pub mod color;
-#[cfg(test)]
-mod formats_e2e;
-pub mod composite;
 pub mod decode;
 pub mod diskcache;
 pub mod fonts;
+#[cfg(test)]
+mod formats_e2e;
 pub mod generate;
 pub mod gpu;
 pub mod hw;
-pub mod lut;
 pub mod loudness;
+pub mod lut;
 pub mod media;
 pub mod mix;
 pub mod multicam;
@@ -77,12 +77,31 @@ use plan::VideoPlan;
 
 pub enum VCmd {
     Plan(Arc<VideoPlan>),
-    Show { seq: u64, n: i64, w: u32, h: u32, q: Quality },
+    Show {
+        seq: u64,
+        n: i64,
+        w: u32,
+        h: u32,
+        q: Quality,
+    },
     /// Stream frames from `from_n`, looping over `lp` (seconds) if set.
-    Play { from_n: i64, w: u32, h: u32, q: Quality, lp: Option<(f64, f64)>, tx: SyncSender<Played> },
+    Play {
+        from_n: i64,
+        w: u32,
+        h: u32,
+        q: Quality,
+        lp: Option<(f64, f64)>,
+        tx: SyncSender<Played>,
+    },
     Stop,
     /// R23: Build Dynamic RAM Preview over frames `a..b` at this size and quality (`ram_status` reports it).
-    Build { a: i64, b: i64, w: u32, h: u32, q: Quality },
+    Build {
+        a: i64,
+        b: i64,
+        w: u32,
+        h: u32,
+        q: Quality,
+    },
     /// R23: stop a build (Esc).
     Cancel,
     /// R23: Clear Dynamic RAM Preview.
@@ -136,7 +155,9 @@ pub fn ram_status_text() -> Option<String> {
     let s = ram_status();
     match s.building {
         Some((done, total)) => Some(format!("Building Dynamic RAM Preview: {} % (Esc stops)", done * 100 / total.max(1))),
-        None if s.full => Some(format!("Dynamic RAM Preview holds {} frames ({} MB): the limit in Preferences > Video is reached.", s.frames, s.bytes >> 20)),
+        None if s.full => {
+            Some(format!("Dynamic RAM Preview holds {} frames ({} MB): the limit in Preferences > Video is reached.", s.frames, s.bytes >> 20))
+        }
         None => None,
     }
 }
@@ -308,7 +329,10 @@ impl VideoEngine {
     fn send_plan(&mut self, p: &Project) {
         // A proxy becoming ready replans, so Draft and Preview switch to it; R23: so does a prerendered section
         // arriving or going (the worker checks the sections against the plan it is sent).
-        let hash = content_hash(p) ^ crate::proxy::generation() ^ prerender::generation().rotate_left(17) ^ if self.grid { 0x6d75_6c74_6963_616d } else { 0 };
+        let hash = content_hash(p)
+            ^ crate::proxy::generation()
+            ^ prerender::generation().rotate_left(17)
+            ^ if self.grid { 0x6d75_6c74_6963_616d } else { 0 };
         if hash != self.sent_hash {
             let plan = match (self.grid, self.no_fx) {
                 (true, _) => plan::compile(&multicam::grid(p)),
@@ -456,7 +480,9 @@ mod tests {
         p.timeline.video_tracks[0].fx = vec![fx.clone()];
         p.timeline.master.video_fx = vec![fx];
         let q = without_video_fx(&p);
-        assert!(q.timeline.video_tracks[0].clips[0].fx.is_empty() && q.timeline.video_tracks[0].fx.is_empty() && q.timeline.master.video_fx.is_empty());
+        assert!(
+            q.timeline.video_tracks[0].clips[0].fx.is_empty() && q.timeline.video_tracks[0].fx.is_empty() && q.timeline.master.video_fx.is_empty()
+        );
         assert_eq!(q.timeline.video_tracks[0].clips.len(), 1);
         assert_eq!(p.timeline.master.video_fx.len(), 1, "the project keeps its FX");
     }
@@ -501,7 +527,12 @@ mod tests {
             let (all, last) = (pct(shows.shown, shows.dropped), pct(shows.shown - a.shown, shows.dropped - a.dropped));
             let name = if adjust { "on" } else { "off" };
             println!("bench_adaptive_quality adjust {name}: {all:.1} % dropped over 60 s, {last:.1} % over the last 10 s, settings {changes:?}");
-            println!("BENCH adaptive adjust={name} drop_pct={all:.2} last10_drop_pct={last:.2} changes={} final={:?}({:?})", changes.len(), setting.0, setting.1);
+            println!(
+                "BENCH adaptive adjust={name} drop_pct={all:.2} last10_drop_pct={last:.2} changes={} final={:?}({:?})",
+                changes.len(),
+                setting.0,
+                setting.1
+            );
             (all, last, changes.len())
         };
         let off = run(false);

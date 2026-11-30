@@ -550,7 +550,8 @@ impl Module {
                     return Err("InitDll returned false".into());
                 }
             }
-            let get: libloading::Symbol<unsafe extern "system" fn() -> *mut IPluginFactory> = lib.get(b"GetPluginFactory\0").map_err(|e| format!("no GetPluginFactory export: {e}"))?;
+            let get: libloading::Symbol<unsafe extern "system" fn() -> *mut IPluginFactory> =
+                lib.get(b"GetPluginFactory\0").map_err(|e| format!("no GetPluginFactory export: {e}"))?;
             let factory = ComPtr::from_raw(get()).ok_or("GetPluginFactory returned NULL")?;
             let host = ComWrapper::new(HostApp);
             if let Some(f3) = factory.cast::<IPluginFactory3>() {
@@ -577,7 +578,13 @@ impl Module {
                 if !ok(self.factory.getClassInfo(i, &mut info)) || ascii(&info.category) != AUDIO_CLASS {
                     continue;
                 }
-                let mut d = AudioDesc { format: "vst3".into(), id: cid_hex(&info.cid), name: ascii(&info.name), vendor: vendor.clone(), ..Default::default() };
+                let mut d = AudioDesc {
+                    format: "vst3".into(),
+                    id: cid_hex(&info.cid),
+                    name: ascii(&info.name),
+                    vendor: vendor.clone(),
+                    ..Default::default()
+                };
                 if let Some(f2) = &f2 {
                     let mut i2: PClassInfo2 = std::mem::zeroed();
                     if ok(f2.getClassInfo2(i, &mut i2)) {
@@ -668,7 +675,10 @@ impl Module {
                 }
             }
             // Buses: the main stereo pair in and out; everything else stays off.
-            let (ins, outs) = (component.getBusCount(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection), component.getBusCount(MediaTypes_::kAudio as MediaType, BusDirections_::kOutput as BusDirection));
+            let (ins, outs) = (
+                component.getBusCount(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection),
+                component.getBusCount(MediaTypes_::kAudio as MediaType, BusDirections_::kOutput as BusDirection),
+            );
             if ins < 1 || outs < 1 {
                 return Err(format!("it has {ins} audio input and {outs} output buses: Milan Pro runs stereo effects"));
             }
@@ -692,7 +702,12 @@ impl Module {
             for k in 1..outs {
                 component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kOutput as BusDirection, k, 0);
             }
-            let mut setup = ProcessSetup { processMode: ProcessModes_::kRealtime as i32, symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32, maxSamplesPerBlock: inst.block.max(1) as i32, sampleRate: inst.rate };
+            let mut setup = ProcessSetup {
+                processMode: ProcessModes_::kRealtime as i32,
+                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+                maxSamplesPerBlock: inst.block.max(1) as i32,
+                sampleRate: inst.rate,
+            };
             if !ok(processor.setupProcessing(&mut setup)) {
                 return Err(format!("setupProcessing({} Hz, {} frames, 32-bit float) failed", inst.rate, inst.block));
             }
@@ -1072,14 +1087,19 @@ impl Instance {
         ctx.tempo = 120.0;
         (ctx.timeSigNumerator, ctx.timeSigDenominator) = (4, 4);
         ctx.projectTimeMusic = p.time * 2.0;
-        ctx.state = (ProcessContext_::StatesAndFlags_::kTempoValid | ProcessContext_::StatesAndFlags_::kTimeSigValid | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid | ProcessContext_::StatesAndFlags_::kContTimeValid) as u32;
+        ctx.state = (ProcessContext_::StatesAndFlags_::kTempoValid
+            | ProcessContext_::StatesAndFlags_::kTimeSigValid
+            | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid
+            | ProcessContext_::StatesAndFlags_::kContTimeValid) as u32;
         if p.playing {
             ctx.state |= ProcessContext_::StatesAndFlags_::kPlaying as u32;
         }
         let mut in_ch = [self.bufs[0].as_mut_ptr(), self.bufs[1].as_mut_ptr()];
         let mut out_ch = [self.bufs[2].as_mut_ptr(), self.bufs[3].as_mut_ptr()];
-        let mut inputs = AudioBusBuffers { numChannels: 2, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: in_ch.as_mut_ptr() } };
-        let mut outputs = AudioBusBuffers { numChannels: 2, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: out_ch.as_mut_ptr() } };
+        let mut inputs =
+            AudioBusBuffers { numChannels: 2, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: in_ch.as_mut_ptr() } };
+        let mut outputs =
+            AudioBusBuffers { numChannels: 2, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: out_ch.as_mut_ptr() } };
         let events = self.events.as_com_ref::<IEventList>().expect("events").as_ptr();
         let mut data = ProcessData {
             processMode: ProcessModes_::kRealtime as i32,

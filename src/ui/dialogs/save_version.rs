@@ -18,10 +18,7 @@ pub fn next_version_path(current: &Path) -> PathBuf {
         _ => stem,
     };
     let ext = current.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mnle".into());
-    (1..)
-        .map(|n| current.with_file_name(format!("{base}_{n:02}.{ext}")))
-        .find(|p| !p.exists())
-        .expect("some version number is free")
+    (1..).map(|n| current.with_file_name(format!("{base}_{n:02}.{ext}"))).find(|p| !p.exists()).expect("some version number is free")
 }
 
 impl SaveVersion {
