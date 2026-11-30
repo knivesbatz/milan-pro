@@ -63,6 +63,8 @@ the minor number for feature releases, the patch number for fixes.
   good), and a second crash in the same second is the one offered as newest.
 - "Crash reports leave out file names and paths" keeps its promise: paths are left out of a crash report's log lines
   and of a diagnostic report's logs, crash reports and preferences (folders included), and its minidumps are left out.
+- Project Media: Remove All Unused Media keeps the file a used subclip was made from (and `is:unused` no longer lists
+  it), so the subclip can still be relinked through it.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

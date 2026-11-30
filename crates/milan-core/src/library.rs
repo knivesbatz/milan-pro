@@ -233,6 +233,11 @@ impl Ctx {
             used.extend(c.media_id.iter().cloned());
             used.extend(c.takes.iter().map(|t| t.media_id.clone()));
         }
+        // A used subclip's parent is used too: the subclip is relinked through it (the Missing Media list shows
+        // parents, not subclips), so Remove All Unused must keep it.
+        let parents: Vec<String> =
+            project.media_pool.iter().filter(|m| used.contains(&m.id)).filter_map(|m| Some(m.subclip.as_ref()?.parent.clone())).collect();
+        used.extend(parents);
         Ctx { used }
     }
 }
@@ -817,6 +822,13 @@ mod tests {
         p2.timeline.video_tracks[0].clips.push(clip);
         let cx2 = Ctx::of(&p2);
         assert!(cx2.used.contains("b") && cx2.used.contains("c") && !cx2.used.contains("a"));
+        // A subclip on the timeline keeps its parent in use (Remove All Unused keeps it; relink goes through it).
+        let mut sub = p2.media_pool[0].clone();
+        (sub.id, sub.subclip) = ("s".into(), Some(crate::project::Subclip { parent: "a".into(), start: 1.0 }));
+        p2.media_pool.push(sub);
+        p2.timeline.video_tracks[0].clips[0].media_id = Some("s".into());
+        let cx3 = Ctx::of(&p2);
+        assert!(cx3.used.contains("s") && cx3.used.contains("a") && !cx3.used.contains("c"));
     }
 
     #[test]
