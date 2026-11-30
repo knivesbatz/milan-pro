@@ -32,6 +32,8 @@ the minor number for feature releases, the patch number for fixes.
   value is repaired as Open would repair it (JSON has no such numbers; they were written as null).
 - Project Media: renaming a bin to the same name in another case ("Interviews" to "interviews") no longer adds " 2".
 - Project Media tags ignore case beyond ASCII: `tag=ÉTÉ` finds "été", and "Été" and "été" typed together are one tag.
+- Project Media: a damaged project whose bins are inside each other in a loop no longer hangs Delete Bin or Move Bin
+  until memory runs out.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

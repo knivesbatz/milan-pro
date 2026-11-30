@@ -419,7 +419,10 @@ pub fn subtree(project: &Project, id: &str) -> Vec<String> {
     let mut k = 0;
     while k < out.len() {
         let p = out[k].clone();
-        out.extend(project.bins.iter().filter(|b| b.parent.as_deref() == Some(p.as_str())).map(|b| b.id.clone()));
+        // Each bin once: a parent loop (a damaged file) would otherwise grow the list for ever.
+        let inside: Vec<String> =
+            project.bins.iter().filter(|b| b.parent.as_deref() == Some(p.as_str()) && !out.contains(&b.id)).map(|b| b.id.clone()).collect();
+        out.extend(inside);
         k += 1;
     }
     out
@@ -869,6 +872,17 @@ mod tests {
         assert_eq!(p.media_pool[2].tags, ["Été"]);
         assert_eq!(hits(&p, &cx, "tag=ÉTÉ"), ["c"]);
         assert_eq!(hits(&p, &cx, "tag=été"), ["c"]);
+    }
+
+    /// Bins whose parents form a loop (a damaged or hand-edited project) do not hang `subtree` and so Delete Bin.
+    #[test]
+    fn a_bin_parent_loop_does_not_hang() {
+        let (mut p, _) = library();
+        let a = new_bin(&mut p, "A", None);
+        let b = new_bin(&mut p, "B", Some(&a));
+        p.bins.iter_mut().find(|x| x.id == a).unwrap().parent = Some(b.clone());
+        assert_eq!(subtree(&p, &a), [a.clone(), b.clone()]);
+        assert!(delete_bin(&mut p, &a) && p.bins.is_empty());
     }
 
     #[test]
