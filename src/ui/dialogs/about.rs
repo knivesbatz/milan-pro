@@ -8,7 +8,7 @@ use super::super::widgets::{self, Brand};
 pub fn about(ctx: &Context) -> bool {
     let t = theme::get();
     let version = env!("CARGO_PKG_VERSION");
-    let (ok, close) = super::modal(ctx, "about", "About Milan Pro", vec2(500.0, 330.0), |ui| {
+    let (ok, close) = super::modal(ctx, "about", "About Milan Pro", vec2(500.0, 350.0), |ui| {
         let d = t.dialog();
         ui.spacing_mut().item_spacing.y = 4.0;
         let size = widgets::brand_size(vec2(480.0, 120.0));
@@ -23,6 +23,7 @@ pub fn about(ctx: &Context) -> bool {
             "Built in Rust on eframe / egui; media through FFmpeg; OpenFX plug-in host.",
             "Interface after the 2005-2007 Windows video editors, laid out as VEGAS Pro 23.",
             "Brand art rendered by tools/brand (Blender and Pillow).",
+            "Film Emulation ported from the Fotufilm engine (fotufilm.com, Apache-2.0); its film profiles CC BY-SA 4.0.",
         ] {
             ui.label(RichText::new(line).color(d.text));
         }
