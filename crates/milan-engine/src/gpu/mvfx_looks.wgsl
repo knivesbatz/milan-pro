@@ -330,58 +330,6 @@ fn fs_glitch(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
 }
 
 @fragment
-fn fs_vhs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
-    let q = px_of(pos);
-    let x = q.x;
-    let y = q.y;
-    let base = bitcast<u32>(u.j.x);
-    let colr = u.f[0].w;
-    let scan = u.f[0].z;
-    let noise = u.f[1].w;
-    var jx = ifloor(add(mul(sub(rnd(hash3(base, bitcast<u32>(y), 1u)), 0.5), u.f[2].x), 0.5));
-    let inb = abs(sub(centre(y), u.f[1].y)) < u.f[1].z;
-    if inb {
-        jx += ifloor(add(mul(sub(rnd(hash3(base, bitcast<u32>(y), 2u)), 0.5), u.f[2].y), 0.5));
-    }
-    let sx = x + jx;
-    let p = at_a(sx, y);
-    let l = luma(straight(p));
-    let bi = i32(u.f[0].x);
-    let ci = i32(u.f[0].y);
-    var sum = vec4<f32>(0.0);
-    for (var j = 0; j < 4; j++) {
-        sum = add4(sum, at_a(sx - ci - j * bi, y));
-    }
-    let ch = straight(mul4(sum, 0.25));
-    let cl = luma(ch);
-    let r = add(l, sub(ch.x, cl));
-    let b = add(l, sub(ch.z, cl));
-    let g = div(sub(sub(l, mul(0.2126, r)), mul(0.0722, b)), 0.7152);
-    let sat = sub(1.0, mul(colr, 0.35));
-    var o = vec3<f32>(add(mixf(l, r, sat), mul(colr, 0.04)), sub(mixf(l, g, sat), mul(colr, 0.02)), add(mixf(l, b, sat), mul(colr, 0.03)));
-    let nz = mul(mul(mul(sub(rnd(hash3(base, bitcast<u32>(x), bitcast<u32>(y) ^ 0x90000000u)), 0.5), noise), 0.25), select(1.0, 4.0, inb));
-    o = vec3<f32>(add(o.x, nz), add(o.y, nz), add(o.z, nz));
-    if ((y / u.i.z) & 1) == 1 {
-        let k = sub(1.0, mul(scan, 0.35));
-        o = vec3<f32>(mul(o.x, k), mul(o.y, k), mul(o.z, k));
-    }
-    let cols = u.i.x;
-    if cols > 0 {
-        let x0 = i32(u.f[2].z);
-        let y0 = i32(u.f[2].w);
-        let s = u.i.y;
-        if x >= x0 && y >= y0 {
-            let mx = (x - x0) / s;
-            let my = (y - y0) / s;
-            if mx < cols && my < 7 && data[u32(my * cols + mx)] == 1u {
-                o = vec3<f32>(mixf(o.x, 1.0, 0.9), mixf(o.y, 1.0, 0.9), mixf(o.z, 0.85, 0.9));
-            }
-        }
-    }
-    return out3(o, p.w);
-}
-
-@fragment
 fn fs_webcam(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
     let q = px_of(pos);
     let b = u.i.x;

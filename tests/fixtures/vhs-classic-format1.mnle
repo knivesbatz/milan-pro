@@ -1,0 +1,323 @@
+{
+  "format_version": 1,
+  "media_pool": [],
+  "name": "Old VHS",
+  "settings": {
+    "adjust_media": true,
+    "bit_depth": 16,
+    "color_management": "Sdr",
+    "deinterlace": "Blend",
+    "field_order": "Progressive",
+    "frame_rate": 29.97,
+    "height": 1080,
+    "motion_blur": "Gaussian",
+    "par": 1.0,
+    "render_quality": "Good",
+    "resample": "Smart",
+    "rotation": 0,
+    "ruler": {
+      "beat_note": 4,
+      "beats_per_measure": 4,
+      "format": "TimeFrames",
+      "offset": 0.0,
+      "tempo": 120.0
+    },
+    "sample_rate": 48000,
+    "width": 1920
+  },
+  "timeline": {
+    "audio_tracks": [
+      {
+        "clips": [],
+        "composite": "SourceAlpha",
+        "envelopes": [],
+        "fade_colors": [
+          [
+            255,
+            255,
+            255
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "fx": [
+          {
+            "enabled": true,
+            "id": "7a3c1fc1-0b43-4d7b-bd57-f8df0dbe4224",
+            "params": {},
+            "plugin": "milan.afx.gate",
+            "text": {}
+          },
+          {
+            "enabled": true,
+            "id": "e34f7454-bbbe-41fb-aaee-a4520cdab665",
+            "params": {},
+            "plugin": "milan.afx.eq",
+            "text": {}
+          },
+          {
+            "enabled": true,
+            "id": "39f745f7-59dd-4f68-8dd9-81c0445f2e74",
+            "params": {},
+            "plugin": "milan.afx.compressor",
+            "text": {}
+          }
+        ],
+        "height": 0.0,
+        "id": "641c239b-ee1c-4c0a-90a8-fb387c613b7c",
+        "invert": false,
+        "kind": "Audio",
+        "locked": false,
+        "motion": {
+          "keys": []
+        },
+        "muted": false,
+        "name": "Audio 1",
+        "pan": 0.0,
+        "solo": false,
+        "visible": true,
+        "volume": 1.0
+      }
+    ],
+    "loop_region": null,
+    "markers": [],
+    "master": {
+      "audio_fx": [],
+      "fade_colors": [
+        [
+          255,
+          255,
+          255
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "gain": [
+        1.0,
+        1.0
+      ],
+      "video_fx": [
+        {
+          "enabled": true,
+          "id": "output-vhs",
+          "params": {
+            "noise": {
+              "keys": [
+                {
+                  "curve": "Linear",
+                  "t": 0.0,
+                  "v": 0.0
+                }
+              ]
+            }
+          },
+          "plugin": "milan.fx.vhs",
+          "text": {
+            "stamp_text": "PLAY"
+          }
+        }
+      ]
+    },
+    "record_dir": null,
+    "regions": [],
+    "video_tracks": [
+      {
+        "clips": [
+          {
+            "auto_normalize": false,
+            "channels": "Both",
+            "color": [
+              229,
+              76,
+              76
+            ],
+            "duration": 4.0,
+            "envelopes": [],
+            "fade_in": 0.0,
+            "fade_in_curve": "Smooth",
+            "fade_out": 0.0,
+            "fade_out_curve": "Smooth",
+            "fx": [
+              {
+                "enabled": true,
+                "id": "event-vhs",
+                "params": {
+                  "bleed": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 0.8
+                      }
+                    ]
+                  },
+                  "color": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 0.3
+                      }
+                    ]
+                  },
+                  "jitter": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 0.3
+                      }
+                    ]
+                  },
+                  "noise": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 0.1
+                      },
+                      {
+                        "curve": "Smooth",
+                        "t": 2.0,
+                        "v": 0.5
+                      }
+                    ]
+                  },
+                  "scanlines": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 0.6
+                      }
+                    ]
+                  },
+                  "seed": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 7.0
+                      }
+                    ]
+                  },
+                  "stamp": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 1.0
+                      }
+                    ]
+                  },
+                  "tracking": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 0.0
+                      },
+                      {
+                        "curve": "Hold",
+                        "t": 1.0,
+                        "v": 0.4
+                      }
+                    ]
+                  }
+                },
+                "plugin": "milan.fx.vhs",
+                "text": {
+                  "stamp_text": "JUN 14 2003"
+                }
+              },
+              {
+                "enabled": true,
+                "id": "event-glow",
+                "params": {
+                  "intensity": {
+                    "keys": [
+                      {
+                        "curve": "Linear",
+                        "t": 0.0,
+                        "v": 0.5
+                      }
+                    ]
+                  }
+                },
+                "plugin": "milan.fx.glow",
+                "text": {}
+              }
+            ],
+            "gain_db": 0.0,
+            "group": null,
+            "id": "3115bbd1-5a3f-4b59-931a-31049cd2d7a4",
+            "in_point": 0.0,
+            "invert": false,
+            "keep_aspect": true,
+            "locked": false,
+            "looping": true,
+            "media_id": null,
+            "muted": false,
+            "name": "c",
+            "normalize": false,
+            "out_point": 4.0,
+            "pan_crop": {
+              "keys": []
+            },
+            "position": 0.0,
+            "rate": 1.0,
+            "reduce_flicker": false,
+            "resample": null,
+            "reverse": false,
+            "stream": 0,
+            "takes": [],
+            "transition": null
+          }
+        ],
+        "composite": "SourceAlpha",
+        "envelopes": [],
+        "fade_colors": [
+          [
+            255,
+            255,
+            255
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "fx": [
+          {
+            "enabled": false,
+            "id": "track-vhs",
+            "params": {},
+            "plugin": "milan.fx.vhs",
+            "text": {}
+          }
+        ],
+        "height": 0.0,
+        "id": "3768d36a-8641-45e2-a795-2914914092f3",
+        "invert": false,
+        "kind": "Video",
+        "locked": false,
+        "motion": {
+          "keys": []
+        },
+        "muted": false,
+        "name": "Video 1",
+        "pan": 0.0,
+        "solo": false,
+        "visible": true,
+        "volume": 1.0
+      }
+    ]
+  }
+}

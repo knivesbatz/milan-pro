@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use crate::plugins::{self, PluginInfo, UserPreset};
-use crate::project::Fx;
+use crate::plugins::{self, UserPreset};
+use crate::project::{Curve, Fx, Keyframe, Keyframes};
 
 /// Words no plug-in, preset or package name may carry: artists, directors, labels and trademarks.
 #[cfg(test)]
@@ -111,7 +111,7 @@ const BUILTIN: &[Builtin] = &[
     Builtin {
         name: "Camcorder 2003",
         desc: "A consumer camcorder on tape, date stamp and all",
-        fx: &[("milan.fx.vhs", "Camcorder 2003"), ("milan.fx.add_noise", "Default")],
+        fx: &[(plugins::mvfx::VHS_PLUGIN, "Camcorder 2003"), ("milan.fx.add_noise", "Default")],
     },
     Builtin {
         name: "Webcam 2007",
@@ -160,25 +160,40 @@ const BUILTIN: &[Builtin] = &[
     },
 ];
 
-/// The built-in packages, resolved to values. A row naming a plug-in or preset this build lacks is left out (the
-/// `every_builtin_package_loads` test keeps that from happening).
+/// Plug-ins a built-in package may name that are not built in, and so may be missing (turned off in the Plug-In
+/// Manager, or a build without them): the name a package that needs one shows.
+const NOT_BUILT_IN: &[(&str, &str)] = &[(plugins::mvfx::VHS_PLUGIN, "VHS")];
+
+/// The name of plug-in `id`: its own, or for one that is missing, the name `NOT_BUILT_IN` gives (else its id).
+fn name_of(id: &str) -> &str {
+    plugins::find(id).map(|i| i.name).or_else(|| NOT_BUILT_IN.iter().find(|n| n.0 == id).map(|n| n.1)).unwrap_or(id)
+}
+
+/// The built-in packages, resolved to values. One whose plug-in is missing still lists, with "needs <plug-in>" in its
+/// description; that FX has no values here and is added bypassed (`instantiate`), as a missing OFX FX in a project
+/// is. A built-in plug-in or preset this build lacks would be a bug (`every_builtin_package_loads`).
 pub fn builtins() -> Vec<Package> {
     BUILTIN
         .iter()
-        .filter_map(|b| {
+        .map(|b| {
+            let mut needs = Vec::new();
             let fx =
                 b.fx.iter()
                     .map(|&(id, preset)| {
-                        let info = plugins::find(id)?;
-                        let pr = info.presets.iter().find(|p| p.name == preset)?;
-                        Some(PackageFx {
+                        let info = plugins::find(id);
+                        if info.is_none() {
+                            needs.push(name_of(id));
+                        }
+                        let pr = info.and_then(|info| info.presets.iter().find(|p| p.name == preset));
+                        PackageFx {
                             plugin: id.into(),
-                            params: pr.vals.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
-                            text: pr.text.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect(),
-                        })
+                            params: pr.map(|pr| pr.vals.iter().map(|&(k, v)| (k.to_string(), v)).collect()).unwrap_or_default(),
+                            text: pr.map(|pr| pr.text.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect()).unwrap_or_default(),
+                        }
                     })
-                    .collect::<Option<Vec<_>>>()?;
-            Some(Package { name: b.name.into(), desc: b.desc.into(), fx, builtin: true })
+                    .collect();
+            let desc = if needs.is_empty() { b.desc.into() } else { format!("{} (needs {})", b.desc, needs.join(", ")) };
+            Package { name: b.name.into(), desc, fx, builtin: true }
         })
         .collect()
 }
@@ -190,8 +205,10 @@ pub fn all() -> Vec<Package> {
     v
 }
 
-/// The package's FX as new instances (fresh ids, single keys at 0); FX this build does not know stay, bypassed.
+/// The package's FX as new instances (fresh ids, single keys at 0); FX of a plug-in that is missing stay, bypassed,
+/// with the values the package has for them (as a missing OFX FX in a project keeps its settings).
 pub fn instantiate(p: &Package) -> Vec<Fx> {
+    let key = |v| Keyframes { keys: vec![Keyframe { t: 0.0, v, curve: Curve::Linear }] };
     p.fx.iter()
         .map(|f| {
             let u = UserPreset { plugin: f.plugin.clone(), name: String::new(), params: f.params.clone(), text: f.text.clone() };
@@ -202,7 +219,7 @@ pub fn instantiate(p: &Package) -> Vec<Fx> {
                     plugin: f.plugin.clone(),
                     enabled: false,
                     blob: Default::default(),
-                    params: Default::default(),
+                    params: f.params.iter().map(|(k, &v)| (k.clone(), key(v))).collect(),
                     text: f.text.clone(),
                     auto: Default::default(),
                 },
@@ -238,14 +255,15 @@ pub fn thumb(p: &Package) -> crate::Rgba8Image {
 
 /// What a package's chain is called in a tile's hover: its plug-ins.
 pub fn summary(p: &Package) -> String {
-    p.fx.iter().map(|f| plugins::find(&f.plugin).map_or(f.plugin.as_str(), |i: &'static PluginInfo| i.name)).collect::<Vec<_>>().join(" + ")
+    p.fx.iter().map(|f| name_of(&f.plugin)).collect::<Vec<_>>().join(" + ")
 }
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Bumped on every save and delete: the chooser lists the packages again.
+/// Moves on every save and delete, and when the OFX plug-ins change (a package may need one): the chooser lists the
+/// packages again.
 pub fn generation() -> u64 {
-    GENERATION.load(Relaxed)
+    GENERATION.load(Relaxed) + crate::ofx::generation()
 }
 
 fn path() -> Option<PathBuf> {
@@ -273,7 +291,12 @@ pub fn delete_user(name: &str) -> io::Result<()> {
 /// A missing file is empty; a damaged one is an error, so a save never overwrites packages it could not read.
 fn read(path: &Path) -> io::Result<Vec<Package>> {
     match std::fs::read_to_string(path) {
-        Ok(s) => Ok(serde_json::from_str(&s)?),
+        // Packages saved with VHS (Classic) get the VHS plug-in.
+        Ok(s) => {
+            let mut v: serde_json::Value = serde_json::from_str(&s)?;
+            plugins::mvfx::upgrade_old_vhs(&mut v);
+            Ok(serde_json::from_value(v)?)
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
@@ -302,19 +325,26 @@ mod tests {
     use super::*;
     use crate::plugins::{eval, find, new_fx};
 
-    /// Every built-in package loads: each FX and preset it names exists, the chain renders, and no name carries an
-    /// artist or trademark.
+    /// Every built-in package loads: each built-in FX and preset it names exists, the chain renders, and no name
+    /// carries an artist or trademark. (A plug-in that is not built in, such as VHS, may be missing here:
+    /// `a_package_whose_plugin_is_missing_still_lists`, and `vhs_plugin_camcorder_package` with it.)
     #[test]
     fn every_builtin_package_loads() {
+        for b in BUILTIN {
+            for &(id, preset) in b.fx.iter().filter(|f| !NOT_BUILT_IN.iter().any(|n| n.0 == f.0)) {
+                let info = find(id).unwrap_or_else(|| panic!("{}: {id} is built in", b.name));
+                assert!(info.presets.iter().any(|p| p.name == preset), "{}: {id} has the preset {preset}", b.name);
+            }
+        }
         let b = builtins();
-        assert_eq!(b.len(), BUILTIN.len(), "a built-in package names a plug-in or preset that is missing");
+        assert_eq!(b.len(), BUILTIN.len());
         for p in &b {
             assert!(!p.fx.is_empty() && !p.desc.is_empty(), "{}", p.name);
             assert!(BANNED.iter().all(|w| !p.name.to_lowercase().contains(w)), "{}", p.name);
             let chain = instantiate(p);
             assert_eq!(chain.len(), p.fx.len());
             let mut img = crate::thumbs::sample();
-            for f in &chain {
+            for f in chain.iter().filter(|f| find(&f.plugin).is_some()) {
                 let mut e = eval(f, 0.5).unwrap_or_else(|| panic!("{}: {} runs", p.name, f.plugin));
                 crate::mvfx::frame_vals(&mut e, 0.5, 30.0);
                 crate::vfx::apply(&mut img, &e, 1);
@@ -323,6 +353,73 @@ mod tests {
             let timeless = p.fx.iter().all(|f| crate::mvfx::temporal::reads_sources(&f.plugin));
             assert!(timeless || img.pixels != crate::thumbs::sample().pixels, "{} changes the picture", p.name);
         }
+    }
+
+    /// Camcorder 2003 without the VHS plug-in (turned off, or a build without it; as in these tests): it still lists,
+    /// says it needs VHS, and applies with VHS added bypassed (no values, as the plug-in's presets are not known)
+    /// and Add Noise as usual.
+    #[test]
+    fn a_package_whose_plugin_is_missing_still_lists() {
+        use crate::plugins::mvfx::VHS_PLUGIN;
+        if find(VHS_PLUGIN).is_some() {
+            return; // registered by an earlier test in this process (the ignored `vhs_plugin` ones)
+        }
+        let all = builtins();
+        let cam = all.iter().find(|p| p.name == "Camcorder 2003").expect("listed without the plug-in");
+        assert_eq!(cam.desc, "A consumer camcorder on tape, date stamp and all (needs VHS)");
+        assert_eq!(summary(cam), "VHS + Add Noise");
+        assert!(cam.fx[0].plugin == VHS_PLUGIN && cam.fx[0].params.is_empty() && cam.fx[0].text.is_empty());
+        assert!(all.iter().filter(|p| p.name != "Camcorder 2003").all(|p| !p.desc.contains("needs")), "only the one that needs it");
+        let chain = instantiate(cam);
+        assert_eq!(chain.iter().map(|f| (f.plugin.as_str(), f.enabled)).collect::<Vec<_>>(), [(VHS_PLUGIN, false), ("milan.fx.add_noise", true)]);
+        let noise = find("milan.fx.add_noise").unwrap();
+        assert_eq!(eval(&chain[1], 0.0), eval(&new_fx(noise, noise.presets.first()), 0.0));
+        // Its tile still renders (Add Noise alone).
+        assert_ne!(thumb(cam).pixels, crate::thumbs::sample().pixels);
+        // A user package naming a missing plug-in keeps that FX's values, bypassed, as a project keeps a missing OFX FX's.
+        let mine = Package {
+            name: "Mine".into(),
+            desc: String::new(),
+            fx: vec![PackageFx {
+                plugin: VHS_PLUGIN.into(),
+                params: [("video_noise".to_string(), 900.0)].into(),
+                text: [("stamp_text".to_string(), "REC".to_string())].into(),
+            }],
+            builtin: false,
+        };
+        let f = &instantiate(&mine)[0];
+        assert!(!f.enabled && f.params["video_noise"].keys[0].v == 900.0 && f.text["stamp_text"] == "REC");
+    }
+
+    /// FX Packages saved with VHS (Classic) read as the VHS plug-in's, values mapped (`plugins::mvfx::upgrade_old_vhs`).
+    #[test]
+    fn a_saved_vhs_classic_package_reads_as_the_plugin() {
+        let dir = std::env::temp_dir().join("milan-agent").join("mvfx").join(format!("old-vhs-packages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fx_packages.json");
+        let old = r#"[{"name": "Tape", "desc": "", "fx": [
+            {"plugin": "milan.fx.vhs", "params": {"bleed": 0.5, "tracking": 0.3, "jitter": 0.2, "noise": 0.4, "stamp": 1.0}, "text": {"stamp_text": "REC"}},
+            {"plugin": "milan.fx.add_noise", "params": {"level": 0.1}, "text": {}}]}]"#;
+        std::fs::write(&file, old).unwrap();
+        let back = read(&file).unwrap();
+        let vhs = &back[0].fx[0];
+        assert_eq!(vhs.plugin, crate::plugins::mvfx::VHS_PLUGIN);
+        let want: BTreeMap<String, f32> = [
+            ("color_bleed_horiz", 3.0),
+            ("vhs_head_switching", 1.0),
+            ("vhs_edge_wave", 2.0),
+            ("video_noise", 1680.0),
+            ("video_chroma_noise", 3277.0),
+            ("stamp", 1.0),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .into();
+        assert_eq!((&vhs.params, &vhs.text["stamp_text"]), (&want, &"REC".to_string()));
+        assert_eq!(back[0].fx[1].params["level"], 0.1, "Add Noise unchanged");
+        // Saved again, the file names the plug-in.
+        write(&file, Package { name: "Other".into(), ..back[0].clone() }).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("milan.fx.vhs"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A chain saved as a package, written, read back and applied gives the same FX values; saving again under the

@@ -1156,7 +1156,12 @@ pub fn delete_user_preset(plugin: &str, name: &str) -> io::Result<()> {
 /// A missing file is empty; a damaged one is an error, so a save never overwrites presets it could not read.
 fn read_presets(path: &Path) -> io::Result<Vec<UserPreset>> {
     match std::fs::read_to_string(path) {
-        Ok(s) => Ok(serde_json::from_str(&s)?),
+        // Presets saved for VHS (Classic) become the VHS plug-in's.
+        Ok(s) => {
+            let mut v: serde_json::Value = serde_json::from_str(&s)?;
+            mvfx::upgrade_old_vhs(&mut v);
+            Ok(serde_json::from_value(v)?)
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
@@ -1262,6 +1267,38 @@ mod tests {
         std::fs::write(&path, "{ damaged").unwrap();
         assert!(write_preset(&path, p).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ damaged");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// User presets saved for VHS (Classic) read as the VHS plug-in's, values mapped (`mvfx::upgrade_old_vhs`); the
+    /// next save writes them so.
+    #[test]
+    fn vhs_classic_presets_read_as_the_plugin() {
+        let dir = std::env::temp_dir().join("milan-agent").join(format!("old-vhs-presets-{}", std::process::id()));
+        let path = dir.join("presets.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"[{"plugin": "milan.fx.vhs", "name": "My Tape", "params": {"bleed": 1.0, "tracking": 0.0, "noise": 0.1, "seed": 3.0}, "text": {"stamp_text": "PLAY"}},
+                      {"plugin": "milan.fx.levels", "name": "Mine", "params": {"gamma": 1.5}}]"#;
+        std::fs::write(&path, old).unwrap();
+        let back = read_presets(&path).unwrap();
+        assert_eq!(back[0].plugin, mvfx::VHS_PLUGIN);
+        assert_eq!(back[0].name, "My Tape");
+        let want = BTreeMap::from(
+            [
+                ("color_bleed_horiz", 6.0),
+                ("vhs_head_switching", 0.0),
+                ("vhs_edge_wave", 2.0),
+                ("video_noise", 420.0),
+                ("video_chroma_noise", 819.0),
+                ("seed", 3.0),
+            ]
+            .map(|(k, v)| (k.to_string(), v)),
+        );
+        assert_eq!(back[0].params, want);
+        assert_eq!(back[0].text["stamp_text"], "PLAY");
+        assert_eq!((back[1].plugin.as_str(), back[1].params["gamma"]), ("milan.fx.levels", 1.5));
+        write_preset(&path, back[1].clone()).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("milan.fx.vhs"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

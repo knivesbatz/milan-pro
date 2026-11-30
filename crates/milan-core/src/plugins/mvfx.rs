@@ -14,6 +14,71 @@ pub fn find(id: &str) -> Option<&'static PluginInfo> {
     all().find(|p| p.id == id)
 }
 
+/// Milan Pro's own VHS effect, "VHS (Classic)", removed in favour of the bundled VHS plug-in (`VHS_PLUGIN`).
+pub const OLD_VHS: &str = "milan.fx.vhs";
+/// The bundled OFX plug-in Milan VHS (`plugins/milan-vhs`), as Milan stores it: the only VHS since VHS (Classic) went.
+pub const VHS_PLUGIN: &str = "ofx:org.milanpro.vhs@1";
+
+/// VHS (Classic)'s numeric parameters, all 0..1, with their defaults (a value never written was the default).
+const OLD_VHS_PARAMS: [(&str, f64); 6] = [("bleed", 0.5), ("scanlines", 0.3), ("tracking", 0.3), ("jitter", 0.2), ("color", 0.3), ("noise", 0.2)];
+
+/// Projects, user presets and FX Packages that name VHS (Classic): in any JSON, every object with `"plugin":
+/// "milan.fx.vhs"` becomes the VHS plug-in (`VHS_PLUGIN`), its values mapped to the plug-in's OFX parameters (stored,
+/// as for any OFX FX, under their OFX names): Chroma bleed to Color bleed horiz (0..6), Tracking noise to Head
+/// switching (on when above 0), Line jitter to Edge wave (0..10), Noise to Video noise (0..4200) and Video chroma noise
+/// (0..8192); Date stamp, Stamp text and Seed keep their names; Scan lines and Color shift have no counterpart and go.
+/// A value never written counts as VHS (Classic)'s default. Everything else (instance id, enabled, keyframe times and
+/// curves) is kept. Values are numbers (presets, packages) or keyframes (an FX in a project, which has an `id`).
+pub fn upgrade_old_vhs(v: &mut serde_json::Value) {
+    use serde_json::{Map, Value, json};
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(upgrade_old_vhs),
+        Value::Object(o) => {
+            if o.get("plugin").and_then(Value::as_str) == Some(OLD_VHS) {
+                o.insert("plugin".into(), json!(VHS_PLUGIN));
+                let keyed = o.contains_key("id");
+                let params = o.entry("params").or_insert_with(|| json!({}));
+                if !params.is_object() {
+                    *params = json!({});
+                }
+                let params = params.as_object_mut().expect("an object");
+                let keyed = keyed || params.values().any(Value::is_object);
+                // Keyframes without keys are the default too.
+                let take = |params: &mut Map<String, Value>, k: &str, default: f64| -> Value {
+                    params
+                        .remove(k)
+                        .filter(|v| !v.is_object() || v.get("keys").and_then(Value::as_array).is_some_and(|k| !k.is_empty()))
+                        .unwrap_or_else(|| if keyed { json!({"keys": [{"t": 0.0, "v": default, "curve": "Linear"}]}) } else { json!(default) })
+                };
+                // The same shape out (a number, or keyframes with their times and curves), each value through `f`.
+                let map = |val: &Value, f: &dyn Fn(f64) -> f64| -> Value {
+                    let mut val = val.clone();
+                    match &mut val {
+                        Value::Object(kf) => {
+                            for key in kf.get_mut("keys").and_then(Value::as_array_mut).into_iter().flatten() {
+                                if let Some(x) = key.get("v").and_then(Value::as_f64) {
+                                    key["v"] = json!(f(x));
+                                }
+                            }
+                        }
+                        other => *other = json!(f(other.as_f64().unwrap_or(0.0))),
+                    }
+                    val
+                };
+                let old: Vec<Value> = OLD_VHS_PARAMS.iter().map(|(k, d)| take(params, k, *d)).collect();
+                let [bleed, _scanlines, tracking, jitter, _color, noise] = &old[..] else { unreachable!() };
+                params.insert("color_bleed_horiz".into(), map(bleed, &|x| (x * 6.0).round()));
+                params.insert("vhs_head_switching".into(), map(tracking, &|x| (x > 0.0) as u8 as f64));
+                params.insert("vhs_edge_wave".into(), map(jitter, &|x| (x * 10.0).round()));
+                params.insert("video_noise".into(), map(noise, &|x| (x * 4200.0).round()));
+                params.insert("video_chroma_noise".into(), map(noise, &|x| (x * 8192.0).round()));
+            }
+            o.values_mut().for_each(upgrade_old_vhs);
+        }
+        _ => {}
+    }
+}
+
 // ---- registry helpers (as `plugins/mod.rs`'s own) ----
 const fn f(key: &'static str, name: &'static str, min: f32, max: f32, default: f32) -> ParamSpec {
     ParamSpec { key, name, section: "", kind: ParamKind::Float { min, max, default } }
@@ -326,33 +391,6 @@ pub mod looks {
                 preset("Every Frame", &[("rate", 1.0)]),
                 preset("Light", &[("amount", 0.25), ("rate", 0.3)]),
                 preset("Heavy", &[("amount", 0.9), ("rate", 0.8), ("shift", 0.9)]),
-            ],
-        ),
-        row(
-            "milan.fx.vhs",
-            // "VHS" is the bundled OFX plug-in (Milan VHS, ntscqt's emulation, a separate GPL-3.0-only program); this is Milan
-            // Pro's own (MIT), kept for its projects, presets and the Camcorder 2003 package.
-            "VHS (Classic)",
-            "Video",
-            "Creative",
-            "Camcorder tape: chroma bleed, scan lines, tracking noise, line jitter and a date stamp",
-            GpuPort::Mvfx,
-            &[
-                f("bleed", "Chroma bleed", 0.0, 1.0, 0.5),
-                f("scanlines", "Scan lines", 0.0, 1.0, 0.3),
-                f("tracking", "Tracking noise", 0.0, 1.0, 0.3),
-                f("jitter", "Line jitter", 0.0, 1.0, 0.2),
-                f("color", "Color shift", 0.0, 1.0, 0.3),
-                f("noise", "Noise", 0.0, 1.0, 0.2),
-                flag("stamp", "Date stamp", false),
-                text("stamp_text", "Stamp text", "PLAY"),
-                f("seed", "Seed", 0.0, 1000.0, 0.0),
-            ],
-            &[
-                DEFAULT,
-                Preset { name: "Camcorder 2003", vals: &[("stamp", 1.0), ("tracking", 0.15)], text: &[("stamp_text", "JUN 14 2003  9:41 PM")] },
-                preset("Worn Tape", &[("bleed", 0.8), ("tracking", 0.7), ("jitter", 0.5), ("noise", 0.4)]),
-                preset("Clean Tape", &[("bleed", 0.3), ("tracking", 0.0), ("jitter", 0.05), ("noise", 0.08)]),
             ],
         ),
         row(
@@ -1048,4 +1086,40 @@ pub mod trans {
             &[DEFAULT, preset("Big Pieces", &[("pieces", 5.0)]), preset("Shatter", &[("pieces", 18.0), ("force", 1.4), ("spin", 1.6)])],
         ),
     ];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OLD_VHS, VHS_PLUGIN, upgrade_old_vhs};
+    use serde_json::json;
+
+    /// User presets and FX Package entries (plain numbers) of VHS (Classic) become the VHS plug-in's, mapped as a
+    /// project's keyframes are; a missing value counts as its old default; other plug-ins are left alone; a second
+    /// pass changes nothing.
+    #[test]
+    fn old_vhs_presets_and_packages_become_the_plugin() {
+        let mut v = json!([
+            {"plugin": OLD_VHS, "name": "Mine", "params": {"bleed": 0.25, "tracking": 0.0, "jitter": 0.5, "scanlines": 0.9, "color": 1.0, "stamp": 1.0, "seed": 4.0}, "text": {"stamp_text": "REC"}},
+            {"plugin": OLD_VHS, "params": {}},
+            {"plugin": OLD_VHS},
+            {"plugin": VHS_PLUGIN, "params": {"video_noise": 10.0}},
+            {"plugin": "milan.fx.glow", "params": {"noise": 0.5}}
+        ]);
+        upgrade_old_vhs(&mut v);
+        assert_eq!(v[0]["plugin"], json!(VHS_PLUGIN));
+        assert_eq!(
+            v[0]["params"],
+            json!({"color_bleed_horiz": 2.0, "vhs_head_switching": 0.0, "vhs_edge_wave": 5.0, "video_noise": 840.0, "video_chroma_noise": 1638.0, "stamp": 1.0, "seed": 4.0})
+        );
+        assert_eq!((&v[0]["name"], &v[0]["text"]), (&json!("Mine"), &json!({"stamp_text": "REC"})));
+        let defaults =
+            json!({"color_bleed_horiz": 3.0, "vhs_head_switching": 1.0, "vhs_edge_wave": 2.0, "video_noise": 840.0, "video_chroma_noise": 1638.0});
+        assert_eq!((&v[1]["plugin"], &v[1]["params"]), (&json!(VHS_PLUGIN), &defaults), "VHS (Classic) at its defaults");
+        assert_eq!((&v[2]["plugin"], &v[2]["params"]), (&json!(VHS_PLUGIN), &defaults), "no params at all");
+        assert_eq!(v[3]["params"], json!({"video_noise": 10.0}), "the plug-in is left alone");
+        assert_eq!(v[4], json!({"plugin": "milan.fx.glow", "params": {"noise": 0.5}}), "another plug-in is left alone");
+        let once = v.clone();
+        upgrade_old_vhs(&mut v);
+        assert_eq!(v, once, "a second pass changes nothing");
+    }
 }

@@ -164,7 +164,7 @@ fn stamp(f: &mut Frame, lw: usize, text: &str) {
 }
 
 /// A 5 x 7 glyph (rows, the leftmost column the high bit); unknown characters are blank. The font of Milan Pro's own
-/// VHS (Classic) date stamp (`mvfx/looks.rs`, MIT, by the same contributors).
+/// former VHS (Classic) date stamp (it was in `mvfx/looks.rs`, MIT, by the same contributors).
 fn glyph(c: char) -> [u8; 7] {
     const DIGITS: [[u8; 7]; 10] = [
         [14, 17, 19, 21, 25, 17, 14],

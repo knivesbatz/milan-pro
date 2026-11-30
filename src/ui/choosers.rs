@@ -121,6 +121,11 @@ impl Chooser {
         (self.chip, self.plugin, self.preset) = (0, self.plugins.iter().position(|p| p.id == id), None);
     }
 
+    /// The screenshot harness: the FX Packages with package `name` selected (its description in the strip below).
+    pub fn package_for_harness(&mut self, name: &str) {
+        (self.chip, self.pkg_sel) = (PACKAGES, Some(name.to_string()));
+    }
+
     /// R33a: after a plug-in scan, or a plug-in turned on or off, list the plug-ins again (keeping the one selected).
     fn refresh(&mut self) {
         if self.generation == ofx::generation() {

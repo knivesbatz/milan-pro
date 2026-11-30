@@ -166,7 +166,10 @@ fn vhs_plugin_describes_through_the_host() {
     assert_eq!(p.desc.depths, ["OfxBitDepthByte", "OfxBitDepthFloat"]);
     let info = plugins::find(VHS).unwrap();
     assert_eq!((info.name, info.group, info.kind), ("VHS", "Milan", PluginKind::VideoFx));
-    assert!(plugins::catalog(PluginKind::VideoFx).any(|i| i.id == VHS) && plugins::find("milan.fx.vhs").unwrap().name == "VHS (Classic)");
+    // The only VHS: VHS (Classic) is gone, its projects, presets and packages converted to the plug-in.
+    assert!(plugins::find("milan.fx.vhs").is_none());
+    let vhs: Vec<&str> = plugins::catalog(PluginKind::VideoFx).filter(|i| i.name.contains("VHS")).map(|i| i.id).collect();
+    assert_eq!(vhs, [VHS]);
     let names: Vec<&str> = info.presets.iter().map(|p| p.name).collect();
     assert_eq!(names, ["Default", "Camcorder 2003", "Clean Tape", "Worn Tape", "Noisy S-Video", "Clean S-Video", "Rental Tape", "Noisy Composite"]);
     let cam = &info.presets[1];
@@ -282,6 +285,58 @@ fn vhs_plugin_render_matches_preview() {
     drop((wk, wk0));
     close_hosts();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A project saved with VHS (Classic) (`tests/fixtures/vhs-classic-format1.mnle`) runs on the plug-in: its converted
+/// FX evaluate through the plug-in's own parameters (mapped values and keyframes; what was not mapped at the
+/// plug-in's defaults) and render through the host.
+#[test]
+#[ignore]
+fn vhs_plugin_runs_a_vhs_classic_project() {
+    registered();
+    let o = crate::project::Project::open(&repo().join("tests").join("fixtures").join("vhs-classic-format1.mnle")).unwrap();
+    let fx = &o.project.timeline.video_tracks[0].clips[0].fx[0];
+    assert_eq!(fx.plugin, VHS);
+    let info = plugins::find(VHS).unwrap();
+    for k in fx.params.keys() {
+        assert!(info.params.iter().any(|s| s.key == k), "{k} is one of the plug-in's parameters");
+    }
+    let at = |t: f64| plugins::eval(fx, t).expect("evaluates through the plug-in");
+    let e = at(2.0);
+    assert_eq!((e.f("color_bleed_horiz"), e.f("video_noise"), e.f("video_chroma_noise"), e.f("vhs_edge_wave")), (5.0, 2100.0, 4096.0, 3.0));
+    assert!(e.on("vhs_head_switching") && !at(0.0).on("vhs_head_switching") && e.on("stamp"));
+    assert_eq!((e.t("stamp_text"), e.f("seed")), ("JUN 14 2003", 7.0));
+    assert_eq!((e.f("ringing"), e.f("render_height"), e.i("output_vhs_tape_speed")), (1.0, 600.0, 0), "the plug-in's defaults");
+    let src = picture(320, 180);
+    let mut e = e;
+    add_frame_vals(&mut e, &fx.id, restored(fx), 2.0, 180.0, 30.0, 1.0);
+    let mut img = src.clone();
+    crate::vfx::apply(&mut img, &e, 1);
+    assert!(failure(VHS).is_none(), "{:?}", failure(VHS));
+    assert!(img.pixels != src.pixels, "the converted FX changes the picture");
+    close_hosts();
+}
+
+/// With the plug-in, the Camcorder 2003 FX Package is the plug-in's Camcorder 2003 preset and Add Noise, needing
+/// nothing; applied, VHS is on with that preset's values.
+#[test]
+#[ignore]
+fn vhs_plugin_camcorder_package() {
+    use crate::mvfx::packages;
+    registered();
+    let cam = packages::builtins().into_iter().find(|p| p.name == "Camcorder 2003").unwrap();
+    assert!(!cam.desc.contains("needs"), "{}", cam.desc);
+    assert_eq!(packages::summary(&cam), "VHS + Add Noise");
+    let info = plugins::find(VHS).unwrap();
+    let preset = info.presets.iter().find(|p| p.name == "Camcorder 2003").unwrap();
+    assert_eq!(cam.fx[0].plugin, VHS);
+    assert_eq!(cam.fx[0].params, preset.vals.iter().map(|&(k, v)| (k.to_string(), v)).collect());
+    assert_eq!(cam.fx[0].text["stamp_text"], "JUN 14 2003  9:41 PM");
+    let chain = packages::instantiate(&cam);
+    assert!(chain.iter().all(|f| f.enabled));
+    assert_eq!(plugins::eval(&chain[0], 0.0), plugins::eval(&plugins::new_fx(info, Some(preset)), 0.0));
+    assert!(packages::thumb(&cam).pixels != crate::thumbs::sample().pixels);
+    close_hosts();
 }
 
 /// Milliseconds per frame through the host at 1080p and at a quarter-size preview (960 x 540), per preset: the

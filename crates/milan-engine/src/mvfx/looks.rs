@@ -18,7 +18,6 @@ pub const TEMPORAL: &[&str] = &[
     "milan.fx.light_leak",
     "milan.fx.film_burn",
     "milan.fx.glitch",
-    "milan.fx.vhs",
     "milan.fx.webcam",
     "milan.fx.night_vision",
     "milan.fx.tv_simulator",
@@ -39,7 +38,6 @@ pub static KERNELS: &[(&str, Kernel)] = &[
     ("film_burn", k_film_burn),
     ("rgb_split", k_rgb_split),
     ("glitch", k_glitch),
-    ("vhs", k_vhs),
     ("webcam", k_webcam),
     ("night_vision", k_night_vision),
     ("letterbox", k_letterbox),
@@ -180,7 +178,6 @@ pub fn recipe(e: &FxEval, w: usize, h: usize) -> Option<Vec<Step>> {
             m.f[0] = [e.f("amount"), 0.3 * wf, 0.0, 0.0];
             one("glitch", m, vec![])
         }
-        "milan.fx.vhs" => vhs(e, wf, hf),
         "milan.fx.webcam" => {
             let b = (1.0 + (1.0 - e.f("resolution")) * 0.012 * hf).round().max(1.0);
             m.i = [b as i32, (b as i32) * 8, 0, 0];
@@ -359,93 +356,6 @@ pub(crate) fn film_burn_m(m: &mut M, e: &FxEval, wf: f32, hf: f32, t: f32, amoun
     m.f[0] = [amount, 1.0 / cell, z - layer, 0.0];
     m.f[1] = e.c("color");
     m.f[2] = [1.0 / wf, 1.0 / hf, 0.0, 0.0];
-}
-
-fn vhs(e: &FxEval, wf: f32, hf: f32) -> Vec<Step> {
-    let mut m = m0();
-    let base = frame_seed(e, 8);
-    let t = e.f(super::T);
-    let seed = e.f("seed").round() as u32;
-    let tr = e.f("tracking");
-    let yb = ((t * 0.13 + rnd(hash(seed ^ 0x7a))).fract()) * hf * 1.2 - 0.1 * hf;
-    m.f[0] = [((e.f("bleed") * 0.004 * wf).round()).max(1.0), (e.f("bleed") * 0.006 * wf).round(), e.f("scanlines"), e.f("color")];
-    m.f[1] = [tr, yb, tr * 0.08 * hf, e.f("noise")];
-    m.j[0] = base;
-    let s = ((hf / 110.0).round() as i32).max(1);
-    let mut data = Vec::new();
-    let mut cols = 0;
-    if e.on("stamp") {
-        let txt: Vec<char> = e.t("stamp_text").to_uppercase().chars().take(28).collect();
-        cols = (txt.len() * 6) as i32;
-        data = vec![0u32; cols as usize * 7];
-        for (i, ch) in txt.iter().enumerate() {
-            let g = glyph(*ch);
-            for (row, bits) in g.iter().enumerate() {
-                for c in 0..5 {
-                    if bits >> (4 - c) & 1 == 1 {
-                        data[row * cols as usize + i * 6 + c] = 1;
-                    }
-                }
-            }
-        }
-    }
-    m.f[2] = [e.f("jitter") * 0.006 * wf, tr * 0.05 * wf, (0.05 * hf).round(), (hf - 0.07 * hf - 7.0 * s as f32).round()];
-    m.i = [cols, s, ((hf / 288.0).round() as i32).max(1), 0];
-    one("vhs", m, data)
-}
-
-/// A 5 x 7 glyph (rows, the leftmost column the high bit); unknown characters are blank.
-fn glyph(c: char) -> [u8; 7] {
-    const DIGITS: [[u8; 7]; 10] = [
-        [14, 17, 19, 21, 25, 17, 14],
-        [4, 12, 4, 4, 4, 4, 14],
-        [14, 17, 1, 2, 4, 8, 31],
-        [31, 2, 4, 2, 1, 17, 14],
-        [2, 6, 10, 18, 31, 2, 2],
-        [31, 16, 30, 1, 1, 17, 14],
-        [6, 8, 16, 30, 17, 17, 14],
-        [31, 1, 2, 4, 8, 8, 8],
-        [14, 17, 17, 14, 17, 17, 14],
-        [14, 17, 17, 15, 1, 2, 12],
-    ];
-    const LETTERS: [[u8; 7]; 26] = [
-        [14, 17, 17, 31, 17, 17, 17],
-        [30, 17, 17, 30, 17, 17, 30],
-        [14, 17, 16, 16, 16, 17, 14],
-        [28, 18, 17, 17, 17, 18, 28],
-        [31, 16, 16, 30, 16, 16, 31],
-        [31, 16, 16, 30, 16, 16, 16],
-        [14, 17, 16, 23, 17, 17, 15],
-        [17, 17, 17, 31, 17, 17, 17],
-        [14, 4, 4, 4, 4, 4, 14],
-        [7, 2, 2, 2, 2, 18, 12],
-        [17, 18, 20, 24, 20, 18, 17],
-        [16, 16, 16, 16, 16, 16, 31],
-        [17, 27, 21, 21, 17, 17, 17],
-        [17, 17, 25, 21, 19, 17, 17],
-        [14, 17, 17, 17, 17, 17, 14],
-        [30, 17, 17, 30, 16, 16, 16],
-        [14, 17, 17, 17, 21, 18, 13],
-        [30, 17, 17, 30, 20, 18, 17],
-        [15, 16, 16, 14, 1, 1, 30],
-        [31, 4, 4, 4, 4, 4, 4],
-        [17, 17, 17, 17, 17, 17, 14],
-        [17, 17, 17, 17, 17, 10, 4],
-        [17, 17, 17, 21, 21, 21, 10],
-        [17, 17, 10, 4, 10, 17, 17],
-        [17, 17, 17, 10, 4, 4, 4],
-        [31, 1, 2, 4, 8, 16, 31],
-    ];
-    match c {
-        '0'..='9' => DIGITS[c as usize - '0' as usize],
-        'A'..='Z' => LETTERS[c as usize - 'A' as usize],
-        ':' => [0, 12, 12, 0, 12, 12, 0],
-        '.' => [0, 0, 0, 0, 0, 12, 12],
-        '-' => [0, 0, 0, 31, 0, 0, 0],
-        '/' => [0, 1, 2, 4, 8, 16, 0],
-        '>' => [16, 24, 28, 30, 28, 24, 16],
-        _ => [0; 7],
-    }
 }
 
 // ---- kernels (twins in gpu/mvfx_looks.wgsl) ----
@@ -674,50 +584,6 @@ fn k_glitch(m: &M, _: &[u32], x: i32, y: i32, a: Img, _: Img) -> Rgba8 {
         }
     }
     pack(c)
-}
-
-fn k_vhs(m: &M, d: &[u32], x: i32, y: i32, a: Img, _: Img) -> Rgba8 {
-    let base = m.j[0] as u32;
-    let [blur, cs, scan, colr] = m.f[0];
-    let [_, yb, band, noise] = m.f[1];
-    let mut jx = pm::ifloor((rnd(hash3(base, y as u32, 1)) - 0.5) * m.f[2][0] + 0.5);
-    let inb = (y as f32 + 0.5 - yb).abs() < band;
-    if inb {
-        jx += pm::ifloor((rnd(hash3(base, y as u32, 2)) - 0.5) * m.f[2][1] + 0.5);
-    }
-    let sx = x + jx;
-    let p = a.at(sx, y);
-    let l = luma(straight(p));
-    let (bi, ci) = (blur as i32, cs as i32);
-    let mut sum = [0.0f32; 4];
-    for j in 0..4 {
-        let q = a.at(sx - ci - j * bi, y);
-        for (s, v) in sum.iter_mut().zip(q) {
-            *s += v;
-        }
-    }
-    let ch = straight(sum.map(|v| v * 0.25));
-    let cl = luma(ch);
-    let (r, b) = (l + (ch[0] - cl), l + (ch[2] - cl));
-    let g = (l - 0.2126 * r - 0.0722 * b) / 0.7152;
-    let sat = 1.0 - colr * 0.35;
-    let mut o = [mix(l, r, sat) + colr * 0.04, mix(l, g, sat) - colr * 0.02, mix(l, b, sat) + colr * 0.03];
-    let nz = (rnd(hash3(base, x as u32, y as u32 ^ 0x9000_0000)) - 0.5) * noise * 0.25 * if inb { 4.0 } else { 1.0 };
-    o = o.map(|v| v + nz);
-    if (y / m.i[2]) & 1 == 1 {
-        o = o.map(|v| v * (1.0 - scan * 0.35));
-    }
-    let cols = m.i[0];
-    if cols > 0 {
-        let (x0, y0, s) = (m.f[2][2] as i32, m.f[2][3] as i32, m.i[1]);
-        if x >= x0 && y >= y0 {
-            let (mx, my) = ((x - x0) / s, (y - y0) / s);
-            if mx < cols && my < 7 && d[(my * cols + mx) as usize] == 1 {
-                o = [mix(o[0], 1.0, 0.9), mix(o[1], 1.0, 0.9), mix(o[2], 0.85, 0.9)];
-            }
-        }
-    }
-    out(o, p[3])
 }
 
 fn k_webcam(m: &M, _: &[u32], x: i32, y: i32, a: Img, _: Img) -> Rgba8 {

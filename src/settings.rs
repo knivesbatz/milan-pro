@@ -538,7 +538,18 @@ impl Prefs {
         use serde_json::Value;
         match file {
             Ok(s) => {
-                let Value::Object(fields) = serde_json::from_str(&s).ok()? else { return None };
+                let mut v: Value = serde_json::from_str(&s).ok()?;
+                // VHS (Classic) in the default track FX became the VHS plug-in, in the favourites too.
+                crate::engine::plugins::mvfx::upgrade_old_vhs(&mut v);
+                use crate::engine::plugins::mvfx::{OLD_VHS, VHS_PLUGIN};
+                if let Some(ids) = v.get_mut("fx_favorites").and_then(Value::as_array_mut) {
+                    for id in ids.iter_mut().filter(|id| id.as_str() == Some(OLD_VHS)) {
+                        *id = Value::from(VHS_PLUGIN);
+                    }
+                    let mut seen = std::collections::HashSet::new();
+                    ids.retain(|id| seen.insert(id.to_string()));
+                }
+                let Value::Object(fields) = v else { return None };
                 let mut good = serde_json::Map::new();
                 for (k, v) in fields {
                     let mut trial = good.clone();
@@ -1385,6 +1396,18 @@ mod tests {
         let d = serde_json::from_str::<Prefs>(&entry).unwrap();
         assert_eq!(d.layouts.keys().collect::<Vec<_>>(), ["3"]);
         assert_eq!(d.layouts["3"], good);
+    }
+
+    /// VHS (Classic) in the default track FX and the Video FX favourites became the VHS plug-in.
+    #[test]
+    fn vhs_classic_in_prefs_becomes_the_plugin() {
+        use crate::engine::plugins::mvfx::VHS_PLUGIN;
+        let old = r#"{"fx_favorites": ["milan.fx.glow", "milan.fx.vhs", "ofx:org.milanpro.vhs@1"],
+            "default_track_fx": [{"id": "a", "plugin": "milan.fx.vhs", "enabled": true, "params": {"bleed": {"keys": [{"t": 0.0, "v": 0.5, "curve": "Linear"}]}}}]}"#;
+        let p = Prefs::parse(Ok(old.into())).unwrap();
+        assert_eq!(p.fx_favorites, ["milan.fx.glow", VHS_PLUGIN]);
+        let fx = &p.default_track_fx.unwrap()[0];
+        assert_eq!((fx.id.as_str(), fx.plugin.as_str(), fx.params["color_bleed_horiz"].keys[0].v), ("a", VHS_PLUGIN, 3.0));
     }
 
     /// A file that is there but unreadable is None (never defaults to write back); a missing one is the defaults.

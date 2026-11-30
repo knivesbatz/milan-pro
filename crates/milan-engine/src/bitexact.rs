@@ -23,8 +23,10 @@ const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 /// alpha, bilinear and nearest) composed by the CPU compositor.
 const BASE_COMPOSE: u64 = 0x2020_8aa6_da23_06e2;
 /// The base engine's hash of every built-in video FX, transition, generator and compositor at each of its presets on
-/// one picture with alpha (text and credits generators left out: they draw with the system's fonts).
-const BASE_PLUGINS: u64 = 0xb45a_1ba6_a8c5_6961;
+/// one picture with alpha (text and credits generators left out: they draw with the system's fonts). Taken again
+/// without VHS (Classic) when it was removed (it was 0xb45a_1ba6_a8c5_6961 with it); every other plug-in's own hash
+/// was compared before and after and is unchanged.
+const BASE_PLUGINS: u64 = 0x29fc_1b06_03e6_9158;
 
 #[test]
 fn eight_bit_frames_are_bit_identical_to_the_base_engine() {

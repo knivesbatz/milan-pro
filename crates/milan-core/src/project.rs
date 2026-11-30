@@ -10,8 +10,9 @@ pub mod validate;
 pub use pixel::PixelSettings;
 
 /// R42: the project file format this build writes. 0 means a file from before versioning (every file up to Milan Pro
-/// 0.7.0); `migrate` brings older files up, and a newer one opens read-only (`Project::read_only`).
-pub const FORMAT_VERSION: u32 = 1;
+/// 0.7.0); `migrate` brings older files up, and a newer one opens read-only (`Project::read_only`). 2: VHS (Classic)
+/// became the VHS plug-in.
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -3210,6 +3211,56 @@ mod tests {
         std::fs::write(&path, v.to_string()).unwrap();
         let o = Project::open(&path).unwrap();
         assert!((o.project.format_version, o.project.read_only) == (FORMAT_VERSION, false) && o.notes.is_empty(), "{:?}", o.notes);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `tests/fixtures/vhs-classic-format1.mnle`, a format-1 project with VHS (Classic) as a keyframed event FX
+    /// (beside Glow), a bypassed track FX at its defaults and a Video Output FX, opens with the VHS plug-in in each
+    /// place, values mapped, ids, enabled states and keyframes kept; saved and opened again, nothing changes.
+    #[test]
+    fn a_vhs_classic_project_opens_with_the_vhs_plugin() {
+        use crate::plugins::mvfx::VHS_PLUGIN;
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/vhs-classic-format1.mnle");
+        let o = Project::open(&fixture).unwrap();
+        assert!(!o.project.read_only);
+        let tl = &o.project.timeline;
+        let event = &tl.video_tracks[0].clips[0].fx;
+        assert_eq!(
+            event.iter().map(|f| (f.id.as_str(), f.plugin.as_str(), f.enabled)).collect::<Vec<_>>(),
+            [("event-vhs", VHS_PLUGIN, true), ("event-glow", "milan.fx.glow", true)]
+        );
+        let at = |fx: &Fx, k: &str, t: f64| fx.params.get(k).unwrap_or_else(|| panic!("{k}")).at(t);
+        let vhs = &event[0];
+        assert_eq!(at(vhs, "color_bleed_horiz", 0.0), 5.0, "Chroma bleed 0.8");
+        assert_eq!((at(vhs, "video_noise", 0.0), at(vhs, "video_noise", 2.0)), (420.0, 2100.0), "Noise 0.1 to 0.5");
+        assert_eq!((at(vhs, "video_chroma_noise", 0.0), at(vhs, "video_chroma_noise", 2.0)), (819.0, 4096.0));
+        assert_eq!((at(vhs, "vhs_head_switching", 0.0), at(vhs, "vhs_head_switching", 1.5)), (0.0, 1.0), "Tracking noise keyframes");
+        assert_eq!(vhs.params["vhs_head_switching"].keys[1].curve, Curve::Hold);
+        assert_eq!(vhs.params["video_noise"].keys.iter().map(|k| (k.t, k.curve)).collect::<Vec<_>>(), [(0.0, Curve::Linear), (2.0, Curve::Smooth)]);
+        assert_eq!((at(vhs, "vhs_edge_wave", 0.0), at(vhs, "stamp", 0.0), at(vhs, "seed", 0.0)), (3.0, 1.0, 7.0));
+        assert!(!vhs.params.contains_key("scanlines") && !vhs.params.contains_key("color") && !vhs.params.contains_key("bleed"));
+        assert_eq!(vhs.text["stamp_text"], "JUN 14 2003");
+        assert_eq!(at(&event[1], "intensity", 0.0), 0.5, "another FX is left alone");
+        let track = &tl.video_tracks[0].fx[0];
+        assert_eq!((track.id.as_str(), track.plugin.as_str(), track.enabled), ("track-vhs", VHS_PLUGIN, false));
+        let olds = ["color_bleed_horiz", "vhs_head_switching", "vhs_edge_wave", "video_noise", "video_chroma_noise"];
+        assert_eq!(olds.map(|k| at(track, k, 0.0)), [3.0, 1.0, 2.0, 840.0, 1638.0], "VHS (Classic) at its defaults");
+        let out = &tl.master.video_fx[0];
+        assert_eq!((out.id.as_str(), out.plugin.as_str(), out.enabled), ("output-vhs", VHS_PLUGIN, true));
+        assert_eq!((at(out, "video_noise", 0.0), at(out, "video_chroma_noise", 0.0)), (0.0, 0.0));
+        // Saved (as this build's format) and opened again: the same FX; the file names VHS (Classic) nowhere.
+        let dir = std::env::temp_dir().join("milan-agent").join("vhs-classic").join(std::process::id().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Old VHS.mnle");
+        let mut p = o.project;
+        p.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("milan.fx.vhs"));
+        let again = Project::open(&path).unwrap().project;
+        assert_eq!(again.format_version, FORMAT_VERSION);
+        assert_eq!(again.timeline.video_tracks[0].clips[0].fx, p.timeline.video_tracks[0].clips[0].fx);
+        assert_eq!(again.timeline.video_tracks[0].fx, p.timeline.video_tracks[0].fx);
+        assert_eq!(again.timeline.master.video_fx, p.timeline.master.video_fx);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
