@@ -76,11 +76,11 @@ jobs:
   # - audio devices: live_device_plays_silence, live_capture_writes_a_readable_wav;
   # - live network: live_github_release;
   # - a VEGAS installation: vegas15_compat_report, dmo_probe_runs_in_the_host (VEGAS's DirectX audio plug-ins);
-  # - third-party plug-ins the runner does not have (ntsc-rs, the `after-effects` crate's examples):
-  #   open_source_plugins_describe, ntsc_rs_aex_matches_ntsc_rs_ofx, crate_examples_checkout_and_supervisor_render;
+  # - third-party plug-ins the runner does not have (ntsc-rs, the `after-effects` crate's examples, MILAN_AEX_TEST_DIR):
+  #   open_source_plugins_describe, ntsc_rs_aex_matches_ntsc_rs_ofx, crate_examples_checkout_and_supervisor_render,
+  #   pipl_of_open_source_plugins_parses;
   # - benchmarks (tools/bench.ps1, timing on a shared runner means nothing): bench_*, hw_capability_table,
   #   seeks_are_frame_exact_on_long_gop, scrub_drag_follows_the_cursor, reverse_playback_shows_every_frame.
-  # Tests that read other optional folders (MILAN_AEX_TEST_DIR for the PiPL parse, ...) skip themselves without them.
   ignored:
     runs-on: windows-latest
     steps:
@@ -112,7 +112,7 @@ jobs:
           --skip live_github_release
           --skip vegas15_compat_report --skip dmo_probe_runs_in_the_host
           --skip open_source_plugins_describe --skip ntsc_rs_aex_matches_ntsc_rs_ofx
-          --skip crate_examples_checkout_and_supervisor_render
+          --skip crate_examples_checkout_and_supervisor_render --skip pipl_of_open_source_plugins_parses
           --skip bench_ --skip hw_capability_table --skip seeks_are_frame_exact_on_long_gop
           --skip scrub_drag_follows_the_cursor --skip reverse_playback_shows_every_frame
 
