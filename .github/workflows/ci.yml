@@ -1,20 +1,167 @@
 name: CI
 
+# R51: the quality gates. Every push to main and every pull request runs formatting, clippy, the build and the unit
+# tests, the FFmpeg-backed ignored tests, cargo-deny and the MSRV build; a weekly run also measures performance.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Mondays 04:00 UTC: tools/bench.ps1 (the `bench` job; the other jobs run too).
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  build:
+  fmt:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+      # The gate itself: a file that is not formatted (tests/fixtures/unformatted.rs.txt, kept out of every crate) must
+      # fail `rustfmt --check` under the repository's rustfmt.toml.
+      - name: An unformatted file fails the check
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'fmt-gate'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item rustfmt.toml $dir
+          Copy-Item tests\fixtures\unformatted.rs.txt (Join-Path $dir 'unformatted.rs')
+          rustfmt --check --edition 2024 (Join-Path $dir 'unformatted.rs')
+          if ($LASTEXITCODE -eq 0) { throw 'rustfmt --check accepted an unformatted file' }
+          Write-Host 'rustfmt --check rejected the unformatted file, as it should'
+          exit 0
+
+  clippy:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The OpenGL painter build (R21a) stays warning-free too.
+      - run: cargo clippy --workspace --all-targets --no-default-features --features glow -- -D warnings
+
+  test:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
-      - run: cargo test
+      - run: cargo build --release --no-default-features --features glow
+      # The glow build replaced milan-pro.exe in target\release: the default one again, for the artifact.
+      - run: cargo build --release
+      - run: cargo test --workspace --release
       - uses: actions/upload-artifact@v4
         with:
           name: milan-pro-windows
-          path: target/release/milan-pro.exe
+          path: |
+            target/release/milan-pro.exe
+            target/release/milan-plugin-host.exe
+
+  # The ignored tests that need FFmpeg (and the built executables and test plug-ins) but no hardware: the runner has
+  # no GPU, no audio device and no VEGAS, and its timing is not a benchmark's. Skipped by name (`--skip` matches
+  # substrings):
+  # - GPU (the app's window paints through wgpu; the compositor parity needs Vulkan): gpu_parity_histogram,
+  #   the_host_can_make_a_vulkan_device, crash_recovery_e2e, harness_fits_at_every_scale,
+  #   paused_preview_paints_no_extra_frames, editor_opens_off_screen_and_closes_with_the_host (a VST3 editor window);
+  # - audio devices: live_device_plays_silence, live_capture_writes_a_readable_wav;
+  # - live network: live_github_release;
+  # - a VEGAS installation: vegas15_compat_report, dmo_probe_runs_in_the_host (VEGAS's DirectX audio plug-ins);
+  # - third-party plug-ins the runner does not have (ntsc-rs, the `after-effects` crate's examples):
+  #   open_source_plugins_describe, ntsc_rs_aex_matches_ntsc_rs_ofx, crate_examples_checkout_and_supervisor_render;
+  # - benchmarks (tools/bench.ps1, timing on a shared runner means nothing): bench_*, hw_capability_table,
+  #   seeks_are_frame_exact_on_long_gop, scrub_drag_follows_the_cursor, reverse_playback_shows_every_frame.
+  # Tests that read other optional folders (MILAN_AEX_TEST_DIR for the PiPL parse, ...) skip themselves without them.
+  ignored:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: ./installer/fetch-ffmpeg.ps1
+        shell: pwsh
+      - name: FFmpeg on PATH
+        shell: pwsh
+        run: (Resolve-Path installer\ffmpeg).Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # The executables the tests start (the plug-in host, the app), and the test plug-ins' dependencies: the tests
+      # build tools/*-test-plugin with --offline.
+      - run: cargo build --release
+      - name: Fetch the test plug-ins' dependencies
+        shell: pwsh
+        run: |
+          foreach ($t in 'ofx-test-plugin', 'aex-test-plugin', 'vst3-test-plugin', 'clap-test-plugin') {
+            cargo fetch --manifest-path "tools\$t\Cargo.toml"
+            if ($LASTEXITCODE) { throw "cargo fetch $t failed" }
+          }
+      - name: Ignored tests (FFmpeg only)
+        run: >-
+          cargo test --workspace --release -- --ignored --test-threads=1
+          --skip gpu_parity_histogram --skip the_host_can_make_a_vulkan_device --skip crash_recovery_e2e
+          --skip harness_fits_at_every_scale --skip paused_preview_paints_no_extra_frames
+          --skip editor_opens_off_screen_and_closes_with_the_host
+          --skip live_device_plays_silence --skip live_capture_writes_a_readable_wav
+          --skip live_github_release
+          --skip vegas15_compat_report --skip dmo_probe_runs_in_the_host
+          --skip open_source_plugins_describe --skip ntsc_rs_aex_matches_ntsc_rs_ofx
+          --skip crate_examples_checkout_and_supervisor_render
+          --skip bench_ --skip hw_capability_table --skip seeks_are_frame_exact_on_long_gop
+          --skip scrub_drag_follows_the_cursor --skip reverse_playback_shows_every_frame
+
+  deny:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # A pinned cargo-deny (prebuilt, checksum-verified by the action).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.18.3
+      - run: cargo deny check licenses advisories bans
+
+  # The oldest Rust Milan Pro supports (`rust-version` in Cargo.toml, README, DEVELOPING.md). Cargo.lock follows the
+  # newest crates, some of which need a newer Rust; this job resolves the dependencies again for 1.85 (resolver 3
+  # prefers versions whose rust-version fits) and builds the workspace with them.
+  msrv:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - run: cargo generate-lockfile
+      - run: cargo build --workspace
+
+  # Weekly: tools/bench.ps1 writes docs/PERFORMANCE.md; the run keeps it as an artifact (it is not committed).
+  bench:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: ./installer/fetch-ffmpeg.ps1
+        shell: pwsh
+      - name: FFmpeg on PATH
+        shell: pwsh
+        run: (Resolve-Path installer\ffmpeg).Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: cargo build --release
+      - name: Fetch the test plug-ins' dependencies
+        shell: pwsh
+        run: |
+          foreach ($t in 'ofx-test-plugin', 'vst3-test-plugin') {
+            cargo fetch --manifest-path "tools\$t\Cargo.toml"
+            if ($LASTEXITCODE) { throw "cargo fetch $t failed" }
+          }
+      - run: powershell -ExecutionPolicy Bypass -File tools\bench.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance
+          path: docs/PERFORMANCE.md

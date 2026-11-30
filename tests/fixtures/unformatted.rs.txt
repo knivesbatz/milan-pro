@@ -1,0 +1,8 @@
+// R51: deliberately not formatted. CI copies this file into a temporary folder as a .rs file with the repository's
+// rustfmt.toml and requires `rustfmt --check` to reject it (.github/workflows/ci.yml, job `fmt`). It is not part of
+// any crate, so `cargo fmt` leaves it alone.
+fn   badly_spaced( a:i32,b :i32)->i32{
+let sum=a+b;
+    if sum>10{return sum}else{
+        return    0 }
+}
