@@ -60,7 +60,7 @@ pub use overlays::{OverlaysView, draw_overlays, draw_overlays_toolbar, overlay_d
 pub use menus::{MenuAction, add_marker, draw_menu_bar, pick_media};
 pub use pancrop::PanCropWin;
 pub use plugin_manager::{PluginManager, plugin_manager, plugin_manager_toolbar};
-pub use preview::{PreviewView, draw_external, draw_preview, draw_preview_toolbar};
+pub use preview::{MediaShown, PreviewView, draw_external, draw_preview, draw_preview_toolbar};
 pub use properties::draw_properties;
 pub use scopes::{ScopePrefs, ScopeView, Scopes, draw_scopes, scopes_toolbar};
 pub use status::draw_status_bar;
@@ -95,6 +95,16 @@ pub enum WinAction {
     DetectScenes(Vec<String>, crate::engine::analysis::Follow),
     /// 14.14: Project Media › Measure Loudness: measure these media (ids) again.
     MeasureLoudness(Vec<String>),
+    /// R57: Project Media's Start Preview (or an Auto Preview click): play this media (pool index) on the preview bus;
+    /// the Explorer's: this file.
+    Preview(usize),
+    PreviewFile(PathBuf),
+    /// R57: Open in Trimmer as this item of the file (a subclip as itself); Open Parent Media in Trimmer of media (id).
+    OpenTrimmerItem(PathBuf, String),
+    OpenParent(String),
+    /// R57: Project Media › Refresh and Tempo Detection of these media (ids).
+    Refresh(Vec<String>),
+    DetectTempo(Vec<String>),
 }
 
 /// A Pan/Crop (event id), Track Motion (track id) or FX window asked for by a timeline button, a drop or a menu; the

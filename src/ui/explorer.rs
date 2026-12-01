@@ -1,11 +1,14 @@
 //! Explorer window (§5.5): a real file-system browser. Toolbar with back / forward / up and an address field,
 //! folder tree (drives and folders, expanded lazily) beside the folder's subfolders and media files.
 //! Double-click a media file to import it and open it in the Trimmer; drag it onto the timeline to add it.
+//! R57: Add to Favorites (folders listed at the top of the tree, kept in the preferences); Start Preview, Stop Preview
+//! and Auto Preview play the selected file on the preview bus (`WinAction::PreviewFile`).
 use eframe::egui::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use super::icons::{Icon, paint_icon};
-use super::menus::NotPlanned;
+use super::keymap::Command;
+use super::menus;
 use super::toolbar::{arrow_menu, split_button, tool_button};
 use super::widgets::{self, ROW_H};
 use super::{MediaDrag, WinAction, theme};
@@ -31,6 +34,8 @@ pub struct Explorer {
     details: bool,
     /// Drive roots, probed at start and on Refresh (a disconnected drive can be slow to probe).
     drives: Vec<PathBuf>,
+    /// R57: Favorites (the app keeps them in the preferences).
+    pub favorites: Vec<PathBuf>,
 }
 
 impl Default for Explorer {
@@ -48,6 +53,7 @@ impl Default for Explorer {
             selected: None,
             details: false,
             drives: drives(),
+            favorites: Vec::new(),
         };
         e.set_dir(start);
         e
@@ -121,7 +127,7 @@ impl Explorer {
     }
 }
 
-pub fn draw_explorer_toolbar(ui: &mut Ui, ex: &mut Explorer) {
+pub fn draw_explorer_toolbar(ui: &mut Ui, ex: &mut Explorer, actions: &mut Vec<WinAction>) {
     if tool_button(ui, Icon::Back, "Back", !ex.back.is_empty(), false).clicked() {
         if let Some(d) = ex.back.pop() {
             ex.fwd.push(ex.dir.clone());
@@ -168,11 +174,23 @@ pub fn draw_explorer_toolbar(ui: &mut Ui, ex: &mut Explorer) {
         ex.refresh();
     }
     tool_button(ui, Icon::Delete, "Delete (disabled: Milan Pro never deletes your files)", false, false);
-    let r57 = NotPlanned("R57");
-    tool_button(ui, Icon::Favorite, &r57.tip("Add to Favorites"), false, false);
-    tool_button(ui, Icon::Play, &r57.tip("Start Preview"), false, false);
-    tool_button(ui, Icon::Stop, &r57.tip("Stop Preview"), false, false);
-    tool_button(ui, Icon::AutoPreview, &r57.tip("Auto Preview"), false, true);
+    // R57: the folder shown joins the Favorites at the top of the tree.
+    let fav = ex.dir.clone().filter(|d| !ex.favorites.contains(d));
+    if tool_button(ui, Icon::Favorite, "Add to Favorites", fav.is_some(), false).clicked() {
+        ex.favorites.extend(fav);
+    }
+    // R57: the selected file plays on the preview bus.
+    let file = ex.selected.clone().filter(|p| p.is_file());
+    if tool_button(ui, Icon::Play, "Start Preview", file.is_some(), false).clicked() {
+        actions.extend(file.map(WinAction::PreviewFile));
+    }
+    let st = menus::state(ui.ctx());
+    if tool_button(ui, Icon::Stop, "Stop Preview", st.previewing, false).clicked() {
+        menus::send(ui.ctx(), Command::StopPreview);
+    }
+    if tool_button(ui, Icon::AutoPreview, "Auto Preview", true, st.auto_preview[1]).clicked() {
+        menus::send(ui.ctx(), Command::AutoPreview(true));
+    }
     let (m, a) = split_button(ui, Icon::Views, "Views", true, false);
     let mut pick = |ui: &mut Ui| {
         if ui.radio(!ex.details, "List").clicked() {
@@ -193,7 +211,25 @@ pub fn draw_explorer(ui: &mut Ui, ex: &mut Explorer, actions: &mut Vec<WinAction
     let (left, right) = widgets::pane_split(ui, area, &mut tree_w, "explorer_tree");
     ex.tree_w = tree_w;
     let mut nav = None;
+    let mut unfavorite = None;
     widgets::scroll_pane(ui, left, "explorer_tree", |ui| {
+        // R57: Favorites first; a right-click takes one off.
+        if !ex.favorites.is_empty() {
+            widgets::tree_row(ui, 0, Some(true), Some(Icon::Favorite), "Favorites", false);
+            for f in ex.favorites.clone() {
+                let (r, _) = widgets::tree_row(ui, 1, None, Some(Icon::Folder), &display_name(&f), ex.dir.as_ref() == Some(&f));
+                let r = r.on_hover_text(f.display().to_string());
+                if r.clicked() {
+                    nav = Some(Some(f.clone()));
+                }
+                super::menus::context(&r, |ui| {
+                    if ui.button("Remove from Favorites").clicked() {
+                        unfavorite = Some(f.clone());
+                        ui.close_menu();
+                    }
+                });
+            }
+        }
         let (r, _) = widgets::tree_row(ui, 0, Some(true), Some(Icon::ExternalMonitor), "Computer", ex.dir.is_none());
         if r.clicked() {
             nav = Some(None);
@@ -204,6 +240,9 @@ pub fn draw_explorer(ui: &mut Ui, ex: &mut Explorer, actions: &mut Vec<WinAction
     });
     if let Some(d) = nav {
         ex.go(d);
+    }
+    if let Some(f) = unfavorite {
+        ex.favorites.retain(|x| *x != f);
     }
 
     let mut open_dir = None;
@@ -245,6 +284,10 @@ pub fn draw_explorer(ui: &mut Ui, ex: &mut Explorer, actions: &mut Vec<WinAction
             }
             if r.clicked() {
                 ex.selected = Some(path.clone());
+                // R57: Auto Preview plays a file as it is clicked.
+                if !is_dir && menus::state(ui.ctx()).auto_preview[1] {
+                    actions.push(WinAction::PreviewFile(path.clone()));
+                }
             }
             if is_dir {
                 if r.double_clicked() {

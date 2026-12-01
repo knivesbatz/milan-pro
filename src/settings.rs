@@ -166,6 +166,15 @@ pub struct Prefs {
     /// Default).
     pub slip_all_takes: bool,
     pub time_display_colors: [Option<[u8; 3]>; 2],
+    /// R57: Auto Preview of Project Media (off) and of the Explorer (on, as VEGAS ships them): a click on a file plays
+    /// it on the preview bus; View › Mixer Preview Fader (off) and the preview fader's level (linear, 0 dB); the
+    /// Explorer's Favorites; the Trimmer's Show Video in Preview and Loop Playback (both off).
+    pub auto_preview: [bool; 2],
+    pub preview_fader: bool,
+    pub preview_gain: f32,
+    pub explorer_favorites: Vec<PathBuf>,
+    pub trimmer_video: bool,
+    pub trimmer_loop: bool,
     /// R31: the OFX plug-in folders the user added and the plug-ins turned off in the Plug-In Manager.
     pub ofx: crate::engine::ofx::OfxPrefs,
     /// Overlay packs: Preferences › General › the library folder (None = Documents\Milan Pro\Overlay Packs), and the
@@ -447,6 +456,12 @@ impl Default for Prefs {
             event_length: false,
             slip_all_takes: false,
             time_display_colors: [None, None],
+            auto_preview: [false, true],
+            preview_fader: false,
+            preview_gain: 1.0,
+            explorer_favorites: Vec::new(),
+            trimmer_video: false,
+            trimmer_loop: false,
             ofx: Default::default(),
             overlay_library: None,
             overlays_placed: false,
@@ -1168,6 +1183,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&r).unwrap()).unwrap(), r);
+        // R57: Auto Preview on in the Explorer only, the preview fader hidden at 0 dB, no favourites, the Trimmer's
+        // toggles off.
+        assert!(d.auto_preview == [false, true] && !d.preview_fader && d.preview_gain == 1.0 && d.explorer_favorites.is_empty());
+        assert!(!d.trimmer_video && !d.trimmer_loop);
         // R58: Slip All Takes off (VEGAS) and the time display in the look's colours; saved ones read back.
         assert!(!d.slip_all_takes && d.time_display_colors == [None, None]);
         let s = Prefs { slip_all_takes: true, time_display_colors: [Some([1, 2, 3]), None], ..Default::default() };
@@ -1341,6 +1360,12 @@ mod tests {
             event_length: true,
             slip_all_takes: true,
             time_display_colors: [Some([255, 128, 0]), Some([0, 0, 64])],
+            auto_preview: [true, false],
+            preview_fader: true,
+            preview_gain: 0.5,
+            explorer_favorites: vec![r"D:\Footage".into()],
+            trimmer_video: true,
+            trimmer_loop: true,
             ofx: crate::engine::ofx::OfxPrefs { folders: vec![r"D:\OFX".into()], ..Default::default() },
             overlay_library: Some(r"D:\Overlays".into()),
             overlays_placed: true,

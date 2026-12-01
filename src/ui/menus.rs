@@ -190,6 +190,16 @@ pub struct CmdState {
     /// R58: Options › Slip All Takes; the time display's Text Color and Background Color (None: Default).
     pub slip_all_takes: bool,
     pub time_colors: [Option<[u8; 3]>; 2],
+    /// R57: the focus video event's media takes Media FX; the focus event's media is a subclip (Open Parent Media in
+    /// Trimmer); it has sound Beat Detection can read; View › Mixer Preview Fader; a preview plays; Auto Preview of
+    /// Project Media and of the Explorer; the master's Solo.
+    pub media_fx: bool,
+    pub parent_media: bool,
+    pub sound_clip: bool,
+    pub preview_fader: bool,
+    pub previewing: bool,
+    pub auto_preview: [bool; 2],
+    pub master_solo: bool,
 }
 
 impl CmdState {
@@ -364,6 +374,12 @@ impl CmdState {
             RedEyeReduction => self.video_clip,
             ApplyNrtFx => self.audio_clip,
             SlipAllTakes | TimeDisplayColor(..) => true,
+            // R57.
+            MediaFx => self.media_fx,
+            OpenParentInTrimmer => self.parent_media,
+            BeatDetection => self.sound_clip,
+            StopPreview => self.previewing,
+            ImportBwf | PreviewFader | AutoPreview(_) | MasterSolo => true,
             ExportSubtitles => self.subtitle_tracks,
             Window(_) | ShowWindow(_) => true,
             _ => false,
@@ -430,6 +446,9 @@ impl CmdState {
             Metronome => self.metronome,
             SlipAllTakes => self.slip_all_takes,
             TimeDisplayColor(text, c) => self.time_colors[!text as usize] == c,
+            PreviewFader => self.preview_fader,
+            AutoPreview(explorer) => self.auto_preview[explorer as usize],
+            MasterSolo => self.master_solo,
             Multicam => self.multicam,
             MulticamAudio => self.multicam_audio,
             MulticamFullFrame => self.multicam_full,
@@ -744,7 +763,7 @@ const IMPORT: &[M] = &[
     C("Final Cut Pro &X (*.fcpxml)...", ImportFcpxml),
     C("&EDL Text File (*.txt, *.edl)...", ImportEdl),
     C("&OpenTimelineIO (*.otio)...", ImportOtio),
-    X("&Broadcast Wave Format...", NotPlanned("R57")),
+    C("&Broadcast Wave Format...", ImportBwf),
     X("&Closed Captioning...", CAPTIONS),
 ];
 
@@ -1024,8 +1043,8 @@ pub const VIEW: &[M] = &[
     // R47: Milan Pro's own row (VEGAS has no palette).
     C("Command &Palette...", CommandPalette),
     S,
-    // The preview bus it shows plays the Explorer's previews (R57); Milan Pro has none yet.
-    K("Mixer Previe&w Fader", false, NotPlanned("R57")),
+    // R57: the preview bus's strip in the Mixing Console (Project Media's, the Explorer's and the Trimmer's previews).
+    C("Mixer Previe&w Fader", PreviewFader),
     S,
     C("Audio Bus Tra&cks", BusTracks),
     C("Vide&o Bus Track", VideoBusTrack),
@@ -1138,7 +1157,7 @@ pub const TOOLS: &[M] = &[
     Sub(
         "&Video",
         &[
-            X("&Media FX...", NotPlanned("R57")),
+            C("&Media FX...", MediaFx),
             S,
             C("Video Event &Pan/Crop...", EventPanCrop),
             C("Video Event &FX...", VideoEventFx),
@@ -2256,6 +2275,11 @@ mod tests {
             named_regions: true,
             recent: vec!["p.mnle".into(); 10],
             layouts: std::array::from_fn(|_| Some("L".into())),
+            // R57.
+            media_fx: true,
+            parent_media: true,
+            sound_clip: true,
+            previewing: true,
             ..Default::default()
         };
         let mut cmds: Vec<Command> = keymap::TABLE.iter().map(|r| r.0).collect();
@@ -2273,6 +2297,12 @@ mod tests {
         // R58 built Slip All Takes and the rest of the event long tail: nothing waits on it any more.
         assert!(!rows.iter().any(|(l, w)| l == "Slip All Takes" || *w == NotPlanned("R58")), "{rows:?}");
         assert!(rows.iter().any(|(_, w)| *w == NotPlanned("R59")), "{rows:?}");
+        // R57 built the media long tail (Media FX, the preview bus, Broadcast Wave import...): no menu greys any of it.
+        let mut all = Vec::new();
+        for items in MENUS.iter().chain(crate::ui::timeline::CONTEXT_MENUS).map(|m| m.1).chain(crate::ui::media_panel::ITEM_MENUS.iter().copied()) {
+            greyed(items, &mut all);
+        }
+        assert!(!all.iter().any(|(_, w)| *w == NotPlanned("R57")) && all.iter().any(|(_, w)| *w == NotPlanned("R59")), "{all:?}");
         // R18a built the Metronome and the other commands it named: nothing waits on it any more.
         assert!(!rows.iter().any(|(l, w)| l == "Metronome" || *w == Later("R18a")), "{rows:?}");
         // R1 built snapping, the grid and the ruler formats: nothing in the menus waits on it any more.
@@ -2314,8 +2344,9 @@ mod tests {
                 }
             }
         }
-        // R49 settled about ten Later("R49") rows, 14.14 five NotPlanned("R57") ones, R58 its 23 NotPlanned("R58") ones.
-        assert!(found > 90, "{found}");
+        // R49 settled about ten Later("R49") rows, 14.14 five NotPlanned("R57") ones, R58 its 23 NotPlanned("R58") ones,
+        // R57 the rest of its own (about 25).
+        assert!(found > 65, "{found}");
     }
 
     /// R15: menus show the user's keys, and Customize Keyboard names commands by menu path.

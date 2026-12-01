@@ -4,6 +4,10 @@
 //!
 //! R45a: the shown items are evaluated once per change (history generation, pool size, node, search) and the views
 //! draw only the rows on screen, so a library of 10,000 items scrolls like a small one.
+//!
+//! R57: Start Preview, Stop Preview and Auto Preview play media on the preview bus (the app runs it,
+//! `WinAction::Preview`); Media FX...; the item menu's Open Parent Media in Trimmer, Add at Project Frame Rate, Select
+//! Timeline Events, Match Project Video Settings, Rename, Refresh, Rotate 90°, Auto-Size Columns and Tempo Detection.
 use std::collections::HashSet;
 use eframe::egui::*;
 use crate::decode::Thumbs;
@@ -15,6 +19,7 @@ use crate::project::*;
 use super::dock::Panel;
 use super::icons::{Icon, paint_icon};
 use super::menus::{self, Fixed, M::*, NotPlanned, pick_media};
+use super::keymap::Command;
 use super::toolbar::{arrow_menu, inert_button, split_button, tool_button};
 use super::widgets::{self, ROW_H};
 use super::{MediaDrag, WinAction, theme};
@@ -76,6 +81,9 @@ pub struct MediaView {
     show_tags: bool,
     /// The details view's columns shown (`DETAIL_COLS`; item menu › View; 14.14's loudness columns start hidden).
     cols: [bool; DETAIL_COLS.len()],
+    /// R57: the details view's column widths (Auto-Size Columns fits them to their text), and a fit asked for.
+    widths: [f32; DETAIL_COLS.len()],
+    fit: bool,
     cache: Option<Cache>,
     dlg: Option<Dlg>,
 }
@@ -97,6 +105,8 @@ impl Default for MediaView {
             anchor: None,
             show_tags: false,
             cols: DETAIL_COLS.map(|c| !LOUDNESS_COLS.contains(&c.0)),
+            widths: DETAIL_COLS.map(|c| c.1),
+            fit: false,
             cache: None,
             dlg: None,
         }
@@ -361,17 +371,27 @@ pub fn draw_media_toolbar(
         sel_clips.clear();
         properties(ui.ctx(), selected.and_then(|i| project.media_pool.get(i)), actions);
     }
-    tool_button(ui, Icon::TrackFx, &NotPlanned("R57").tip("Media FX"), false, false);
-    // Start Preview opens the selected (else first) media in the Trimmer, where it can be played.
-    let target = selected.and_then(|i| project.media_pool.get(i)).or(project.media_pool.first());
-    if tool_button(ui, Icon::Play, "Start Preview (opens in the Trimmer)", target.is_some(), false).clicked() {
-        if let Some(m) = target {
-            actions.push(WinAction::OpenTrimmer(m.path.clone()));
+    // R57: the selected media's Media FX (lit when it has some).
+    let fx_media = selected.and_then(|i| project.media_pool.get(i)).filter(|m| edit::media_fx_ok(m));
+    if tool_button(ui, Icon::TrackFx, "Media FX", fx_media.is_some(), fx_media.is_some_and(|m| !m.fx.is_empty())).clicked() {
+        if let Some(m) = fx_media {
+            super::open_tool(ui.ctx(), super::ToolWin::Fx(edit::FxTarget::MediaFx(m.id.clone())));
         }
     }
-    // Previews play in the Trimmer, which has its own Stop.
-    tool_button(ui, Icon::Stop, &NotPlanned("R57").tip("Stop Preview"), false, false);
-    inert_button(ui, Icon::AutoPreview, &NotPlanned("R57").tip("Auto Preview"), true);
+    // R57: Start Preview plays the selected (else first) media on the preview bus, its picture in the Video Preview.
+    let target = selected.filter(|&i| i < project.media_pool.len()).or((!project.media_pool.is_empty()).then_some(0));
+    if tool_button(ui, Icon::Play, "Start Preview", target.is_some(), false).clicked() {
+        if let Some(i) = target {
+            actions.push(WinAction::Preview(i));
+        }
+    }
+    let st = menus::state(ui.ctx());
+    if tool_button(ui, Icon::Stop, "Stop Preview", st.previewing, false).clicked() {
+        menus::send(ui.ctx(), Command::StopPreview);
+    }
+    if tool_button(ui, Icon::AutoPreview, "Auto Preview", true, st.auto_preview[0]).clicked() {
+        menus::send(ui.ctx(), Command::AutoPreview(false));
+    }
     let (m, a) = split_button(ui, Icon::Views, "Views", true, false);
     let mut pick = |ui: &mut Ui| {
         for mode in [Mode::List, Mode::Details, Mode::Thumbnails] {
@@ -433,9 +453,12 @@ pub fn draw_media_browser(
         // The list background (below and between the items): VEGAS's view menu. Registered first, so the items
         // above it take their own clicks.
         let rest = ui.interact(ui.clip_rect(), ui.id().with("media_bg"), Sense::click());
+        if std::mem::take(&mut view.fit) {
+            view.widths = fit_columns(ui, project, &items, view.widths);
+        }
         let resps = match view.mode {
             Mode::Thumbnails => thumbnails(ui, project, &items, &view.sel, thumbs, view.show_tags),
-            Mode::Details => details(ui, project, &items, &view.sel, &view.cols),
+            Mode::Details => details(ui, project, &items, &view.sel, &view.cols, &view.widths),
             Mode::List => list(ui, project, &items, &view.sel),
         };
         let in_bin = view.current_bin(project).is_some();
@@ -447,7 +470,24 @@ pub fn draw_media_browser(
             let details = (view.mode == Mode::Details).then_some(view.cols);
             let audio = crate::engine::analysis::wants_loudness(&project.media_pool[i]);
             let scenes = crate::engine::analysis::wants_scenes(&project.media_pool[i]);
-            let caps = Caps { selected: view.sel.contains(&i), video, nested, in_bin, file, generated, details, audio, scenes };
+            let m = &project.media_pool[i];
+            let (subclip, rotate, sized) = (m.subclip.is_some(), edit::can_rotate(m), m.width.is_some_and(|w| w > 0));
+            let moving = m.media_type == MediaType::Video && m.frame_rate.is_some_and(|f| f > 0.0);
+            let caps = Caps {
+                selected: view.sel.contains(&i),
+                video,
+                nested,
+                in_bin,
+                file,
+                generated,
+                details,
+                audio,
+                scenes,
+                subclip,
+                rotate,
+                sized,
+                moving,
+            };
             item_interaction(ui, &r, i, caps, &timecode, &mut cmd);
             // The payload is every selected item when the grabbed one is selected, so they are added across time.
             if r.drag_started() {
@@ -509,11 +549,56 @@ pub fn draw_media_browser(
             click(view, &items, *selected, i, m.command, m.shift);
             *selected = view.sel.last().copied();
             sel_clips.clear(); // so Properties shows the media
+            // R57: Auto Preview plays a file clicked alone.
+            if menus::state(ui.ctx()).auto_preview[0] && !m.command && !m.shift && *selected == Some(i) {
+                actions.push(WinAction::Preview(i));
+            }
         }
         Some((i, ItemCmd::Trim)) => {
             (*selected, view.sel) = (Some(i), vec![i]);
-            actions.push(WinAction::OpenTrimmer(project.media_pool[i].path.clone()));
+            // R57: a subclip opens as itself (Open Parent Media in Trimmer opens its file).
+            let m = &project.media_pool[i];
+            actions.push(WinAction::OpenTrimmerItem(m.path.clone(), m.id.clone()));
         }
+        Some((i, ItemCmd::ParentTrim)) => actions.push(WinAction::OpenParent(project.media_pool[i].id.clone())),
+        Some((i, ItemCmd::AddAtRate)) => {
+            // As Add to Video Track, each event one source frame per project frame; one undo step.
+            let (before, at) = (project.clone(), project.timeline.cursor_position);
+            if !edit::add_at_project_rate(project, &targets(view, &items, i), Some((true, 0)), at, still_len, xfade).is_empty() {
+                history.push(before);
+            }
+        }
+        Some((i, ItemCmd::SelectEvents)) => {
+            *sel_clips = edit::events_of_media(project, &ids(view, i));
+            if sel_clips.is_empty() {
+                super::hint(ui.ctx(), "Select Timeline Events: no event on the timeline uses this media.");
+            }
+        }
+        Some((i, ItemCmd::MatchVideo)) => {
+            let before = project.clone();
+            if edit::match_project_video(project, &project.media_pool[i].id.clone()) {
+                history.push(before);
+            } else {
+                super::hint(ui.ctx(), "Match Project Video Settings: the project already matches this media.");
+            }
+        }
+        Some((i, ItemCmd::Rename)) => {
+            let m = &project.media_pool[i];
+            view.dlg = Some(Dlg::RenameMedia { id: m.id.clone(), name: m.name.clone() });
+        }
+        Some((i, ItemCmd::Refresh)) => actions.push(WinAction::Refresh(ids(view, i))),
+        Some((i, ItemCmd::MediaFx)) => {
+            (*selected, *sel_clips) = (Some(i), Vec::new());
+            super::open_tool(ui.ctx(), super::ToolWin::Fx(edit::FxTarget::MediaFx(project.media_pool[i].id.clone())));
+        }
+        Some((i, ItemCmd::Rotate(cw))) => {
+            let before = project.clone();
+            if edit::rotate_media(project, &ids(view, i), cw) {
+                history.push(before);
+            }
+        }
+        Some((_, ItemCmd::AutoSize)) => view.fit = true,
+        Some((i, ItemCmd::Tempo)) => actions.push(WinAction::DetectTempo(ids(view, i))),
         Some((i, ItemCmd::Add(video))) => {
             // Same lock/type checks, linked audio and across-time layout as dropping on the timeline.
             let (before, at) = (project.clone(), project.timeline.cursor_position);
@@ -635,6 +720,19 @@ enum ItemCmd {
     MeasureLoudness,
     /// View › a details column shown or hidden.
     Column(usize),
+    /// R57: Open Parent Media in Trimmer, Add at Project Frame Rate, Select Timeline Events, Match Project Video
+    /// Settings, Rename, Refresh, Media FX..., Rotate 90° Clockwise (true) / Counterclockwise, View › Auto-Size Columns
+    /// and Tempo Detection.
+    ParentTrim,
+    AddAtRate,
+    SelectEvents,
+    MatchVideo,
+    Rename,
+    Refresh,
+    MediaFx,
+    Rotate(bool),
+    AutoSize,
+    Tempo,
 }
 
 /// The list background's menu.
@@ -662,6 +760,12 @@ struct Caps {
     /// 14.14: sound the loudness analysis reads; a picture Detect Scenes reads.
     audio: bool,
     scenes: bool,
+    /// R57: a subclip (Open Parent Media in Trimmer); a picture Rotate 90° turns; a frame size (Match Project Video
+    /// Settings); a moving picture with a frame rate (Add at Project Frame Rate).
+    subclip: bool,
+    rotate: bool,
+    sized: bool,
+    moving: bool,
 }
 
 /// Whether the item menu offers `c` for an item with `caps`.
@@ -676,7 +780,14 @@ fn enabled(c: &ItemCmd, caps: &Caps) -> bool {
         ItemCmd::FileProps => caps.file,
         ItemCmd::DetectScenes(_) => caps.scenes,
         ItemCmd::MeasureLoudness => caps.audio,
-        ItemCmd::Column(_) => caps.details.is_some(),
+        ItemCmd::Column(_) | ItemCmd::AutoSize => caps.details.is_some(),
+        ItemCmd::ParentTrim => caps.subclip,
+        ItemCmd::AddAtRate => caps.moving,
+        ItemCmd::MatchVideo => caps.sized,
+        ItemCmd::Refresh => caps.file && !caps.nested,
+        ItemCmd::MediaFx => !caps.generated,
+        ItemCmd::Rotate(_) => caps.rotate,
+        ItemCmd::Tempo => caps.audio,
         _ => true,
     }
 }
@@ -699,10 +810,13 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
             }
         };
         item(ui, "Open in &Trimmer", ItemCmd::Trim, true);
-        menus::show(ui, ITEM_TOP);
+        item(ui, "Open Parent Media in &Trimmer", ItemCmd::ParentTrim, enabled(&ItemCmd::ParentTrim, &caps));
         item(ui, "Add to &Video Track", ItemCmd::Add(true), true);
         item(ui, "Add to A&udio Track", ItemCmd::Add(false), true);
         menus::show(ui, ITEM_ADD);
+        item(ui, "Add at Project &Frame Rate", ItemCmd::AddAtRate, enabled(&ItemCmd::AddAtRate, &caps));
+        item(ui, "Se&lect Timeline Events", ItemCmd::SelectEvents, true);
+        item(ui, "Match Pr&oject Video Settings", ItemCmd::MatchVideo, enabled(&ItemCmd::MatchVideo, &caps));
         item(ui, "Edit Source Pro&ject", ItemCmd::EditSource, enabled(&ItemCmd::EditSource, &caps));
         item(ui, "Explore &Containing Folder", ItemCmd::Explore, enabled(&ItemCmd::Explore, &caps));
         item(ui, "Create Video Pro&xy", ItemCmd::Proxy, enabled(&ItemCmd::Proxy, &caps));
@@ -714,10 +828,15 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
         menus::sep(ui);
         item(ui, "&Search Media Bins...", ItemCmd::Search, true);
         menus::sep(ui);
-        menus::show(ui, ITEM_RENAME);
+        item(ui, "Re&name", ItemCmd::Rename, true);
         item(ui, "Media Ta&gs...", ItemCmd::Tags, true);
         item(ui, "R&eplace...", ItemCmd::Replace, enabled(&ItemCmd::Replace, &caps));
-        menus::show(ui, ITEM_TAIL);
+        item(ui, "Refres&h", ItemCmd::Refresh, enabled(&ItemCmd::Refresh, &caps));
+        menus::sep(ui);
+        item(ui, "Media &FX...", ItemCmd::MediaFx, enabled(&ItemCmd::MediaFx, &caps));
+        item(ui, "Rotate 90° Co&unterclockwise", ItemCmd::Rotate(false), enabled(&ItemCmd::Rotate(false), &caps));
+        item(ui, "Rotate 90° Clock&wise", ItemCmd::Rotate(true), enabled(&ItemCmd::Rotate(true), &caps));
+        menus::sep(ui);
         // R17a: greyed, as in VEGAS, when none of the media has timecode.
         item(ui, "Lay Out Tracks Using Media &Timecode", ItemCmd::LayOut(By::Timecode), timecode());
         item(ui, "Lay Out Tracks Using Media &Date/Time Stamp", ItemCmd::LayOut(By::Date), true);
@@ -733,12 +852,13 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
                 }
             }
         });
-        menus::show(ui, ITEM_VIEW);
+        item(ui, "&Auto-Size Columns", ItemCmd::AutoSize, enabled(&ItemCmd::AutoSize, &caps));
+        menus::sep(ui);
         item(ui, "File Format Pr&operties...", ItemCmd::FileProps, enabled(&ItemCmd::FileProps, &caps));
         item(ui, "&Properties...", ItemCmd::Properties, true);
         // VEGAS 23, with Milan Pro's Detect Scenes... (the scene changes kept as media markers) first.
         menus::sep(ui);
-        menus::show(ui, ITEM_V23);
+        item(ui, "Tempo Detection", ItemCmd::Tempo, enabled(&ItemCmd::Tempo, &caps));
         let on = enabled(&ItemCmd::DetectScenes(Follow::Markers), &caps);
         item(ui, "Detect Sce&nes...", ItemCmd::DetectScenes(Follow::Markers), on);
         item(ui, "Detect Scenes and Add to Timeline", ItemCmd::DetectScenes(Follow::AddToTimeline(None)), on);
@@ -750,34 +870,12 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
     });
 }
 
-const ITEM_TOP: &[menus::M] = &[X("Open Parent Media in &Trimmer", NotPlanned("R57"))];
-
-const ITEM_ADD: &[menus::M] = &[
-    X("Add as CD Trac&k", NotPlanned("R59")),
-    X("Add at Project &Frame Rate", NotPlanned("R57")),
-    X("Se&lect Timeline Events", NotPlanned("R57")),
-    X("Match Pr&oject Video Settings", NotPlanned("R57")),
-];
+const ITEM_ADD: &[menus::M] = &[X("Add as CD Trac&k", NotPlanned("R59"))];
 
 const ITEM_DELETE: &[menus::M] = &[X("Remove from Project and &Delete File(s)", Fixed("disabled on purpose: Milan Pro never deletes your files"))];
 
-const ITEM_RENAME: &[menus::M] = &[X("Re&name", NotPlanned("R57"))];
-
-const ITEM_TAIL: &[menus::M] = &[
-    X("Refres&h", NotPlanned("R57")),
-    S,
-    X("Media &FX...", NotPlanned("R57")),
-    X("Rotate 90° Co&unterclockwise", NotPlanned("R57")),
-    X("Rotate 90° Clock&wise", NotPlanned("R57")),
-    S,
-];
-
-const ITEM_VIEW: &[menus::M] = &[X("&Auto-Size Columns", NotPlanned("R57")), S];
-
-const ITEM_V23: &[menus::M] = &[X("Tempo Detection", NotPlanned("R57"))];
-
 /// The Project Media item menu's tables, for the Unfinished Features list.
-pub const ITEM_MENUS: &[&[menus::M]] = &[ITEM_TOP, ITEM_ADD, ITEM_DELETE, ITEM_RENAME, ITEM_TAIL, ITEM_VIEW, ITEM_V23];
+pub const ITEM_MENUS: &[&[menus::M]] = &[ITEM_ADD, ITEM_DELETE];
 
 /// A bin tree menu command or drop.
 enum TreeCmd {
@@ -986,6 +1084,11 @@ fn tree_command(project: &mut Project, history: &mut History, view: &mut MediaVi
 /// The Project Media dialogs: a bin's name, Search Media Bins (criteria rows that make a query; Save as Smart Bin),
 /// and Media Tags.
 enum Dlg {
+    /// R57: the item menu's Rename (media `id`).
+    RenameMedia {
+        id: String,
+        name: String,
+    },
     /// New bin (`rename` None; inside `parent`, holding `media` for Save as Bin) or Rename.
     Name {
         rename: Option<String>,
@@ -1125,6 +1228,24 @@ fn show_dialog(ctx: &Context, project: &mut Project, history: &mut History, view
     let before = project.clone();
     let mut changed = false;
     match dlg {
+        Dlg::RenameMedia { id, name } => {
+            let (hit, close) = super::dialogs::modal(ctx, "media_rename", "Rename", vec2(320.0, 130.0), |ui| {
+                ui.label("Name:");
+                let r = widgets::edit(ui, TextEdit::singleline(name).desired_width(f32::INFINITY));
+                r.request_focus();
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                ui.add_space(12.0);
+                super::dialogs::button_row(ui, &[("OK", !name.trim().is_empty()), ("Cancel", true)]).or(enter.then_some(0))
+            });
+            match hit {
+                Some(0) => {
+                    changed = edit::rename_media(project, id, name);
+                    done = true;
+                }
+                Some(_) => done = true,
+                None => done = close,
+            }
+        }
         Dlg::Name { rename, parent, media, name } => {
             let title = if rename.is_some() { "Rename Bin" } else { "Create New Bin" };
             let (hit, close) = super::dialogs::modal(ctx, "media_bin_name", title, vec2(320.0, 130.0), |ui| {
@@ -1481,10 +1602,56 @@ fn row_at(ui: &Ui, top: Pos2, width: f32, k: usize, i: usize, selected: bool) ->
     ui.interact(rect, ui.id().with(("media_row", i)), Sense::click_and_drag())
 }
 
-fn details(ui: &mut Ui, project: &Project, items: &[usize], sel: &[usize], shown: &[bool; DETAIL_COLS.len()]) -> Vec<(usize, Response)> {
-    let cols: Vec<(&str, f32)> = DETAIL_COLS.iter().zip(shown).filter(|(_, s)| **s).map(|(c, _)| *c).collect();
+/// The details view's cells of media `m`, in `DETAIL_COLS` order.
+fn detail_values(project: &Project, m: &MediaItem) -> [String; DETAIL_COLS.len()] {
+    let size = match (m.width, m.height) {
+        (Some(w), Some(h)) => format!("{w}x{h}"),
+        _ => String::new(),
+    };
+    [
+        m.name.clone(),
+        use_count(project, m).to_string(),
+        format!("{:?}", m.media_type),
+        if m.media_type == MediaType::Image { String::new() } else { format_timecode(m.duration, project.settings.frame_rate) },
+        m.frame_rate.map(|f| format!("{f:.3}")).unwrap_or_default(),
+        size,
+        loudness_cell(m, 0),
+        loudness_cell(m, 1),
+        loudness_cell(m, 2),
+        m.tags.join(", "),
+        if m.missing { format!("{} (offline)", m.path.display()) } else { m.path.display().to_string() },
+    ]
+}
+
+/// R57: View › Auto-Size Columns: each column as wide as its widest text (its title or a cell of the media `items`),
+/// with the cell padding; at least 40 points.
+fn fit_columns(ui: &Ui, project: &Project, items: &[usize], mut widths: [f32; DETAIL_COLS.len()]) -> [f32; DETAIL_COLS.len()] {
+    let t = theme::get();
+    let font = t.font(t.font.ui);
+    let w = |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE).size().x);
+    let mut best: [f32; DETAIL_COLS.len()] = DETAIL_COLS.map(|c| w(c.0) + 18.0);
+    for &i in items {
+        for (k, v) in detail_values(project, &project.media_pool[i]).iter().enumerate() {
+            // The name column also holds the badges at its right.
+            best[k] = best[k].max(w(v) + if k == 0 { 40.0 } else { 14.0 });
+        }
+    }
+    for (k, b) in best.into_iter().enumerate() {
+        widths[k] = b.ceil().max(40.0);
+    }
+    widths
+}
+
+fn details(
+    ui: &mut Ui,
+    project: &Project,
+    items: &[usize],
+    sel: &[usize],
+    shown: &[bool; DETAIL_COLS.len()],
+    widths: &[f32; DETAIL_COLS.len()],
+) -> Vec<(usize, Response)> {
+    let cols: Vec<(&str, f32)> = DETAIL_COLS.iter().zip(widths).zip(shown).filter(|(_, s)| **s).map(|((c, w), _)| (c.0, *w)).collect();
     widgets::header_row(ui, &cols);
-    let fps = project.settings.frame_rate;
     let width = ui.available_width().max(cols.iter().map(|c| c.1).sum());
     let (area, _) = ui.allocate_exact_size(vec2(width, items.len() as f32 * ROW_H), Sense::hover());
     let mut out = Vec::new();
@@ -1492,26 +1659,9 @@ fn details(ui: &mut Ui, project: &Project, items: &[usize], sel: &[usize], shown
         let i = items[k];
         let m = &project.media_pool[i];
         let r = row_at(ui, area.min, width, k, i, sel.contains(&i));
-        let size = match (m.width, m.height) {
-            (Some(w), Some(h)) => format!("{w}x{h}"),
-            _ => String::new(),
-        };
-        let values = [
-            m.name.clone(),
-            use_count(project, m).to_string(),
-            format!("{:?}", m.media_type),
-            if m.media_type == MediaType::Image { String::new() } else { format_timecode(m.duration, fps) },
-            m.frame_rate.map(|f| format!("{f:.3}")).unwrap_or_default(),
-            size,
-            loudness_cell(m, 0),
-            loudness_cell(m, 1),
-            loudness_cell(m, 2),
-            m.tags.join(", "),
-            if m.missing { format!("{} (offline)", m.path.display()) } else { m.path.display().to_string() },
-        ];
-        let values: Vec<String> = values.into_iter().zip(shown).filter(|(_, s)| **s).map(|(v, _)| v).collect();
+        let values: Vec<String> = detail_values(project, m).into_iter().zip(shown).filter(|(_, s)| **s).map(|(v, _)| v).collect();
         widgets::row_cells(ui, r.rect, &cols, &values, widgets::list_ink(ui, sel.contains(&i)));
-        badges(ui.painter(), m, project, pos2(r.rect.min.x + DETAIL_COLS[0].1 - 6.0, r.rect.min.y + 2.0), -1.0);
+        badges(ui.painter(), m, project, pos2(r.rect.min.x + widths[0] - 6.0, r.rect.min.y + 2.0), -1.0);
         out.push((i, r));
     }
     out
@@ -1611,8 +1761,21 @@ mod tests {
             details: None,
             audio: false,
             scenes: false,
+            subclip: false,
+            rotate: false,
+            sized: false,
+            moving: false,
         };
         let on = |c: ItemCmd, caps: Caps| enabled(&c, &caps);
+        // R57: Open Parent Media needs a subclip, Rotate 90° a picture, Match Project Video Settings a frame size, Add
+        // at Project Frame Rate a moving picture, Refresh a file, Media FX anything but generated media, Tempo Detection
+        // sound and Auto-Size Columns the details view.
+        assert!(!on(ItemCmd::ParentTrim, caps(true, false)) && on(ItemCmd::ParentTrim, Caps { subclip: true, ..caps(true, false) }));
+        assert!(!on(ItemCmd::Rotate(true), caps(true, false)) && on(ItemCmd::Rotate(false), Caps { rotate: true, ..caps(true, false) }));
+        assert!(on(ItemCmd::MatchVideo, Caps { sized: true, ..caps(true, false) }) && !on(ItemCmd::AddAtRate, caps(true, false)));
+        assert!(on(ItemCmd::Refresh, caps(true, false)) && !on(ItemCmd::Refresh, caps(false, true)));
+        assert!(on(ItemCmd::MediaFx, caps(true, false)) && !on(ItemCmd::MediaFx, caps(false, true)));
+        assert!(on(ItemCmd::Tempo, Caps { audio: true, ..caps(true, false) }) && !on(ItemCmd::AutoSize, caps(true, false)));
         assert!(!on(ItemCmd::Replace, caps(false, true)) && !on(ItemCmd::Explore, caps(false, true)), "generated media");
         assert!(on(ItemCmd::Replace, caps(false, false)) && !on(ItemCmd::Explore, caps(false, false)), "an item without a path yet");
         assert!(on(ItemCmd::Replace, caps(true, false)) && on(ItemCmd::Explore, caps(true, false)));

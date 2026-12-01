@@ -3,6 +3,7 @@ mod audio_editor;
 mod commands;
 mod drop;
 mod library;
+mod media_preview;
 mod multicam;
 mod nested;
 mod prefs_io;
@@ -234,6 +235,11 @@ pub struct MeridianApp {
     sel_history: crate::edit::SelHistory,
     /// Waveform vertical zoom (Shift+Up / Shift+Down).
     wave_zoom: f32,
+    /// R57: a Project Media or Explorer preview while it plays, its picture's decoder (for the Video Preview), and the
+    /// Trimmer's playback on the preview bus.
+    previewing: Option<media_preview::Previewing>,
+    media_pv: Preview,
+    trim_sound: Option<media_preview::TrimSound>,
     /// Options › Mute All Audio / Mute All Video: playback only, for this session.
     mute_audio: bool,
     mute_video: bool,
@@ -480,6 +486,9 @@ impl MeridianApp {
         let mut dock = last_dock(&prefs, &theme::get());
         let mut trimmer = ui::Trimmer::new(&cc.egui_ctx);
         let mut explorer = ui::Explorer::default();
+        // R57: the Explorer's Favorites and the Trimmer's toggles are preferences.
+        explorer.favorites = prefs.explorer_favorites.clone();
+        (trimmer.show_video, trimmer.looping) = (prefs.trimmer_video, prefs.trimmer_loop);
         if launch.demo {
             explorer = ui::Explorer::at(crate::demo::media_dir());
             if let Some(m) = project.media_pool.first() {
@@ -646,6 +655,9 @@ impl MeridianApp {
             prefs,
             sel_history: Default::default(),
             wave_zoom: 1.0,
+            previewing: None,
+            media_pv: Preview::new(crate::decode::Screen::new(&cc.egui_ctx)),
+            trim_sound: None,
             mute_audio: false,
             mute_video: false,
             cursor_preview: None,
@@ -940,6 +952,10 @@ impl eframe::App for MeridianApp {
         self.tick_loudness_log();
         self.tick_sync();
         self.tick_audio_editor(ctx);
+        // R57: the preview bus: its fader, a preview's place and picture, the Trimmer's sound.
+        self.audio.preview.set_gain(self.prefs.preview_gain);
+        self.tick_media_preview(ctx);
+        self.tick_trimmer_audio();
         // R31-R33b: a plug-in scan that finished; a plug-in that failed while rendering (it is bypassed).
         if self.plugin_mgr.poll() {
             crate::engine::ofx::set_registry(&self.plugin_mgr.cache, &self.prefs.ofx);
@@ -1003,7 +1019,12 @@ impl eframe::App for MeridianApp {
             self.preview.mute = self.mute_video || (self.external.is_some() && self.playing && !self.prefs.ext_in_window);
             let edit_point = self.edit_point();
             // R8b: this frame's levels for every meter (track headers, Master Bus, Mixing Console).
-            ui::feed_levels(ctx, &self.audio.meters, &self.audio.mon_meters, &self.audio.master, self.audio.running() || self.audio.monitoring());
+            let live = self.audio.running() || self.audio.monitoring();
+            ui::feed_levels(ctx, &self.audio.meters, &self.audio.mon_meters, &self.audio.master, &self.audio.preview, live);
+            // R57: what the Video Preview shows instead of the timeline while a preview plays.
+            let mut media_shown = self.media_shown();
+            let (fav_before, trim_before, gain_before) =
+                (self.explorer.favorites.clone(), (self.trimmer.show_video, self.trimmer.looping), self.prefs.preview_gain);
             let (mut console_prefs, console_open) = (false, self.dock.is_open(Panel::MixingConsole));
             let mut scopes_prefs = false;
             let (mut plugin_rescan, mut ofx_changed) = (false, false);
@@ -1045,7 +1066,7 @@ impl eframe::App for MeridianApp {
                         );
                     }
                     Panel::Explorer => {
-                        ui::draw_explorer_toolbar(bar, &mut self.explorer);
+                        ui::draw_explorer_toolbar(bar, &mut self.explorer, &mut actions);
                         ui::draw_explorer(body, &mut self.explorer, &mut actions);
                     }
                     Panel::Overlays => {
@@ -1089,6 +1110,7 @@ impl eframe::App for MeridianApp {
                             &mut self.preview_view,
                             &mut pb,
                             overlay.as_ref(),
+                            media_shown.take(),
                         );
                     }
                     Panel::ColorGrading => {
@@ -1130,7 +1152,16 @@ impl eframe::App for MeridianApp {
                     }
                     Panel::MixingConsole => {
                         console_prefs |= ui::mixer_toolbar(bar, &mut self.prefs.console, &self.audio.master);
-                        ui::mixing_console(body, &mut self.console, &self.prefs.console, &mut self.project, &mut self.history, &mut self.sel);
+                        let preview = self.prefs.preview_fader.then_some((&*self.audio.preview, &mut self.prefs.preview_gain));
+                        ui::mixing_console(
+                            body,
+                            &mut self.console,
+                            &self.prefs.console,
+                            &mut self.project,
+                            &mut self.history,
+                            &mut self.sel,
+                            preview,
+                        );
                     }
                     Panel::EditDetails => {
                         ui::edit_details_toolbar(bar, &mut self.edit_details);
@@ -1174,7 +1205,14 @@ impl eframe::App for MeridianApp {
             if plugin_rescan || ofx_changed {
                 self.plugin_mgr.rescan(Some(ctx), &self.prefs.ofx, plugin_rescan);
             }
-            if console_prefs || scopes_prefs {
+            // R57: the Explorer's Favorites, the Trimmer's toggles and the preview fader are kept in the preferences.
+            let trim_now = (self.trimmer.show_video, self.trimmer.looping);
+            let r57_prefs = self.explorer.favorites != fav_before || trim_now != trim_before || self.prefs.preview_gain != gain_before;
+            if r57_prefs {
+                self.prefs.explorer_favorites = self.explorer.favorites.clone();
+                (self.prefs.trimmer_video, self.prefs.trimmer_loop) = trim_now;
+            }
+            if console_prefs || scopes_prefs || (r57_prefs && !ctx.input(|i| i.pointer.any_down())) {
                 self.save_prefs();
             }
             if preview_msg.is_some() {
@@ -1200,6 +1238,15 @@ impl eframe::App for MeridianApp {
                     WinAction::MissingMedia => self.open_missing_media(false),
                     WinAction::DetectScenes(ids, follow) => self.ask_scenes(ids, follow),
                     WinAction::MeasureLoudness(ids) => self.measure_loudness(ids),
+                    WinAction::Preview(i) => self.preview_media(i),
+                    WinAction::PreviewFile(path) => self.preview_file(path),
+                    WinAction::OpenTrimmerItem(path, id) => {
+                        self.trimmer.open_item(path, Some(id));
+                        self.dock.open(Panel::Trimmer);
+                    }
+                    WinAction::OpenParent(id) => self.open_parent(ctx, &id),
+                    WinAction::Refresh(ids) => self.refresh_media(ctx, &ids),
+                    WinAction::DetectTempo(ids) => self.detect_tempo(ctx, &ids, false),
                 }
             }
             menu_action = menu_action.or(dock_action);
@@ -1394,6 +1441,9 @@ impl eframe::App for MeridianApp {
             }
             self.message = if !placed.errors.is_empty() {
                 Some(format!("Import failed: {}", placed.errors.join("; ")))
+            } else if placed.unstamped > 0 {
+                // R57: Broadcast Wave files without a time reference are imported, not placed.
+                Some(format!("Broadcast Wave: {} of the files had no time reference and were only imported", placed.unstamped))
             } else if placed.refused {
                 Some("Drop refused: the track is locked".to_string())
             } else {
@@ -1433,6 +1483,7 @@ impl eframe::App for MeridianApp {
         }
         self.normalizer.tick(&crate::repaint(ctx), &mut self.project);
         self.tick_analysis(ctx);
+        self.apply_tempos();
         self.tick_renders(ctx);
         self.render.quickfade = self.prefs.quickfade;
         if self.render.show(ctx, &self.project, &mut self.prefs, &mut self.queue) {
@@ -1840,6 +1891,94 @@ mod tests {
         app.exec(&ctx, Command::TimeDisplayColor(true, None));
         assert_eq!(app.prefs.time_display_colors, [None, None]);
         assert_eq!(app.history.lens().0, 5, "preferences are no undo steps");
+    }
+
+    /// R57: the media long tail through the app. Media FX... opens the FX window on the focus event's media and an FX
+    /// put there is one undo step on every event of it; Open Parent Media in Trimmer opens a subclip's whole file; a
+    /// Project Media preview (no device here: its picture on the wall clock) shows in the Video Preview until Stop
+    /// Preview; View › Mixer Preview Fader puts the preview strip in the Mixing Console; Auto Preview and the master's
+    /// Solo toggle.
+    #[test]
+    fn r57_media_commands() {
+        use crate::project::{Clip, MediaItem, MediaType, Subclip};
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let m = MediaItem {
+            id: "m".into(),
+            name: "clip".into(),
+            path: r"C:
+o such folder\clip.mp4"
+                .into(),
+            duration: 20.0,
+            media_type: MediaType::Video,
+            width: Some(1280),
+            height: Some(720),
+            frame_rate: Some(25.0),
+            sample_rate: Some(48000),
+            ..Default::default()
+        };
+        let sub = MediaItem {
+            id: "s".into(),
+            name: "clip Subclip 1".into(),
+            duration: 5.0,
+            subclip: Some(Subclip { parent: "m".into(), start: 3.0 }),
+            ..m.clone()
+        };
+        app.project.media_pool = vec![m.clone(), sub.clone()];
+        let mut v = Clip::from_media(&sub, 2.0);
+        v.duration = 4.0;
+        let vid = v.id.clone();
+        app.project.timeline.video_tracks[0].clips.push(v);
+        app.sel.clips = vec![vid.clone()];
+        let st = app.cmd_state();
+        assert!([Command::MediaFx, Command::OpenParentInTrimmer, Command::BeatDetection].iter().all(|c| st.enabled(*c)));
+        assert!(!st.enabled(Command::StopPreview), "nothing previews");
+        // Media FX...: the window on the subclip's chain; an FX added there runs on the event.
+        app.exec(&ctx, Command::MediaFx);
+        assert_eq!(app.fx_win.as_ref().map(|w| w.target.clone()), Some(crate::edit::FxTarget::MediaFx("s".into())));
+        let fx = crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.fx.invert").unwrap(), None);
+        assert!(app.edit(|p| crate::edit::add_fx(p, &crate::edit::FxTarget::MediaFx("s".into()), fx)));
+        assert_eq!(app.history.lens().0, 1);
+        let fp = crate::engine::plan::frame_plan(&crate::engine::plan::compile(&app.project), 75);
+        let crate::engine::plan::Item::Event(e) = &fp.layers[0].items[0] else { panic!("{fp:?}") };
+        assert_eq!(e.fx[0].id, "milan.fx.invert");
+        // Open Parent Media in Trimmer: the whole file.
+        app.exec(&ctx, Command::OpenParentInTrimmer);
+        assert_eq!(app.trimmer.showing(&app.project), Some(0));
+        app.exec(&ctx, Command::EventOpenInTrimmer);
+        assert_eq!(app.trimmer.showing(&app.project), Some(1), "Open in Trimmer: the subclip as itself");
+        // A preview of generated media (drawn here, no FFmpeg): its picture in the Video Preview until Stop Preview.
+        let solid = crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.gen.solid").unwrap(), None);
+        app.project.media_pool.push(MediaItem {
+            id: "g".into(),
+            name: "Solid".into(),
+            media_type: MediaType::Image,
+            duration: 86400.0,
+            generator: Some(solid),
+            ..Default::default()
+        });
+        app.preview_media(2);
+        assert!(app.cmd_state().enabled(Command::StopPreview) && app.previewing.is_some());
+        frame_texts(&mut app, &ctx);
+        assert!(app.previewing.as_ref().is_some_and(|p| p.at >= 0.0), "it plays on");
+        app.exec(&ctx, Command::StopPreview);
+        assert!(app.previewing.is_none() && !app.cmd_state().enabled(Command::StopPreview));
+        // A sound file without a device has nothing to play: its preview ends at once.
+        app.project.media_pool.push(MediaItem { id: "a".into(), media_type: MediaType::Audio, ..m.clone() });
+        app.preview_media(3);
+        frame_texts(&mut app, &ctx);
+        assert!(app.previewing.is_none());
+        // View › Mixer Preview Fader: the Mixing Console opens with the preview strip.
+        app.exec(&ctx, Command::PreviewFader);
+        assert!(app.prefs.preview_fader && app.cmd_state().checked(Command::PreviewFader) == Some(true));
+        assert!(frame_texts(&mut app, &ctx).iter().any(|t| t == "Preview"), "the preview strip");
+        // Auto Preview (Project Media's) and the master's Solo.
+        app.exec(&ctx, Command::AutoPreview(false));
+        app.exec(&ctx, Command::MasterSolo);
+        let st = app.cmd_state();
+        assert!(st.checked(Command::AutoPreview(false)) == Some(true) && st.checked(Command::AutoPreview(true)) == Some(true));
+        assert!(st.checked(Command::MasterSolo) == Some(true) && app.audio.master.solo.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(app.history.lens().0, 1, "previews and preferences are no undo steps");
     }
 
     /// R58 acceptance (needs FFmpeg): Apply Non-Real-Time Event FX renders an audio event with its FX (a 0.1 s delay,

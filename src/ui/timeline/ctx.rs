@@ -1129,16 +1129,16 @@ const EVENT_TAIL: &[M] = &[
     C("Motion Tracking", MotionTracking),
     C("Add Missing Stream for Selected Event", AddMissingStream),
     C("Open Nested Timeline", NestedOpen),
-    X("Beat Detection", NotPlanned("R57")),
+    C("Beat Detection", BeatDetection),
 ];
 
 const VIDEO_EVENT: &[M] = &[
     C("Open in Tri&mmer", EventOpenInTrimmer),
-    X("Open Parent Media in Tri&mmer", NotPlanned("R57")),
+    C("Open Parent Media in Tri&mmer", OpenParentInTrimmer),
     C("Select &in Project Media List", EventSelectInMedia),
     C("Edit Source Pro&ject", NestedOpen),
     S,
-    X("Media &FX...", NotPlanned("R57")),
+    C("Media &FX...", MediaFx),
     S,
     C("Video Event Pan/C&rop...", EventPanCrop),
     C("Video &Event FX...", VideoEventFx),
@@ -1160,7 +1160,7 @@ const VIDEO_EVENT: &[M] = &[
 
 const AUDIO_EVENT: &[M] = &[
     C("Open in Tri&mmer", EventOpenInTrimmer),
-    X("Open Parent Media in Tri&mmer", NotPlanned("R57")),
+    C("Open Parent Media in Tri&mmer", OpenParentInTrimmer),
     C("Open in Audio Editor", OpenInAudioEditor),
     C("Open Copy in Audio Editor", OpenCopyInAudioEditor),
     C("Edit Source Pro&ject", NestedOpen),

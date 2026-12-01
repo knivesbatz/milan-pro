@@ -14,6 +14,8 @@ struct Pending {
     place: Option<Place>,
     /// R18b: Insert › Slideshow: the pictures are laid out as this says (at `place`'s time, on its track).
     slideshow: Option<edit::Slideshow>,
+    /// R57: File › Import › Broadcast Wave Format: the files are laid out at their `bext` time references.
+    bwf: bool,
 }
 
 /// The target track's id (None: new tracks), the time and how the drop menu adds the files.
@@ -26,6 +28,8 @@ pub struct Placed {
     pub ids: Vec<String>,
     pub errors: Vec<String>,
     pub refused: bool,
+    /// R57: Broadcast Wave files without a time reference, which were imported but not placed.
+    pub unstamped: usize,
 }
 
 pub struct FileDrop {
@@ -75,7 +79,7 @@ impl FileDrop {
 
     /// Import `paths` once they are probed (reusing the hover probes), and place them at `place` if given.
     pub fn drop(&mut self, paths: Vec<PathBuf>, place: Option<Place>) {
-        self.pending.push(Pending { paths, place, slideshow: None });
+        self.pending.push(Pending { paths, place, slideshow: None, bwf: false });
     }
 
     /// R38: `drop`, where some files open with their own options (a still as its sequence): those are probed again
@@ -104,7 +108,14 @@ impl FileDrop {
         pool: &[MediaItem],
     ) {
         self.hover(ctx, &paths, pool);
-        self.pending.push(Pending { paths, place: Some((track, time, edit::DropMode::AcrossTime)), slideshow: Some(show) });
+        self.pending.push(Pending { paths, place: Some((track, time, edit::DropMode::AcrossTime)), slideshow: Some(show), bwf: false });
+    }
+
+    /// R57: File › Import › Broadcast Wave Format: import `paths` once probed and lay them out on new tracks at the
+    /// time each one's `bext` chunk names (`edit::place_broadcast_wave`), as one undo step.
+    pub fn broadcast_wave(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, pool: &[MediaItem]) {
+        self.hover(ctx, &paths, pool);
+        self.pending.push(Pending { paths, place: None, slideshow: None, bwf: true });
     }
 
     /// R45b: the drop's probes, for the status bar's import counter, and its Cancel.
@@ -160,7 +171,14 @@ impl FileDrop {
             project.mark_modified();
         }
         let idxs: Vec<usize> = results.iter().filter_map(|(k, _)| find(&project.media_pool, k)).collect();
+        let mut unstamped = 0;
         let (ids, refused) = match &d.place {
+            // R57: the `bext` time reference (or, without one, a time reference FFmpeg read, `MediaItem::timecode`).
+            None if d.bwf => {
+                let (ids, skipped) = edit::place_broadcast_wave(project, &idxs, |m| crate::engine::bwf::time_reference(&m.path).or(m.timecode));
+                unstamped = skipped;
+                (ids, false)
+            }
             Some((track, time, _)) if d.slideshow.is_some() => {
                 let target = track.as_deref().and_then(|id| project.find_track(id)).filter(|t| t.0).map(|t| t.1);
                 let ids = d.slideshow.as_ref().map_or(Vec::new(), |s| edit::insert_slideshow(project, &idxs, target, *time, s));
@@ -178,7 +196,7 @@ impl FileDrop {
             None => (Vec::new(), false),
         };
 
-        Some(Placed { before: (added || !ids.is_empty()).then_some(before), ids, errors, refused })
+        Some(Placed { before: (added || !ids.is_empty()).then_some(before), ids, errors, refused, unstamped })
     }
 }
 
@@ -335,6 +353,25 @@ mod tests {
         let placed = fd.poll(&mut p, 5.0, false).expect("placed with the earlier probe");
         assert!(blend_new_tracks(&mut p, placed.before.as_ref().unwrap(), &placed.ids, &ix).is_empty());
         assert_eq!(p.timeline.video_tracks[0].composite, Composite::SourceAlpha);
+    }
+
+    /// R57: Broadcast Wave files land at their time references, less the ruler's offset; one without is only imported.
+    #[test]
+    fn broadcast_wave_files_land_at_their_time_reference() {
+        let mut p = Project::new("t");
+        p.settings.ruler.offset = 3600.0;
+        let mut fd = FileDrop::new();
+        fd.pending.push(Pending { paths: vec!["a.wav".into(), "b.wav".into()], place: None, slideshow: None, bwf: true });
+        let (mut a, mut b) = (probed("a.wav"), probed("b.wav"));
+        if let (Ok(a), Ok(b)) = (&mut a.1, &mut b.1) {
+            (a.timecode, b.timecode) = (Some(3605.0), None); // not files on disk: FFmpeg's time reference stands in
+            b.path = "b.wav".into();
+        }
+        fd.importer.sender().send(vec![a, b]).unwrap();
+        let placed = fd.poll(&mut p, 5.0, false).expect("placed");
+        assert!(placed.before.is_some() && placed.ids.len() == 1 && placed.unstamped == 1);
+        assert_eq!(p.clip(&placed.ids[0]).map(|c| c.position), Some(5.0));
+        assert_eq!(p.media_pool.len(), 2, "both imported");
     }
 
     #[test]

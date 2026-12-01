@@ -407,6 +407,18 @@ pub enum Command {
     ApplyNrtFx,
     SlipAllTakes,
     TimeDisplayColor(bool, Option<[u8; 3]>),
+    /// R57: Tools › Video › Media FX... and the video event menu's (the focus video event's media); the event menus'
+    /// Open Parent Media in Trimmer and Beat Detection (VEGAS 23); File › Import › Broadcast Wave Format...; View › Mixer
+    /// Preview Fader; Stop Preview and Auto Preview of Project Media (false) and the Explorer (true); the Master Bus's
+    /// Solo (against the preview bus).
+    MediaFx,
+    OpenParentInTrimmer,
+    BeatDetection,
+    ImportBwf,
+    PreviewFader,
+    StopPreview,
+    AutoPreview(bool),
+    MasterSolo,
 }
 
 use Command::*;

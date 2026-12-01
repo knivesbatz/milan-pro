@@ -81,10 +81,12 @@ pub fn master_bus(ui: &mut Ui, view: &mut MasterView, fx: bool, project: &mut Pr
                     send(ui.ctx(), Command::MuteAllAudio);
                 }
             }
+            // R57: Solo solos the master against the preview bus (previews are silent while it is on).
             icon => {
-                paint_icon(&p, c, icon, None);
-                ui.interact(c, ui.id().with("master_solo"), Sense::hover())
-                    .on_hover_text(super::menus::NotPlanned("R57").tip("Solo: the master solos against the preview bus"));
+                let on = super::menus::state(ui.ctx()).master_solo;
+                if super::mixer::toggle(ui, &p, c, ui.id().with("master_solo"), Some(icon), "", on, "Solo (against the preview bus)") {
+                    send(ui.ctx(), Command::MasterSolo);
+                }
             }
         }
     }

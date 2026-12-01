@@ -12,6 +12,14 @@ use super::toolbar::{arrow_menu, split_button, text_menu, tool_button};
 use super::transport::{Cmd, Playback, cmd_button, cmd_menu};
 use super::widgets;
 
+/// R57: a preview's picture the Video Preview shows instead of the timeline's (Project Media's or the Explorer's
+/// preview, or the Trimmer's with Show Video in Preview), letterboxed at its own aspect, its name in a corner.
+pub struct MediaShown {
+    pub tex: TextureId,
+    pub aspect: f32,
+    pub label: String,
+}
+
 /// View options of the Video Preview window (not saved with the project).
 pub struct PreviewView {
     /// Zoom; None = Fit.
@@ -225,6 +233,7 @@ pub fn draw_preview(
     view: &mut PreviewView,
     pb: &mut Playback,
     overlay: Option<&Fx>,
+    media: Option<MediaShown>,
 ) {
     let t = theme::get();
     let rect = ui.max_rect();
@@ -262,6 +271,14 @@ pub fn draw_preview(
         }
     } else if let Some(err) = preview.error.as_ref().filter(|_| !preview.mute) {
         pv.text(frame.center(), Align2::CENTER_CENTER, err, t.font(12.0), t.warning_text);
+    }
+    // R57: a preview plays: its picture instead of the timeline's.
+    if let Some(ms) = &media {
+        pv.rect_filled(video, 0.0, t.preview_bg);
+        let r = fit_rect_to_aspect(video, ms.aspect.max(0.01));
+        pv.rect_filled(r, 0.0, t.preview_frame);
+        pv.image(ms.tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        pv.text(video.min + vec2(6.0, 6.0), Align2::LEFT_TOP, &ms.label, t.font(t.font.ui), t.text);
     }
     view.rot = s.rotation;
     if view.split {

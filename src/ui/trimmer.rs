@@ -1,5 +1,8 @@
 //! Trimmer window (§5.7): media history combo, monitor, waveform and filmstrip strips with the in/out range,
 //! its own small transport and the In / Out / Length row. A / Shift+A (or drag) add the range to the timeline.
+//! R57: it plays its sound on the preview bus (the app starts it, `playback`, and feeds back what is heard, `heard`),
+//! loops the in/out range with Loop Playback, and with Show Video in Preview its picture shows in the Video Preview
+//! while it plays.
 use eframe::egui::*;
 use std::path::{Path, PathBuf};
 use crate::audio::{PEAKS_PER_SEC, Waveforms};
@@ -8,7 +11,6 @@ use crate::edit;
 use crate::history::History;
 use crate::project::*;
 use super::icons::{Icon, paint_icon};
-use super::menus::{NotPlanned, Why};
 use super::toolbar::{arrow_menu, text_menu, tool_button};
 use super::{MediaDrag, theme};
 
@@ -19,6 +21,15 @@ const FLAG: Color32 = Color32::from_rgb(0xFE, 0xF5, 0x0C);
 pub struct Trimmer {
     history: Vec<PathBuf>,
     current: Option<PathBuf>,
+    /// R57: the item of `current` it shows (a subclip, when opened as one); None: the whole file.
+    item: Option<String>,
+    /// R57: Show Video in Preview and Loop Playback (the app keeps them in the preferences); the media time the preview
+    /// bus is heard at while it plays (the app sets it each frame; without sound the frame clock runs); the shown
+    /// picture's aspect.
+    pub show_video: bool,
+    pub looping: bool,
+    pub heard: Option<f64>,
+    aspect: f32,
     cursor: f64,
     mark_in: Option<f64>,
     mark_out: Option<f64>,
@@ -33,6 +44,11 @@ impl Trimmer {
         Self {
             history: Vec::new(),
             current: None,
+            item: None,
+            show_video: false,
+            looping: false,
+            heard: None,
+            aspect: 16.0 / 9.0,
             cursor: 0.0,
             mark_in: None,
             mark_out: None,
@@ -42,14 +58,44 @@ impl Trimmer {
         }
     }
 
-    /// Show `path` (most recent first in the history).
+    /// Show `path` (most recent first in the history): the whole file when it is in Project Media.
     pub fn open(&mut self, path: PathBuf) {
+        self.open_item(path, None);
+    }
+
+    /// R57: show `path` as media `item` (a subclip: its span; None: the whole file, Open Parent Media in Trimmer).
+    pub fn open_item(&mut self, path: PathBuf, item: Option<String>) {
         self.history.retain(|p| *p != path);
         self.history.insert(0, path.clone());
-        if self.current.as_ref() != Some(&path) {
+        if self.current.as_ref() != Some(&path) || self.item != item {
             (self.cursor, self.mark_in, self.mark_out, self.playing) = (0.0, None, None, false);
         }
-        self.current = Some(path);
+        (self.current, self.item) = (Some(path), item);
+    }
+
+    /// R57: what it plays now: its media (pool index), from where (media seconds), and the range it loops (Loop
+    /// Playback: the in/out range, or the whole media). None unless it plays.
+    pub fn playback(&self, project: &Project) -> Option<(usize, f64, Option<(f64, f64)>)> {
+        let idx = media_index(project, self.current.as_ref()?, self.item.as_deref()).filter(|_| self.playing)?;
+        let range = self.range(&project.media_pool[idx]);
+        Some((idx, self.cursor, self.looping.then_some(range)))
+    }
+
+    /// R57: the pool item it shows (tests).
+    #[cfg(test)]
+    pub fn showing(&self, project: &Project) -> Option<usize> {
+        media_index(project, self.current.as_ref()?, self.item.as_deref())
+    }
+
+    /// R57: stop playing (the preview bus finished its sound).
+    pub fn stop(&mut self) {
+        self.playing = false;
+    }
+
+    /// R57: the picture the Video Preview shows with Show Video in Preview (while it plays), and its aspect.
+    pub fn shown(&self) -> Option<(TextureId, f32)> {
+        let tex = self.preview.texture.as_ref().filter(|_| self.show_video && self.playing)?;
+        Some((tex.id(), self.aspect))
     }
 
     /// In/out marks in source seconds (demo harness).
@@ -69,11 +115,12 @@ impl Trimmer {
     }
 }
 
-fn media_index(project: &Project, path: &Path) -> Option<usize> {
-    // The whole file (a subclip's parent) when it is in the pool.
-    // shortcut: the Trimmer keeps files, not items, so a subclip opens as its whole file; key it by item to trim subclips.
+/// The item `path` shows: `item` (R57: a subclip opened as itself) when it is still there, else the whole file when it
+/// is in the pool, else any item of it.
+fn media_index(project: &Project, path: &Path, item: Option<&str>) -> Option<usize> {
+    let mine = item.and_then(|id| project.media_pool.iter().position(|m| m.id == id && m.path == path));
     let at = |whole: bool| project.media_pool.iter().position(|m| m.path == path && (!whole || m.subclip.is_none()));
-    at(true).or_else(|| at(false))
+    mine.or_else(|| at(true)).or_else(|| at(false))
 }
 
 /// Add the range at the timeline cursor (A) or ending at it (Shift+A); the cursor moves past an added event.
@@ -123,7 +170,10 @@ pub fn draw_trimmer_toolbar(ui: &mut Ui, tr: &mut Trimmer) {
     if let Some(p) = pick {
         tr.open(p);
     }
-    tool_button(ui, Icon::ExternalMonitor, &NotPlanned("R57").tip("Show Video in Preview"), false, true);
+    // R57: while it plays, its picture shows in the Video Preview.
+    if tool_button(ui, Icon::ExternalMonitor, "Show Video in Preview", true, tr.show_video).clicked() {
+        tr.show_video = !tr.show_video;
+    }
     if tool_button(ui, Icon::RemoveUnused, "Clear History", !tr.history.is_empty(), false).clicked() {
         tr.history.clear();
         tr.current = None;
@@ -201,7 +251,7 @@ pub fn draw_trimmer(
         p.text(rect.center(), Align2::CENTER_CENTER, "Double-click media in Project Media or Explorer to trim it.", t.font(t.font.ui), t.text_dim);
         return;
     };
-    let Some(idx) = media_index(project, &path) else {
+    let Some(idx) = media_index(project, &path, tr.item.as_deref()) else {
         p.text(rect.center(), Align2::CENTER_CENTER, format!("Importing {}...", path.display()), t.font(t.font.ui), t.text_dim);
         return;
     };
@@ -209,9 +259,15 @@ pub fn draw_trimmer(
     let dur = m.duration.max(0.001);
     let fps = m.frame_rate.filter(|f| *f > 0.0).unwrap_or(project.settings.frame_rate);
 
-    // Playback: video only, on the frame clock.
+    // Playback: the time the preview bus is heard at (R57), else the frame clock; Loop Playback goes round the in/out
+    // range (or the whole media).
     if tr.playing {
-        tr.cursor += ui.input(|i| i.stable_dt).min(0.1) as f64;
+        let (a, b) = tr.range(&m);
+        let at = match tr.heard.take() {
+            Some(t) => t,
+            None => tr.cursor + ui.input(|i| i.stable_dt).min(0.1) as f64,
+        };
+        tr.cursor = if tr.looping && b - a > 0.01 && at >= b { a + (at - b) % (b - a) } else { at };
         if tr.cursor >= dur {
             (tr.cursor, tr.playing) = (dur, false);
         }
@@ -241,6 +297,7 @@ pub fn draw_trimmer(
     let src = (m.media_type != MediaType::Audio).then_some((&m, if m.media_type == MediaType::Image { 0.0 } else { tr.cursor.min(dur - 0.001) }));
     tr.preview.show(src, fps, pw, project.settings.color_management);
     let aspect = m.width.zip(m.height).map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
+    tr.aspect = aspect;
     let (w, h) = if monitor.width() / monitor.height().max(1.0) > aspect {
         (monitor.height() * aspect, monitor.height())
     } else {
@@ -397,7 +454,8 @@ fn transport(
     let dur = m.duration;
     let frame = 1.0 / m.frame_rate.filter(|f| *f > 0.0).unwrap_or(project.settings.frame_rate).max(1.0);
     if tool_button(&mut ui, Icon::Play, "Play", true, tr.playing).clicked() {
-        if tr.cursor >= dur {
+        let (a, b) = tr.range(m);
+        if tr.cursor >= dur || (tr.looping && (tr.cursor < a || tr.cursor >= b)) {
             tr.cursor = tr.mark_in.unwrap_or(0.0);
         }
         tr.playing = true;
@@ -414,8 +472,10 @@ fn transport(
     let more = tool_button(&mut ui, Icon::More, "More", true, false);
     arrow_menu(&ui, &more, |ui| {
         let item = |ui: &mut Ui, text: &str, enabled: bool| ui.add_enabled(enabled, Button::new(text)).clicked();
-        let off = |ui: &mut Ui, text: &str, why: Why| ui.add_enabled(false, Button::new(text)).on_disabled_hover_text(why.text());
-        off(ui, "Loop Playback", NotPlanned("R57"));
+        // R57: playback goes round the in/out range (or the whole media).
+        if ui.add(Button::new("Loop Playback").selected(tr.looping)).clicked() {
+            tr.looping = !tr.looping;
+        }
         if item(ui, "Play From Start", true) {
             (tr.cursor, tr.playing) = (0.0, true);
         }
@@ -471,6 +531,29 @@ mod tests {
     use super::*;
 
     /// R58: Fit to Fill adds the Trimmer's range at the time selection's start, playing in its length: one undo step.
+    /// R57: Open in Trimmer shows a subclip as itself, Open Parent Media in Trimmer its whole file; what it plays (and
+    /// the range Loop Playback goes round) is what the app hands the preview bus.
+    #[test]
+    fn items_parents_and_playback() {
+        let mut p = Project::new("t");
+        let whole = MediaItem { id: "w".into(), path: "a.mp4".into(), duration: 20.0, media_type: MediaType::Video, ..Default::default() };
+        let sub = MediaItem { id: "s".into(), duration: 5.0, subclip: Some(Subclip { parent: "w".into(), start: 3.0 }), ..whole.clone() };
+        p.media_pool = vec![sub, whole];
+        let ctx = Context::default();
+        let mut tr = Trimmer::new(&ctx);
+        tr.open_item("a.mp4".into(), Some("s".into()));
+        assert_eq!(media_index(&p, Path::new("a.mp4"), tr.item.as_deref()), Some(0));
+        tr.open("a.mp4".into());
+        assert_eq!(media_index(&p, Path::new("a.mp4"), tr.item.as_deref()), Some(1), "the parent: the whole file");
+        assert!(tr.playback(&p).is_none(), "not playing");
+        tr.set_marks(2.0, 6.0);
+        (tr.playing, tr.looping) = (true, true);
+        assert_eq!(tr.playback(&p), Some((1, 2.0, Some((2.0, 6.0)))));
+        tr.looping = false;
+        assert_eq!(tr.playback(&p), Some((1, 2.0, None)));
+        assert!(tr.shown().is_none(), "Show Video in Preview is off");
+    }
+
     #[test]
     fn fit_to_fill_fills_the_time_selection() {
         let mut p = Project::new("t");

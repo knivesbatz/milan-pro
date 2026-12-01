@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
-use crate::audio::Master;
+use crate::audio::{Master, PreviewBus};
 use crate::edit::{self, FxTarget};
 use crate::engine::mix::Meters;
 use crate::history::History;
@@ -169,7 +169,8 @@ fn levels_id() -> Id {
 // shortcut: track and bus meters are fed as the mixer makes a block, up to the device queue (about 128 ms) before it is
 // heard; the master meter is exact. Delay them by the queue if users notice.
 /// R9: `inputs` are the input busses' meters, fed by the input monitor whether or not a session plays.
-pub fn feed_levels(ctx: &Context, meters: &Meters, inputs: &Meters, master: &Master, live: bool) {
+/// R57: `preview`, the preview bus, whose meter is `PREVIEW`.
+pub fn feed_levels(ctx: &Context, meters: &Meters, inputs: &Meters, master: &Master, preview: &PreviewBus, live: bool) {
     let (now, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.1)));
     let rms = |r: [f32; 2]| if live { r } else { [0.0; 2] };
     let active = ctx.data_mut(|d| {
@@ -180,6 +181,7 @@ pub fn feed_levels(ctx: &Context, meters: &Meters, inputs: &Meters, master: &Mas
             }
         }
         lv.entry(MASTER.to_string()).or_default();
+        lv.entry(PREVIEW.to_string()).or_default();
         for (id, v) in lv.iter_mut() {
             // R10b: a 5.1 / 7.1 project's master is metered by the mix thread, every channel (`mix::MASTER_METER`).
             let wide = if id == MASTER { meters.get(crate::engine::mix::MASTER_METER) } else { meters.get(id) };
@@ -191,13 +193,18 @@ pub fn feed_levels(ctx: &Context, meters: &Meters, inputs: &Meters, master: &Mas
             }
             let (p, r) = match (id.as_str(), meters.get(id), inputs.get(id)) {
                 (MASTER, ..) => (master.take_peaks(), rms(master.rms())),
+                // R57: the preview bus has peaks only; its VU follows them.
+                (PREVIEW, ..) => {
+                    let p = preview.take_peaks();
+                    (p, p)
+                }
                 (_, Some(m), _) => (m.take_peaks(), rms(m.rms())),
                 (.., Some(m)) => (m.take_peaks(), m.rms()),
                 _ => ([0.0; 2], [0.0; 2]),
             };
             v.feed(p, r, now, dt);
         }
-        lv.retain(|id, v| id == MASTER || meters.contains_key(id) || inputs.contains_key(id) || v.active());
+        lv.retain(|id, v| id == MASTER || id == PREVIEW || meters.contains_key(id) || inputs.contains_key(id) || v.active());
         lv.values().any(MeterView::active)
     });
     if active {
@@ -618,9 +625,62 @@ fn set_level(project: &mut Project, s: &Strip, pan: bool, v: f32) {
     project.mark_modified();
 }
 
+/// R57: the preview bus's meter id.
+pub const PREVIEW: &str = "<preview bus>";
+
+/// R57: View › Mixer Preview Fader's strip: the preview bus (what Project Media, the Explorer and the Trimmer preview)
+/// with its Mute and Solo (the master is silent while it is soloed), its meter and its fader (`gain`, linear; a
+/// double-click resets 0 dB). A preference, no undo step.
+fn preview_strip(ui: &mut Ui, r: Rect, bus: &PreviewBus, gain: &mut f32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let t = theme::get();
+    let p = ui.painter().clone();
+    super::widgets::strip_card(&p, r.shrink2(vec2(1.0, 0.0)), false);
+    let id = ui.id().with("preview_strip");
+    let (cx, top) = (r.center().x.round(), r.min.y + 8.0);
+    for (k, (icon, flag, tip)) in [(Icon::Mute, &bus.mute, "Mute"), (Icon::Solo, &bus.solo, "Solo (the master is silent)")].into_iter().enumerate() {
+        let b = Rect::from_min_size(pos2(cx - 21.0 + 22.0 * k as f32, top), vec2(20.0, 18.0));
+        if toggle(ui, &p, b, id.with(k), Some(icon), "", flag.load(Relaxed), tip) {
+            flag.store(!flag.load(Relaxed), Relaxed);
+        }
+    }
+    let (y0, y1) = (top + 30.0, r.max.y - 40.0);
+    if y1 - y0 < 40.0 {
+        return;
+    }
+    // The meter right of the fader, the fader travelling the meter's height.
+    let well = Rect::from_min_max(pos2(cx + 6.0, y0), pos2(cx + 20.0, y1));
+    super::widgets::meter_well(&p, well, &t);
+    paint_levels(&p, well, &level(ui.ctx(), PREVIEW));
+    let x = cx - 12.0;
+    super::widgets::groove_v(&p, x, Rangef::new(y0, y1), &t.metal);
+    let to_y = |g: f32| y1 - (y1 - y0) * fader_pos(g);
+    let thumb = Rect::from_center_size(pos2(x + 0.5, to_y(*gain).round()), vec2(25.0, 13.0));
+    let hit = Rect::from_x_y_ranges(thumb.expand(3.0).x_range(), Rangef::new(y0 - 6.0, y1 + 6.0));
+    let db = if *gain <= 1e-5 { "-Inf. dB".to_string() } else { format!("{:.1} dB", 20.0 * gain.log10() + 0.0) };
+    let resp = ui.interact(hit, id.with("fader"), Sense::click_and_drag()).on_hover_text(format!("Preview: {db}"));
+    if resp.double_clicked() {
+        *gain = 1.0;
+    } else if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+        *gain = fader_gain((y1 - pos.y) / (y1 - y0));
+    }
+    super::widgets::fader_thumb(&p, thumb, &t.metal, None);
+    p.text(pos2(cx, y1 + 10.0), Align2::CENTER_CENTER, db, t.font(t.font.meter + 1.0), t.text);
+    p.text(pos2(cx, r.max.y - 12.0), Align2::CENTER_CENTER, "Preview", t.font(t.font.ui), t.text);
+}
+
 /// The Mixing Console body: the Channel List (strip check boxes) and the channel strips, each with (top down) Insert
-/// FX, Sends, I/O, VU Meters, Peak Meters, Faders and its label. Every control edit is one undo step.
-pub fn mixing_console(ui: &mut Ui, view: &mut ConsoleView, prefs: &ConsolePrefs, project: &mut Project, history: &mut History, sel: &mut Selection) {
+/// FX, Sends, I/O, VU Meters, Peak Meters, Faders and its label. Every control edit is one undo step. R57: `preview`,
+/// with View › Mixer Preview Fader on: the preview bus and its fader level, as a strip after the others.
+pub fn mixing_console(
+    ui: &mut Ui,
+    view: &mut ConsoleView,
+    prefs: &ConsolePrefs,
+    project: &mut Project,
+    history: &mut History,
+    sel: &mut Selection,
+    preview: Option<(&PreviewBus, &mut f32)>,
+) {
     let t = theme::get();
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, 0.0, t.panel_bg);
@@ -652,7 +712,12 @@ pub fn mixing_console(ui: &mut Ui, view: &mut ConsoleView, prefs: &ConsolePrefs,
     let h = (area.height() - 2.0).max(330.0 + 26.0 * targets.len() as f32 + if prefs.regions[VU_R] { 100.0 } else { 0.0 });
     let mut child = ui.new_child(UiBuilder::new().max_rect(area));
     ScrollArea::both().id_salt("console_strips").auto_shrink(false).show(&mut child, |ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(w * shown.len() as f32, h), Sense::hover());
+        let n = shown.len() + usize::from(preview.is_some());
+        let (r, _) = ui.allocate_exact_size(vec2(w * n as f32, h), Sense::hover());
+        if let Some((bus, gain)) = preview {
+            let x = Rangef::new(r.min.x + w * shown.len() as f32, r.min.x + w * n as f32 - 1.0);
+            preview_strip(ui, Rect::from_x_y_ranges(x, r.y_range()), bus, gain);
+        }
         let (regs, label) = regions(prefs, targets.len(), h);
         for (k, (s, name, color)) in shown.iter().enumerate() {
             let x = Rangef::new(r.min.x + w * k as f32, r.min.x + w * (k + 1) as f32 - 1.0);

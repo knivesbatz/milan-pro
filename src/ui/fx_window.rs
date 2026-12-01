@@ -120,7 +120,8 @@ pub fn key_time(p: &Project, target: &FxTarget) -> Option<(f64, f64, f64)> {
         FxTarget::Track(_) | FxTarget::VideoOutput | FxTarget::AudioMaster | FxTarget::Compositor(_) | FxTarget::Bus(_) => {
             Some((cur.max(0.0), crate::render::content_end(p).max(cur).max(1.0), 0.0))
         }
-        FxTarget::Media(_) | FxTarget::Transition(_) => None,
+        // R57: Media FX are not keyframed (their values hold over the whole file).
+        FxTarget::Media(_) | FxTarget::MediaFx(_) | FxTarget::Transition(_) => None,
     }
 }
 
@@ -276,6 +277,7 @@ impl FxWindow {
             FxTarget::VideoOutput => "Video Output FX".into(),
             FxTarget::AudioMaster => "Audio Master FX".into(),
             FxTarget::Media(id) => format!("Video Media Generators: {}", p.media_pool.iter().find(|m| m.id == *id).map_or("", |m| m.name.as_str())),
+            FxTarget::MediaFx(id) => format!("{kind} Media FX: {}", p.media_pool.iter().find(|m| m.id == *id).map_or("", |m| m.name.as_str())),
             FxTarget::Transition(id) => format!("Transition: {}", clip(edit::split_owner(id).0)),
             FxTarget::Compositor(id) => format!("Compositor: Track {}", p.find_track(id).map_or(0, |t| t.1 + 1)),
             FxTarget::Bus(id) => {
@@ -298,7 +300,10 @@ impl FxWindow {
     /// Draw the window and apply its edits. False once it is closed (× or the target is gone); a status message.
     pub fn show(&mut self, ctx: &Context, project: &mut Project, history: &mut History, users: &mut Vec<UserPreset>) -> (bool, Option<String>) {
         let Some((orig, editable)) = edit::fx_list(project, &self.target) else { return (false, None) };
-        let chain = matches!(self.target, FxTarget::Event(_) | FxTarget::Track(_) | FxTarget::VideoOutput | FxTarget::AudioMaster | FxTarget::Bus(_));
+        let chain = matches!(
+            self.target,
+            FxTarget::Event(_) | FxTarget::Track(_) | FxTarget::VideoOutput | FxTarget::AudioMaster | FxTarget::Bus(_) | FxTarget::MediaFx(_)
+        );
         let audio = edit::fx_is_audio(project, &self.target);
         let kind = if audio { PluginKind::AudioFx } else { PluginKind::VideoFx };
         let fps = project.settings.frame_rate;

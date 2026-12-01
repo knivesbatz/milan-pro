@@ -207,6 +207,17 @@ impl MeridianApp {
             ui_scale: self.prefs.ui_scale.unwrap_or(0),
             slip_all_takes: self.prefs.slip_all_takes,
             time_colors: self.prefs.time_display_colors,
+            media_fx: self
+                .focus_clip(true)
+                .and_then(|id| self.project.clip(&id))
+                .and_then(|c| edit::media_of(&self.project, c))
+                .is_some_and(edit::media_fx_ok),
+            parent_media: clip.and_then(|c| edit::media_of(&self.project, c)).is_some_and(|m| m.subclip.is_some()),
+            sound_clip: clip.and_then(|c| edit::media_of(&self.project, c)).is_some_and(crate::engine::analysis::wants_loudness),
+            preview_fader: self.prefs.preview_fader,
+            previewing: self.previewing.is_some() || self.audio.previewing(),
+            auto_preview: self.prefs.auto_preview,
+            master_solo: self.audio.master.solo.load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 
@@ -1446,7 +1457,9 @@ impl MeridianApp {
                 let Some(clip) = self.project.timeline.tracks(cr.is_video).get(cr.track_idx).and_then(|t| t.clips.get(cr.clip_idx)) else { return };
                 let Some(idx) = self.project.media_pool.iter().position(|m| Some(&m.id) == clip.media_id.as_ref()) else { return };
                 if c == EventOpenInTrimmer {
-                    self.trimmer.open(self.project.media_pool[idx].path.clone());
+                    // R57: a subclip opens as itself (Open Parent Media in Trimmer opens its file).
+                    let m = &self.project.media_pool[idx];
+                    self.trimmer.open_item(m.path.clone(), Some(m.id.clone()));
                     self.dock.open(Panel::Trimmer);
                 } else {
                     self.selected_media = Some(idx);
@@ -1498,6 +1511,45 @@ impl MeridianApp {
                 }
             }
             BypassAudioFx => self.bypass_audio_fx = !self.bypass_audio_fx,
+            // R57: the focus video event's media.
+            MediaFx => {
+                let media = self.focus_clip(true).and_then(|id| self.project.clip(&id)).and_then(|c| c.media_id.clone());
+                if let Some(id) = media {
+                    self.open_fx(edit::FxTarget::MediaFx(id));
+                }
+            }
+            OpenParentInTrimmer => {
+                if let Some(id) = self.sel.clips.last().and_then(|id| self.project.clip(id)).and_then(|c| c.media_id.clone()) {
+                    self.open_parent(ctx, &id);
+                }
+            }
+            BeatDetection => {
+                if let Some(id) = self.sel.clips.last().and_then(|id| self.project.clip(id)).and_then(|c| c.media_id.clone()) {
+                    self.detect_tempo(ctx, &[id], true);
+                }
+            }
+            ImportBwf => self.import_broadcast_wave(ctx),
+            PreviewFader => {
+                self.prefs.preview_fader = !self.prefs.preview_fader;
+                if self.prefs.preview_fader {
+                    self.dock.open(Panel::MixingConsole);
+                }
+                self.save_prefs();
+            }
+            StopPreview => {
+                self.stop_media_preview();
+                self.trimmer.stop();
+            }
+            AutoPreview(explorer) => {
+                let k = explorer as usize;
+                self.prefs.auto_preview[k] = !self.prefs.auto_preview[k];
+                self.save_prefs();
+            }
+            MasterSolo => {
+                use std::sync::atomic::Ordering::Relaxed;
+                let s = &self.audio.master.solo;
+                s.store(!s.load(Relaxed), Relaxed);
+            }
             // Arm for Record: the selected audio tracks follow the focus one. An unsaved project first asks where its
             // recordings go.
             Arm => {

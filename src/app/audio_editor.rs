@@ -20,12 +20,34 @@ pub(super) struct Watch {
     checked: Option<Instant>,
     tx: Sender<(PathBuf, Result<MediaItem, String>)>,
     rx: Receiver<(PathBuf, Result<MediaItem, String>)>,
+    /// R57: files Project Media › Refresh is reading again.
+    refreshing: Vec<PathBuf>,
 }
 
 impl Default for Watch {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { files: Vec::new(), checked: None, tx, rx }
+        Self { files: Vec::new(), checked: None, tx, rx, refreshing: Vec::new() }
+    }
+}
+
+impl Watch {
+    /// Probe `path` on a thread; the result reaches the project as a file the audio editor saved does.
+    fn probe(&self, ctx: &egui::Context, path: PathBuf) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = crate::media::probe_media(&path).map_err(|e| e.to_string());
+            let _ = tx.send((path, r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// R57: Project Media › Refresh: read `path` again.
+    pub(super) fn reread(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if !self.refreshing.contains(&path) {
+            self.refreshing.push(path.clone());
+            self.probe(ctx, path);
+        }
     }
 }
 
@@ -42,15 +64,9 @@ pub(super) fn copy_name(path: &Path) -> PathBuf {
 }
 
 /// `fresh` (the file probed again) into `old`: the file's properties change, its place in the project (id, name, a
-/// subclip's span) stays. True when anything changed.
+/// subclip's span) stays (R57: as Project Media › Refresh does, `edit::reread`). True when anything changed.
 pub(super) fn refresh(old: &mut MediaItem, fresh: MediaItem) -> bool {
-    let before = old.clone();
-    if old.subclip.is_none() {
-        old.duration = fresh.duration;
-    }
-    (old.sample_rate, old.codec, old.audio_streams, old.video_streams, old.markers) =
-        (fresh.sample_rate, fresh.codec, fresh.audio_streams, fresh.video_streams, fresh.markers);
-    serde_json::to_value(&before).ok() != serde_json::to_value(&*old).ok()
+    edit::reread(old, fresh)
 }
 
 impl MeridianApp {
@@ -113,6 +129,8 @@ impl MeridianApp {
     /// updates its media and rebuilds their peaks. Files no media in the project uses any more are let go.
     pub(super) fn tick_audio_editor(&mut self, ctx: &egui::Context) {
         while let Ok((path, r)) = self.audio_edits.rx.try_recv() {
+            let refreshed = self.audio_edits.refreshing.contains(&path);
+            self.audio_edits.refreshing.retain(|p| *p != path);
             match r {
                 Ok(fresh) => {
                     let (mut ids, mut changed) = (Vec::new(), false);
@@ -138,7 +156,11 @@ impl MeridianApp {
                         // The file changed on disk, not the project: no undo step, but the project is saved with it.
                         self.project.mark_modified();
                     }
-                    self.message = Some(format!("{} changed in the audio editor and was read again.", path.display()));
+                    self.message = Some(if refreshed {
+                        format!("Refresh: {} was read again.", path.display())
+                    } else {
+                        format!("{} changed in the audio editor and was read again.", path.display())
+                    });
                 }
                 Err(e) => self.message = Some(format!("Could not read {} again: {e}", path.display())),
             }
