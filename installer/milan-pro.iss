@@ -71,6 +71,9 @@ Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ffmpeg\*"; DestDir: "{app}"; Flags: ignoreversion
 ; VEGAS scripts for File > Import > VEGAS Project (run from VEGAS's Tools > Scripting > Run Script...).
 Source: "..\tools\vegas\*.cs"; DestDir: "{app}\vegas"; Flags: ignoreversion
+; R60: Milan Pro's example scripts for its own Tools > Scripting menu (Rhai, docs/SCRIPTING.md), read from the Script
+; Menu folder beside MilanPro.exe after the user's %APPDATA%\MilanPro\Script Menu (src/app/scripting.rs).
+Source: "..\assets\script-menu\*.rhai"; DestDir: "{app}\Script Menu"; Flags: ignoreversion
 ; Film Emulation's film profiles: CC BY-SA 4.0 data (adapted from Fotufilm, fotufilm.com) with their LICENSE and
 ; NOTICE.txt, read from the film-profiles folder beside MilanPro.exe (crates/milan-engine/src/film/stock.rs).
 Source: "..\crates\milan-engine\assets\film-profiles\*"; DestDir: "{app}\film-profiles"; Flags: ignoreversion

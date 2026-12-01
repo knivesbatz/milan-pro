@@ -89,6 +89,8 @@ pub struct CmdState {
     pub open_panels: Vec<Panel>,
     pub quality: Option<Quality>,
     pub recent: Vec<String>,
+    /// R60: the script menu (`Command::Script` id, name).
+    pub scripts: Vec<(u32, String)>,
     pub tool: super::EditTool,
     /// A selected event is in a group.
     pub in_group: bool,
@@ -381,6 +383,9 @@ impl CmdState {
             StopPreview => self.previewing,
             ImportBwf | PreviewFader | AutoPreview(_) | MasterSolo => true,
             ExportSubtitles => self.subtitle_tracks,
+            // R60.
+            RunScript | RescanScripts => true,
+            Script(id) => self.scripts.iter().any(|s| s.0 == id),
             Window(_) | ShowWindow(_) => true,
             _ => false,
         }
@@ -700,6 +705,8 @@ pub enum M {
     Streams,
     /// R10b: Channels ▸ of a multichannel source: a radio per stereo pair and the downmix.
     Pairs,
+    /// R60: Tools › Scripting: the scripts of the script menu folders, by name.
+    Scripts,
 }
 
 use M::*;
@@ -737,6 +744,15 @@ fn show_item(ui: &mut Ui, item: &M) {
         Streams => {
             for n in 0..state(ui.ctx()).streams.max(1) {
                 cmd(ui, &format!("Stream &{}", n + 1), SetStream(n));
+            }
+        }
+        Scripts => {
+            let st = state(ui.ctx());
+            for (id, name) in &st.scripts {
+                cmd(ui, &name.replace('&', "&&"), Script(*id));
+            }
+            if st.scripts.is_empty() {
+                off(ui, "(no scripts)", Fixed("no .rhai scripts in the Script Menu folders: add some, then Rescan Script Menu Folder"));
             }
         }
         Pairs => {
@@ -1196,8 +1212,10 @@ pub const TOOLS: &[M] = &[
     Sub(
         "Scrip&ting",
         &[
-            X("Ru&n Script...", NotPlanned("R60")),
-            X("Res&can Script Menu Folder", NotPlanned("R60")),
+            C("Ru&n Script...", RunScript),
+            C("Res&can Script Menu Folder", RescanScripts),
+            S,
+            Scripts,
             S,
             C("&Batch Render", BatchRender),
             C("&Render Audio Tracks", RenderAudioTracks),
@@ -1416,6 +1434,8 @@ pub fn named_commands() -> Vec<(String, Command)> {
             out.push((r.1.to_string(), r.0));
         }
     }
+    // R60: the script menu's scripts.
+    out.extend(keymap::scripts().into_iter().map(|(name, id)| (format!("Tools.Scripting.{name}"), Script(id))));
     out
 }
 
@@ -1430,7 +1450,7 @@ pub fn greyed(items: &[M], out: &mut Vec<(String, Why)>) {
                 greyed(items, out);
                 None
             }
-            S | Recent | UserLayouts | Streams | Pairs => None,
+            S | Recent | UserLayouts | Streams | Pairs | Scripts => None,
         };
         if let Some((l, w)) = row {
             let l = keymap::mnemonic(l).0;
@@ -2303,6 +2323,8 @@ mod tests {
             greyed(items, &mut all);
         }
         assert!(!all.iter().any(|(_, w)| *w == NotPlanned("R57")) && all.iter().any(|(_, w)| *w == NotPlanned("R59")), "{all:?}");
+        // R60 built Tools › Scripting (Run Script..., Rescan Script Menu Folder and the script menu).
+        assert!(!all.iter().any(|(l, w)| *w == NotPlanned("R60") || l.contains("Script")), "{all:?}");
         // R18a built the Metronome and the other commands it named: nothing waits on it any more.
         assert!(!rows.iter().any(|(l, w)| l == "Metronome" || *w == Later("R18a")), "{rows:?}");
         // R1 built snapping, the grid and the ruler formats: nothing in the menus waits on it any more.
@@ -2345,8 +2367,8 @@ mod tests {
             }
         }
         // R49 settled about ten Later("R49") rows, 14.14 five NotPlanned("R57") ones, R58 its 23 NotPlanned("R58") ones,
-        // R57 the rest of its own (about 25).
-        assert!(found > 65, "{found}");
+        // R57 the rest of its own (about 25), R60 its two (the script menu's empty row added one Fixed): 76 then.
+        assert!(found > 70, "{found}");
     }
 
     /// R15: menus show the user's keys, and Customize Keyboard names commands by menu path.
@@ -2365,6 +2387,16 @@ mod tests {
         keymap::set_overrides(&keymap::Overrides::new());
         assert_eq!(mine, "Ctrl+Alt+F9");
         assert_eq!(keymap::shortcut_text(Preferences), "");
+        // R60: a script of the script menu is named by its menu path and takes keys like any command.
+        keymap::set_scripts(vec![("Fade & Go".into(), 7)]);
+        let named = named_commands();
+        let ov = keymap::Overrides::from([(keymap::name(Script(7)), vec!["Ctrl+Alt+F8".to_string()])]);
+        keymap::set_overrides(&ov);
+        let key = keymap::shortcut_text(Script(7));
+        keymap::set_scripts(Vec::new());
+        keymap::set_overrides(&keymap::Overrides::new());
+        assert_eq!(named.iter().find(|n| n.1 == Script(7)).map(|n| n.0.as_str()), Some("Tools.Scripting.Fade & Go"));
+        assert_eq!((key.as_str(), keymap::shortcut_text(Script(7)).as_str()), ("Ctrl+Alt+F8", ""));
     }
 
     /// A save that cannot write (missing or read-only folder) comes back as an error for the status bar, and the

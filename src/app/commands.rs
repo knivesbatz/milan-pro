@@ -115,6 +115,7 @@ impl MeridianApp {
             open_panels: Panel::ALL.into_iter().filter(|p| self.dock.is_open(*p)).collect(),
             quality: Some(self.preview.quality),
             recent: self.prefs.recent.clone(),
+            scripts: self.scripts.iter().map(|s| (s.id, s.name.clone())).collect(),
             tool: self.tool,
             in_group: self.project.find_clips(&self.sel.clips).iter().any(|r| tl.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].group.is_some()),
             last_edit: !self.post_edit_ops().is_empty(),
@@ -1110,6 +1111,14 @@ impl MeridianApp {
                 self.message = Some(format!("Inserted {n} subtitles from the regions"));
             }
             ExportSubtitles => self.subs_export = Some(dialogs::SubtitleExport::new()),
+            // R60: Tools › Scripting.
+            RunScript => self.run_script_dialog(),
+            RescanScripts => {
+                self.rescan_scripts();
+                let n = self.scripts.len();
+                self.message = Some(format!("{n} script{} in the script menu", if n == 1 { "" } else { "s" }));
+            }
+            Script(id) => self.run_menu_script(id),
             ImportMediaFromProject => {
                 if let Some(path) = rfd::FileDialog::new().add_filter("Milan Pro Project", &["mnle"]).pick_file() {
                     self.media_from = Some(dialogs::MediaFromProject::new(path));
@@ -2998,7 +3007,7 @@ impl MeridianApp {
 
     /// Batch renders show their progress in the Render Queue window (modal, as VEGAS renders a script's renders),
     /// or in the status bar when Render in the background is on.
-    fn batch_started(&mut self, ids: Vec<String>) {
+    pub(super) fn batch_started(&mut self, ids: Vec<String>) {
         if !ids.is_empty() && !self.prefs.render_background {
             (self.queue_win.open, self.queue_win.batch) = (true, ids);
         }
