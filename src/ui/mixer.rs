@@ -594,6 +594,15 @@ fn ctl(project: &Project, s: &Strip) -> Option<Ctl> {
     })
 }
 
+/// The automation owner strip `s`'s controls show and write with Show Automation Controls: a track's or bus's id, the
+/// master's `edit::MASTER`.
+fn strip_automation(s: &Strip) -> Option<String> {
+    Some(match s {
+        Strip::Track(id) | Strip::Bus(id) => id.clone(),
+        Strip::Master => edit::MASTER.to_string(),
+    })
+}
+
 fn track_mut<'a>(project: &'a mut Project, id: &str) -> Option<&'a mut Track> {
     project.timeline.audio_tracks.iter_mut().find(|t| t.id == id)
 }
@@ -1062,11 +1071,9 @@ fn strip(
                 }
             }
         }
-        // R8c: with Show Automation Controls, a track's or bus's Pan and fader show (and write) its envelopes.
-        let sid = match s {
-            Strip::Track(id) | Strip::Bus(id) => Some(id.clone()),
-            Strip::Master => None,
-        };
+        // R8c: with Show Automation Controls, a track's or bus's Pan and fader show (and write) its envelopes; the
+        // master strip's fader its Volume envelope (R10c), as the Master Bus window's and the Master bus track's do.
+        let sid = strip_automation(s);
         let auto = sid.as_deref().and_then(|id| Some((id, super::automation::control_mode(project, id)?)));
         let c = match auto {
             Some((id, _)) => {
@@ -1254,6 +1261,20 @@ fn rename(ui: &mut Ui, view: &mut ConsoleView, project: &mut Project, history: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R10c: with the master's automation controls shown (a mode other than Off), the Mixing Console's master fader
+    /// is an automation control of the master's Volume envelope, as a track's is of its own; Off leaves it the gain.
+    #[test]
+    fn master_strip_fader_follows_the_automation() {
+        let mut p = Project::new("t");
+        let owner = strip_automation(&Strip::Master).expect("an owner");
+        assert_eq!(owner, edit::MASTER);
+        assert_eq!(super::super::automation::control_mode(&p, &owner), None, "Off");
+        assert!(edit::set_automation(&mut p, std::slice::from_ref(&owner), Some(AutoMode::Touch), Some(true)));
+        assert_eq!(super::super::automation::control_mode(&p, &owner), Some(AutoMode::Touch));
+        let tid = p.timeline.audio_tracks[0].id.clone();
+        assert_eq!(strip_automation(&Strip::Track(tid.clone())), Some(tid));
+    }
 
     #[test]
     fn meter_ballistics_hold_and_clip() {

@@ -40,7 +40,13 @@ pub(super) struct Ev<'a> {
     pub offline: bool,
     /// R18a: View › Event Media Markers: the media's markers as (timeline time, name), and Show Marker Labels.
     pub marks: Vec<(f64, String)>,
+    /// A WAV file's media regions (`MediaItem::regions`), shown with the markers: each start (with its name) and
+    /// end (no name) as (timeline time, name), drawn in the region colour.
+    pub regions: Vec<(f64, String)>,
     pub labels: bool,
+    /// VEGAS's out-of-sync offset ("+0;05"): how far the event plays late (or early) against the other half of its
+    /// A/V pair (`edit::sync_offset`); None while they are in step.
+    pub sync_off: Option<String>,
     /// View › Event Length: the event's length, shown in its lower right corner.
     pub length: Option<String>,
 }
@@ -49,27 +55,55 @@ pub(super) struct Ev<'a> {
 /// pass of a looping event.
 // shortcut: placed at the event's plain rate, so a Velocity envelope moves them off; integrate it if users ask.
 pub(super) fn media_marks(c: &Clip, m: &crate::project::MediaItem) -> Vec<(f64, String)> {
+    m.media_markers().into_iter().flat_map(|(at, name)| places(c, m, at).into_iter().map(move |t| (t, name.clone()))).collect()
+}
+
+/// Where media `m`'s regions start (with their names) and end (no name) in event `c`, as `media_marks` places markers.
+pub(super) fn media_region_marks(c: &Clip, m: &crate::project::MediaItem) -> Vec<(f64, String)> {
+    let mut out = Vec::new();
+    for (a, b, name) in &m.regions {
+        out.extend(places(c, m, *a).into_iter().map(|t| (t, name.clone())));
+        out.extend(places(c, m, *b).into_iter().map(|t| (t, String::new())));
+    }
+    out
+}
+
+/// The timeline times inside event `c` where it plays its media `m`'s file time `at`, on each pass of a loop.
+fn places(c: &Clip, m: &crate::project::MediaItem, at: f64) -> Vec<f64> {
     let (rate, end) = (c.rate.max(1e-9), c.position + c.duration);
     let len = edit::loop_len(c, m);
+    let s = at - m.file_time(0.0);
     let mut out = Vec::new();
-    for (at, name) in m.media_markers() {
-        let s = at - m.file_time(0.0);
-        if s < 0.0 || (m.duration > 0.0 && s > m.duration) {
-            continue;
+    if s < 0.0 || (m.duration > 0.0 && s > m.duration) {
+        return out;
+    }
+    for pass in 0.. {
+        let s = s + pass as f64 * len.unwrap_or(0.0);
+        let d = (s - c.in_point) / rate;
+        let t = if c.reverse { end - d } else { c.position + d };
+        if d >= 0.0 && t >= c.position && t <= end {
+            out.push(t);
         }
-        for pass in 0.. {
-            let s = s + pass as f64 * len.unwrap_or(0.0);
-            let d = (s - c.in_point) / rate;
-            let t = if c.reverse { end - d } else { c.position + d };
-            if d >= 0.0 && t >= c.position && t <= end {
-                out.push((t, name.clone()));
-            }
-            if len.is_none() || d > c.duration || pass > 10_000 {
-                break;
-            }
+        if len.is_none() || d > c.duration || pass > 10_000 {
+            break;
         }
     }
     out
+}
+
+/// VEGAS's out-of-sync offset of event `id`: how far it is out of step with the other half of its A/V pair (a group
+/// mate playing the same media, `edit::sync_offset`) in the ruler's short timecode, signed ("+0;05" plays late, "-1;02"
+/// early); None within half a frame.
+pub(super) fn sync_tag(project: &crate::project::Project, c: &Clip, fps: f64) -> Option<String> {
+    if c.group.is_none() || c.media_id.is_none() {
+        return None;
+    }
+    let off = edit::sync_offset(project, &c.id)?;
+    let fps = if fps > 0.0 { fps } else { 30.0 };
+    if off.abs() < 0.5 / fps {
+        return None;
+    }
+    Some(format!("{}{}", if off > 0.0 { "+" } else { "-" }, super::ruler::short_tc(off.abs(), fps)))
 }
 
 impl Ev<'_> {
@@ -143,6 +177,7 @@ pub(super) fn paint_event(
     paint_notches(p, ev, lane_bg);
     paint_media_marks(p, t, ev);
     paint_length(p, t, ev, body);
+    paint_sync_offset(p, ev, body);
     if r.width() >= 3.0 {
         p.rect_filled(Rect::from_x_y_ranges(r.x_range(), Rangef::new(r.max.y - 1.0, r.max.y)), 0.0, mul(ev.color, 0.73));
     }
@@ -169,16 +204,33 @@ pub(super) fn paint_event(
 fn paint_media_marks(p: &Painter, t: &Theme, ev: &Ev) {
     let r = ev.rect;
     let pm = p.with_clip_rect(r.intersect(p.clip_rect()));
-    for (at, name) in ev.marks.iter().map(|(t, n)| (*t, n.as_str())) {
+    let marks = ev.marks.iter().map(|(at, n)| (*at, n.as_str(), t.marker_flag, t.marker_text));
+    let regions = ev.regions.iter().map(|(at, n)| (*at, n.as_str(), t.region_flag, t.region_text));
+    for (at, name, flag, ink) in marks.chain(regions) {
         let x = (r.min.x as f64 + (at - ev.clip.position) * ev.pps).floor() as f32;
-        pm.rect_filled(Rect::from_x_y_ranges(Rangef::new(x, x + 1.0), r.y_range()), 0.0, t.marker_flag);
+        pm.rect_filled(Rect::from_x_y_ranges(Rangef::new(x, x + 1.0), r.y_range()), 0.0, flag);
         if ev.labels && !name.is_empty() {
-            let g = pm.layout_no_wrap(name.to_string(), t.font(10.0), t.marker_text);
+            let g = pm.layout_no_wrap(name.to_string(), t.font(10.0), ink);
             let y = r.max.y - g.size().y - 3.0;
-            pm.rect_filled(Rect::from_min_size(pos2(x + 1.0, y), g.size() + vec2(4.0, 0.0)), 0.0, t.marker_flag);
-            pm.galley(pos2(x + 3.0, y), g, t.marker_text);
+            pm.rect_filled(Rect::from_min_size(pos2(x + 1.0, y), g.size() + vec2(4.0, 0.0)), 0.0, flag);
+            pm.galley(pos2(x + 3.0, y), g, ink);
         }
     }
+}
+
+/// The out-of-sync offset (`Ev::sync_off`) in the body's upper left corner (clear of the marker labels along the
+/// bottom), white on red as VEGAS draws it, when the event is wide and tall enough to hold it.
+fn paint_sync_offset(p: &Painter, ev: &Ev, body: Rect) {
+    let Some(text) = &ev.sync_off else { return };
+    let g = p.layout_no_wrap(text.clone(), FontId::proportional(10.0), Color32::WHITE);
+    let size = g.size() + vec2(6.0, 2.0);
+    if body.width() < size.x + 8.0 || body.height() < size.y + 2.0 {
+        return;
+    }
+    let r = Rect::from_min_size(body.min + vec2(2.0, 2.0), size);
+    let pr = p.with_clip_rect(body.intersect(p.clip_rect()));
+    pr.rect_filled(r, 2.0, Color32::from_rgb(200, 32, 32));
+    pr.galley(r.min + vec2(3.0, 1.0), g, Color32::WHITE);
 }
 
 /// View › Event Length: the length in the body's lower right corner, on a tag in the event's own darker colour, when
@@ -416,11 +468,15 @@ fn paint_header(p: &Painter, t: &Theme, ev: &Ev, bar: Rect) {
     }
 }
 
-/// The event's name, with "◄" when reversed and "(rate 150%)" when not at normal speed.
+/// The event's name, with "◄" when reversed, "(rate 150%)" when not at normal speed and, for an audio event whose
+/// pitch is changed, "(pitch +2.00)" in semitones (VEGAS shows the pitch change on the event).
 fn label(c: &Clip) -> String {
     let mut s = if c.reverse { format!("◄ {}", c.name) } else { c.name.clone() };
     if (c.rate - 1.0).abs() > 1e-9 {
         s += &format!(" (rate {:.0}%)", c.rate * 100.0);
+    }
+    if c.pitch_cents != 0.0 {
+        s += &format!(" (pitch {:+.2})", c.pitch_cents / 100.0);
     }
     s
 }
@@ -525,8 +581,10 @@ mod tests {
                     empty: false,
                     offline,
                     marks: Vec::new(),
+                    regions: Vec::new(),
                     labels: false,
                     length: None,
+                    sync_off: None,
                 };
                 paint_event(&p, &t, &ev, Color32::BLACK, None, &mut |_| None);
             });
@@ -583,5 +641,76 @@ mod tests {
         let sub = crate::project::MediaItem { duration: 3.0, subclip: Some(crate::project::Subclip { parent: "m".into(), start: 4.0 }), ..m.clone() };
         (c.reverse, c.duration) = (false, 3.0);
         assert_eq!(media_marks(&c, &sub), s(&[(11.0, "b")]));
+        // A WAV file's regions: the start with its name and the end, placed as markers are.
+        let wav = crate::project::MediaItem { regions: vec![(1.0, 2.5, "Chorus".into())], ..m.clone() };
+        c.in_point = 0.0;
+        c.duration = 6.0;
+        assert_eq!(media_region_marks(&c, &wav), s(&[(11.0, "Chorus"), (12.5, "")]));
+    }
+
+    /// The out-of-sync offset of a grouped A/V pair: none in step, "+0:05" on the audio moved 5 frames late (and "-0:05"
+    /// on the video); not for an ungrouped event. The name shows a pitch change in semitones. Both are painted.
+    #[test]
+    fn out_of_sync_offset_and_pitch_show_on_the_event() {
+        use crate::project::{MediaItem, MediaType, Project};
+        let mut p = Project::new("t");
+        p.settings.frame_rate = 25.0;
+        p.media_pool.push(MediaItem { id: "m".into(), media_type: MediaType::Video, duration: 10.0, ..Default::default() });
+        let mut v = Clip::new("v", 2.0, 4.0);
+        (v.media_id, v.group) = (Some("m".into()), Some("g".into()));
+        let mut a = v.clone();
+        a.id = "a-1".into();
+        p.timeline.video_tracks[0].clips.push(v.clone());
+        p.timeline.audio_tracks[0].clips.push(a.clone());
+        assert_eq!(sync_tag(&p, &a, 25.0), None, "in step");
+        p.timeline.audio_tracks[0].clips[0].position += 0.2;
+        let a = p.timeline.audio_tracks[0].clips[0].clone();
+        let five = super::super::ruler::short_tc(0.2, 25.0);
+        assert!(five.ends_with("05"), "{five}");
+        assert_eq!((sync_tag(&p, &a, 25.0), sync_tag(&p, &v, 25.0)), (Some(format!("+{five}")), Some(format!("-{five}"))));
+        p.timeline.audio_tracks[0].clips[0].group = None;
+        assert_eq!(sync_tag(&p, &p.timeline.audio_tracks[0].clips[0].clone(), 25.0), None, "ungrouped: no partner");
+        let mut pitched = a.clone();
+        pitched.pitch_cents = 250.0;
+        assert_eq!(label(&pitched), format!("{} (pitch +2.50)", a.name));
+        let ctx = Context::default();
+        let full = ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 200.0))), ..Default::default() }, |ctx| {
+            let p = ctx.layer_painter(LayerId::background());
+            let t = crate::ui::theme::get();
+            let ev = Ev {
+                rect: Rect::from_min_size(pos2(10.0, 10.0), vec2(400.0, 60.0)),
+                clip: &pitched,
+                color: Color32::from_rgb(120, 140, 200),
+                is_video: false,
+                still: false,
+                aspect: 16.0 / 9.0,
+                selected: false,
+                hovered: false,
+                ripple: false,
+                level: None,
+                dim: false,
+                generated: false,
+                pps: 100.0,
+                fps: 25.0,
+                wave_zoom: 1.0,
+                loop_len: None,
+                offset: 0.0,
+                empty: false,
+                offline: false,
+                marks: Vec::new(),
+                regions: vec![(1.0, "Chorus".into())],
+                labels: true,
+                length: None,
+                sync_off: Some("+0;05".into()),
+            };
+            paint_event(&p, &t, &ev, Color32::BLACK, None, &mut |_| None);
+        });
+        let texts: Vec<String> = full
+            .shapes
+            .into_iter()
+            .filter_map(|s| if let epaint::Shape::Text(t) = s.shape { Some(t.galley.text().to_string()) } else { None })
+            .collect();
+        assert!(["+0;05", "Chorus"].iter().all(|w| texts.iter().any(|t| t == w)), "{texts:?}");
+        assert!(texts.iter().any(|t| t.ends_with("(pitch +2.50)")), "{texts:?}");
     }
 }

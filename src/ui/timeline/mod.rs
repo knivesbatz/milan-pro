@@ -1030,6 +1030,16 @@ pub fn draw_timeline(
     // double-click on the line (a click, with the Envelope tool) adds a point there. Events and the cursor stay.
     let clicks = response.clicked() || response.secondary_clicked() || response.double_clicked();
     let env_click = response.interact_pointer_pos().filter(|_| clicks).and_then(|p| env_hit(project, p).map(|h| (p, h)));
+    // The event edge under the pointer (a trim zone): (event, its end edge, the edge's time).
+    let edge_at = |project: &Project| {
+        let (cr, mode) = hit_clip(project, response.interact_pointer_pos()?)?;
+        let c = &project.timeline.tracks(cr.is_video)[cr.track_idx].clips[cr.clip_idx];
+        match mode {
+            DragMode::TrimLeft => Some((c.id.clone(), false, c.position)),
+            DragMode::TrimRight => Some((c.id.clone(), true, c.position + c.duration)),
+            _ => None,
+        }
+    };
     if let Some((p, h)) = env_click {
         let (id, kind) = (h.owner.clone(), h.kind);
         let mut keys = sel.env.take().filter(|s| s.track == id && s.kind == kind).map_or(Vec::new(), |s| s.keys);
@@ -1064,6 +1074,14 @@ pub fn draw_timeline(
             let anchor = g.scroll_x + px / g.pps;
             set_zoom(tl, tl.zoom * 2.0);
             tl.scroll_x = (anchor - px / (tl.zoom * BASE_PPS)).max(0.0);
+        }
+    } else if response.double_clicked() && tool.normal() && edge_at(project).is_some() {
+        // VEGAS: a double-click on an event's edge enters edge-trimming mode on that edge (as [ or ] would), with the
+        // event selected and the cursor on the edge.
+        if let Some((id, end, at)) = edge_at(project) {
+            project.timeline.cursor_position = at;
+            (sel.clips, sel.env, sel.list_focus) = (vec![id.clone()], None, false);
+            sel.edge = Some(super::EdgeSel { clip: id, end, expanded: false });
         }
     } else if response.clicked() || response.secondary_clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
@@ -1233,8 +1251,10 @@ pub fn draw_timeline(
                 marks: media
                     .filter(|m| opts.media_markers && (!m.markers.is_empty() || m.scenes.is_some()))
                     .map_or(Vec::new(), |m| events::media_marks(clip, m)),
+                regions: media.filter(|m| opts.media_markers && !m.regions.is_empty()).map_or(Vec::new(), |m| events::media_region_marks(clip, m)),
                 labels: opts.marker_labels,
                 length: opts.event_length.then(|| ruler::short_tc(clip.duration, fps)),
+                sync_off: events::sync_tag(project, clip, fps),
             };
             let mut thumb = |src: f64| pic.and_then(|m| thumbs.get(m, src)).map(|tex| tex.id());
             paint_event(&pe, &t, &ev, t.lane_bg, wave, &mut thumb);
@@ -1758,6 +1778,15 @@ mod tests {
             self.frame_mod(vec![press(true)], modifiers);
             self.frame_mod(vec![press(false)], modifiers);
             self.frame(vec![]);
+        }
+        /// A double-click at `p`, after a pause long enough that no earlier click counts with it (egui counts a third
+        /// click within 0.6 s of the first as a triple-click).
+        fn double_click(&mut self, p: Pos2) {
+            for _ in 0..60 {
+                self.frame(vec![]);
+            }
+            self.click(p, Modifiers::NONE);
+            self.click(p, Modifiers::NONE);
         }
         fn right_click(&mut self, p: Pos2) {
             let press = |pressed| Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
@@ -2392,5 +2421,21 @@ mod tests {
         assert_eq!(r.sel.clips, [c], "the A row");
         r.click(pos2(695.0, 100.0), Modifiers::NONE);
         assert_eq!(r.sel.clips, [e], "the B row");
+    }
+
+    /// VEGAS: a double-click on an event's edge enters edge-trimming mode on that edge (the event selected, the cursor
+    /// there); a double-click inside the event does not, and no undo step is made.
+    #[test]
+    fn double_click_on_an_edge_enters_edge_trimming() {
+        let mut r = Rig::new();
+        let id = r.clip().id.clone();
+        r.double_click(pos2(600.0, 90.0));
+        assert_eq!(r.sel.edge, None, "inside the event");
+        r.double_click(pos2(733.0, 90.0)); // the end edge at 6 s (x 735)
+        assert_eq!(r.sel.edge, Some(crate::ui::EdgeSel { clip: id.clone(), end: true, expanded: false }));
+        assert_eq!((r.sel.clips.as_slice(), r.project.timeline.cursor_position), (std::slice::from_ref(&id), 6.0));
+        r.double_click(pos2(417.0, 90.0)); // the start edge at 2 s
+        assert_eq!((r.sel.edge.as_ref().map(|e| e.end), r.project.timeline.cursor_position), (Some(false), 2.0));
+        assert_eq!((r.clip().position, r.clip().duration, r.history.lens().0), (2.0, 4.0, 0));
     }
 }

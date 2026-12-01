@@ -377,6 +377,25 @@ pub fn draw_trimmer(
         }
         r.on_hover_text(format!("{name}  {}", format_timecode(s, fps)));
     }
+    // A WAV file's media regions: a band along the bottom of the filmstrip strip between the region's start and end
+    // lines (the region colour), its name on hover; clicking it moves the cursor to the start.
+    for (k, (a, b, name)) in m.regions.iter().enumerate() {
+        let (sa, sb) = ((a - m.file_time(0.0)).max(0.0), (b - m.file_time(0.0)).min(dur));
+        if sb <= sa {
+            continue;
+        }
+        let (xa, xb) = (to_x(sa).floor(), to_x(sb).floor());
+        for x in [xa, xb] {
+            p.rect_filled(Rect::from_x_y_ranges(Rangef::new(x, x + 1.0), Rangef::new(wave.min.y, film.max.y)), 0.0, t.region_flag);
+        }
+        let band = Rect::from_x_y_ranges(Rangef::new(xa, xb + 1.0), Rangef::new(film.max.y - 4.0, film.max.y));
+        p.rect_filled(band, 0.0, t.region_flag);
+        let r = ui.interact(band.expand2(vec2(0.0, 2.0)), ui.id().with(("trim_region", k)), Sense::click());
+        if r.clicked() {
+            (tr.cursor, tr.playing) = (sa, false);
+        }
+        r.on_hover_text(format!("{name}  {} - {}", format_timecode(sa, fps), format_timecode(sb, fps)));
+    }
     let cx = to_x(tr.cursor).round();
     p.vline(cx + 0.5, Rangef::new(wave.min.y, film.max.y), Stroke::new(1.0_f32, t.text_bright));
 
@@ -506,12 +525,11 @@ fn transport(
                 fit_to_fill(project, history, idx, tr.range(m), span, still_len);
             }
         }
-        // The in/out range (or the whole media) becomes a new item in Project Media; one undo step.
-        if item(ui, "Create Subclip", m.media_type != MediaType::Image && m.generator.is_none()) {
-            let (before, (a, b)) = (project.clone(), tr.range(m));
-            if edit::create_subclip(project, &m.id, a, b - a).is_some() {
-                history.push(before);
-            }
+        // The in/out range (or the whole media) becomes a new item in Project Media, named in VEGAS's Create Subclip
+        // dialog (the app opens it); one undo step.
+        if item(ui, "Create Subclip...", m.media_type != MediaType::Image && m.generator.is_none()) {
+            let (a, b) = tr.range(m);
+            crate::ui::dialogs::subclip::request(ui.ctx(), crate::ui::dialogs::SubclipFrom::Range { media: m.id.clone(), start: a, len: b - a });
         }
         ui.separator();
         if item(ui, "Set In (I)", true) {

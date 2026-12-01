@@ -274,6 +274,8 @@ pub struct MeridianApp {
     /// R18a: files open in the audio editor, watched for changes; Insert › Command / a command marker's Edit, open.
     audio_edits: audio_editor::Watch,
     command_props: Option<crate::ui::dialogs::CommandProps>,
+    /// Create Subclip's name dialog (the event menu's or the Trimmer's), open.
+    subclip_ask: Option<crate::ui::dialogs::SubclipName>,
     /// R18b: Insert › Slideshow and Insert › Audio Transition, open.
     slideshow: Option<crate::ui::dialogs::Slideshow>,
     /// R38: the "Open still image sequence" question about an import or drop, open.
@@ -695,6 +697,7 @@ impl MeridianApp {
             unwind: None,
             audio_edits: Default::default(),
             command_props: None,
+            subclip_ask: None,
             slideshow: None,
             seq_ask: None,
             subs_import: None,
@@ -1974,6 +1977,71 @@ mod tests {
         // The last layout comes back at the next start.
         prefs.layouts.insert(layout_key("last"), d.layout(""));
         assert_eq!(last_dock(&prefs, &t).groups, saved);
+    }
+
+    /// Create Subclip asks for the name in VEGAS's dialog, opening with "<media> Subclip n" selected: what is typed and
+    /// Enter make and name it in one undo step, the event then using it. The Trimmer's Create Subclip asks the same way;
+    /// Esc makes none. Reset Pitch (Ctrl+Shift+=) is one undo step too.
+    #[test]
+    fn create_subclip_asks_for_its_name_and_reset_pitch() {
+        use crate::project::{Clip, MediaItem, MediaType};
+        use eframe::App;
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let m = MediaItem {
+            id: "m".into(),
+            name: "clip".into(),
+            duration: 20.0,
+            media_type: MediaType::Video,
+            width: Some(1280),
+            height: Some(720),
+            sample_rate: Some(48000),
+            ..Default::default()
+        };
+        app.project.media_pool.push(m.clone());
+        let mut v = Clip::from_media(&m, 2.0);
+        (v.in_point, v.duration) = (3.0, 4.0);
+        let vid = v.id.clone();
+        app.project.timeline.video_tracks[0].clips.push(v);
+        app.sel.clips = vec![vid.clone()];
+        app.exec(&ctx, Command::CreateSubclip);
+        assert_eq!(app.subclip_ask.as_ref().map(|d| d.name.as_str()), Some("clip Subclip 1"));
+        assert_eq!((app.project.media_pool.len(), app.history.lens().0), (1, 0), "nothing made before OK");
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut d = ui::input::Driver::with(ctx.clone());
+        for _ in 0..3 {
+            d.frame(vec![], |c| app.update(c, &mut frame));
+        }
+        d.type_text("Interview A", |c| app.update(c, &mut frame));
+        let enter = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        d.frame(vec![enter(true), enter(false)], |c| app.update(c, &mut frame));
+        d.frame(vec![], |c| app.update(c, &mut frame));
+        assert!(app.subclip_ask.is_none(), "Enter is OK");
+        let sub = app.project.media_pool.iter().find(|s| s.subclip.is_some()).expect("a subclip").clone();
+        assert_eq!((sub.name.as_str(), sub.duration, app.history.lens().0), ("Interview A", 4.0, 1));
+        assert_eq!(app.project.clip(&vid).unwrap().media_id.as_deref(), Some(sub.id.as_str()), "the event uses it");
+        // The Trimmer's Create Subclip (its in/out range) opens the dialog through the context; Esc cancels.
+        ui::dialogs::subclip::request(&ctx, ui::dialogs::SubclipFrom::Range { media: "m".into(), start: 1.0, len: 2.0 });
+        d.frame(vec![], |c| app.update(c, &mut frame));
+        assert_eq!(app.subclip_ask.as_ref().map(|d| d.name.as_str()), Some("clip Subclip 2"));
+        let esc = |pressed| egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        d.frame(vec![esc(true), esc(false)], |c| app.update(c, &mut frame));
+        d.frame(vec![], |c| app.update(c, &mut frame));
+        assert!(app.subclip_ask.is_none() && app.project.media_pool.len() == 2 && app.history.lens().0 == 1);
+        // Generated media cannot make one: a message, no dialog.
+        app.project.media_pool[0].generator = Some(crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.gen.solid").unwrap(), None));
+        app.sel.clips = vec![];
+        app.ask_subclip(ui::dialogs::SubclipFrom::Range { media: "m".into(), start: 0.0, len: 1.0 });
+        assert!(app.subclip_ask.is_none() && app.message.is_some());
+        // Reset Pitch on a pitched audio event.
+        let mut a = Clip::from_media(&m, 0.0);
+        a.pitch_cents = 300.0;
+        let aid = a.id.clone();
+        app.project.timeline.audio_tracks[0].clips.push(a);
+        app.sel.clips = vec![aid.clone()];
+        assert!(app.cmd_state().enabled(Command::PitchReset));
+        app.exec(&ctx, Command::PitchReset);
+        assert_eq!((app.project.clip(&aid).unwrap().pitch_cents, app.history.lens().0), (0.0, 2));
     }
 
     /// R58: the event long tail's commands through the app: each edit is one undo step; Slip All Takes and the time

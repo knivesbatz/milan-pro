@@ -6,7 +6,7 @@
 use eframe::egui::*;
 use crate::edit::{self, RippleOp};
 use crate::history::History;
-use crate::project::{Clip, Project, exact_fps};
+use crate::project::{Clip, Project, exact_fps, format_timecode};
 use super::{EditOpts, Selection, theme, widgets};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,10 +31,9 @@ impl Show {
         match self {
             Show::AudioCd => &[CdTrack, Start, End, Length, Name, Isrc, Prot, Emph],
             Show::Commands => &[Position, Command, Parameter, Comment],
-            // shortcut: VEGAS's Timecode In / Out, Tape Name and Snap Offset are left out: Milan Pro keeps no tape names or
-            // snap offsets; Timecode In / Out could come from `MediaItem.timecode` (R17a) when they are wanted.
+            // VEGAS's Snap Offset column is left out: Milan Pro keeps no snap offsets.
             Show::Events | Show::SelectedEvents => {
-                &[Track, Start, End, Length, Takes, TakeName, TakeStart, FilePath, Select, Mute, Loop, Lock, Normalize]
+                &[Track, Start, End, Length, Takes, TakeName, TakeStart, FilePath, TcIn, TcOut, Tape, Select, Mute, Loop, Lock, Normalize]
             }
             Show::Markers => &[Position, Name],
             Show::Regions => &[Start, End, Length, Name],
@@ -53,6 +52,10 @@ pub enum Col {
     TakeName,
     TakeStart,
     FilePath,
+    /// The source timecode where the event's active take starts and ends playing (`source_tc`); the reel or tape.
+    TcIn,
+    TcOut,
+    Tape,
     Select,
     Mute,
     Loop,
@@ -81,6 +84,9 @@ impl Col {
             TakeName => "Active Take Name",
             TakeStart => "Take Start",
             FilePath => "File Path",
+            TcIn => "Timecode In",
+            TcOut => "Timecode Out",
+            Tape => "Tape Name",
             Select => "Select",
             Mute => "Mute",
             Loop => "Loop",
@@ -104,7 +110,7 @@ impl Col {
             Select | Mute | Loop | Lock => 52.0,
             Normalize => 72.0,
             Takes => 112.0,
-            TakeName | Name | Parameter | Comment => 170.0,
+            TakeName | Name | Parameter | Comment | Tape => 170.0,
             FilePath => 280.0,
             Isrc | Command => 110.0,
             _ => 100.0,
@@ -369,6 +375,9 @@ fn rows(p: &Project, sel: &[String], show: Show) -> Vec<Row> {
                 let file =
                     edit::media_of(p, c).map_or(String::new(), |m| if m.generator.is_some() { String::new() } else { m.path.display().to_string() });
                 let takes = c.takes.len() + c.media_id.is_some() as usize;
+                let (tc_in, tc_out) = source_tc(p, c).unzip();
+                let tc = |v: Option<f64>| v.map_or_else(|| text("", Edit::No), |v| (format_timecode(v, s.frame_rate), Sort::N(v), Edit::No));
+                let tape = edit::media_of(p, c).and_then(|m| m.reel.clone()).unwrap_or_default();
                 let cells = vec![
                     ((n + 1).to_string(), Sort::N((n + 1) as f64), Edit::Text),
                     time(c.position),
@@ -378,6 +387,9 @@ fn rows(p: &Project, sel: &[String], show: Show) -> Vec<Row> {
                     text(&c.name, Edit::Text),
                     len(c.in_point),
                     text(&file, Edit::No),
+                    tc(tc_in),
+                    tc(tc_out),
+                    text(&tape, Edit::No),
                     check(sel.contains(&c.id)),
                     check(c.muted),
                     check(c.looping),
@@ -389,6 +401,17 @@ fn rows(p: &Project, sel: &[String], show: Show) -> Vec<Row> {
             out
         }
     }
+}
+
+/// VEGAS's Timecode In / Out of event `c`: the source time its active take plays first and last, counted from the
+/// media's own start timecode (`MediaItem::timecode`, 00:00:00:00 without one), in seconds. None for an event without
+/// timed media (empty, generated, a still).
+fn source_tc(p: &Project, c: &Clip) -> Option<(f64, f64)> {
+    let m = edit::media_of(p, c).filter(|m| m.generator.is_none() && m.media_type != crate::project::MediaType::Image)?;
+    let base = m.timecode.unwrap_or(0.0);
+    // shortcut: at the event's plain rate (a Velocity envelope is not integrated) and not wrapped for a looping event.
+    let (a, b) = (m.file_time(c.in_point), m.file_time(c.in_point + c.duration * c.rate));
+    Some(if c.reverse { (base + b, base + a) } else { (base + a, base + b) })
 }
 
 /// Carry out one cell edit as the timeline would. Some(ripple) when something changed (see `edit_details`).
@@ -732,5 +755,36 @@ mod tests {
         r.sort_by(|x, y| x.cells[k].1.cmp(&y.cells[k].1));
         assert_eq!(r.iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [Item::Event(b.clone()), Item::Event(a.clone())]);
         assert_eq!(rows(&p, std::slice::from_ref(&a), Show::SelectedEvents).len(), 1);
+    }
+
+    /// VEGAS's Timecode In / Out and Tape Name columns: the source timecode the event plays from and to (the media's
+    /// start timecode plus the in and out points; reversed, the other way round) and the media's reel; read-only, and
+    /// empty for an event without media.
+    #[test]
+    fn timecode_in_out_and_tape_name() {
+        let (mut p, a, _) = project();
+        p.settings.frame_rate = 25.0;
+        p.media_pool.push(crate::project::MediaItem {
+            id: "m".into(),
+            media_type: crate::project::MediaType::Video,
+            duration: 60.0,
+            timecode: Some(36_000.0), // 10:00:00:00
+            reel: Some("A001".into()),
+            ..Default::default()
+        });
+        let c = &mut p.timeline.video_tracks[0].clips[0];
+        (c.media_id, c.in_point) = (Some("m".into()), 4.0);
+        let cols = Show::Events.cols();
+        let cell = |p: &Project, col: Col| rows(p, &[], Show::Events)[0].cells[cols.iter().position(|c| *c == col).unwrap()].0.clone();
+        assert_eq!(
+            (cell(&p, Col::TcIn), cell(&p, Col::TcOut), cell(&p, Col::Tape)),
+            (format_timecode(36_004.0, 25.0), format_timecode(36_006.0, 25.0), "A001".into())
+        );
+        assert!(format_timecode(36_004.0, 25.0).starts_with("10:00:04"));
+        p.timeline.video_tracks[0].clips[0].reverse = true;
+        assert_eq!(cell(&p, Col::TcIn), format_timecode(36_006.0, 25.0));
+        assert_eq!(cell(&p, Col::TcIn), rows(&p, &[], Show::Events)[0].cells[8].0, "after File Path");
+        assert!(apply(&mut p, &Item::Event(a), Col::TcIn, Input::Text("1".into()), &EditOpts::default()).is_none(), "read-only");
+        assert_eq!(rows(&p, &[], Show::Events)[1].cells[8].0, "", "no media");
     }
 }

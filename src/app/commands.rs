@@ -70,6 +70,7 @@ impl MeridianApp {
             || self.remove_fx.is_some()
             || self.expand_ask.is_some()
             || self.command_props.is_some()
+            || self.subclip_ask.is_some()
             || self.slideshow.is_some()
             || self.seq_ask.is_some()
             || self.subs_import.is_some()
@@ -115,6 +116,7 @@ impl MeridianApp {
             open_panels: Panel::ALL.into_iter().filter(|p| self.dock.is_open(*p)).collect(),
             quality: Some(self.preview.quality),
             recent: self.prefs.recent.clone(),
+            audio_editor: self.prefs.audio_editor.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()),
             scripts: self.scripts.iter().map(|s| (s.id, s.name.clone())).collect(),
             tool: self.tool,
             in_group: self.project.find_clips(&self.sel.clips).iter().any(|r| tl.tracks(r.is_video)[r.track_idx].clips[r.clip_idx].group.is_some()),
@@ -577,6 +579,41 @@ impl MeridianApp {
 
     /// Edge-trimming mode: trim the selected edge by `d` seconds (one undo step, rippled with Auto Ripple like a trim
     /// drag); the cursor follows the edge.
+    /// Create Subclip: VEGAS's dialog asks for the name (opening with `edit::subclip_name`); media that cannot make a
+    /// subclip (none, generated, a still, offline) says so instead.
+    pub(super) fn ask_subclip(&mut self, from: dialogs::SubclipFrom) {
+        let media = match &from {
+            dialogs::SubclipFrom::Event(id) => self.project.clip(id).and_then(|c| edit::media_of(&self.project, c)),
+            dialogs::SubclipFrom::Range { media, .. } => self.project.media_pool.iter().find(|m| m.id == *media),
+        };
+        let ok = media.filter(|m| {
+            m.generator.is_none() && matches!(m.media_type, crate::project::MediaType::Video | crate::project::MediaType::Audio) && !m.is_offline()
+        });
+        match ok.and_then(|m| edit::subclip_name(&self.project, &m.id)) {
+            Some(name) => self.subclip_ask = Some(dialogs::SubclipName::new(from, name)),
+            None => self.message = Some("Only an event with video or audio media can make a subclip.".into()),
+        }
+    }
+
+    /// The subclip the dialog named: made and named in one undo step (an event's subclip becomes the event's media).
+    pub(super) fn create_subclip(&mut self, from: &dialogs::SubclipFrom, name: &str) {
+        let mut sub = None;
+        self.edit(|p| {
+            sub = match from {
+                dialogs::SubclipFrom::Event(id) => edit::subclip_event(p, id),
+                dialogs::SubclipFrom::Range { media, start, len } => edit::create_subclip(p, media, *start, *len),
+            };
+            if let Some(s) = &sub {
+                edit::rename_media(p, s, name);
+            }
+            sub.is_some()
+        });
+        self.message = Some(match sub.and_then(|s| self.project.media_pool.iter().find(|m| m.id == s)) {
+            Some(m) => format!("Created subclip \"{}\" in Project Media.", m.name),
+            None => "Only an event with video or audio media can make a subclip.".into(),
+        });
+    }
+
     fn trim_edge(&mut self, e: &ui::EdgeSel, d: f64) {
         let (id, end, xfade) = (e.clip.clone(), e.end, self.prefs.auto_crossfade);
         self.ripple_edit(false, |p, mode| {
@@ -1414,15 +1451,7 @@ impl MeridianApp {
             }
             CreateSubclip => {
                 let Some(id) = self.sel.clips.last().cloned() else { return };
-                let mut sub = None;
-                self.edit(|p| {
-                    sub = edit::subclip_event(p, &id);
-                    sub.is_some()
-                });
-                self.message = Some(match sub.and_then(|s| self.project.media_pool.iter().find(|m| m.id == s)) {
-                    Some(m) => format!("Created subclip \"{}\" in Project Media.", m.name),
-                    None => "Only an event with video or audio media can make a subclip.".into(),
-                });
+                self.ask_subclip(dialogs::SubclipFrom::Event(id));
             }
             DetectScenesSplit => self.ask_scenes_split(),
             PasteAttributes => {
@@ -1827,6 +1856,10 @@ impl MeridianApp {
                 };
                 let ids = self.sel.clips.clone();
                 self.edit(|p| edit::shift_pitch(p, &ids, cents));
+            }
+            PitchReset => {
+                let ids = self.sel.clips.clone();
+                self.edit(|p| edit::reset_pitch(p, &ids));
             }
             EventVelocity | FreezeFrame | TransitionProgress => {
                 let ids: Vec<String> = self.sel.clips.iter().filter(|id| self.project.find_clip(id).is_some_and(|r| r.is_video)).cloned().collect();
@@ -2696,6 +2729,15 @@ impl MeridianApp {
         if let Some(i) = ui::take_command_edit(ctx).filter(|_| self.command_props.is_none()) {
             if let Some(m) = self.project.timeline.commands.get(i) {
                 self.command_props = Some(dialogs::CommandProps::new(Some(i), m.clone(), self.project.settings.ruler_time(m.position)));
+            }
+        }
+        // Create Subclip: the Trimmer's asks through the context; the name dialog makes it on OK.
+        if let Some(from) = dialogs::subclip::take_request(ctx).filter(|_| self.subclip_ask.is_none()) {
+            self.ask_subclip(from);
+        }
+        if let Some(answer) = self.subclip_ask.as_mut().and_then(|d| d.show(ctx)) {
+            if let (Some(d), Some(name)) = (self.subclip_ask.take(), answer) {
+                self.create_subclip(&d.from, &name);
             }
         }
         if let Some(d) = &mut self.command_props {
@@ -3790,6 +3832,33 @@ impl MeridianApp {
                 self.project.modified = false; // the harness closes without a save prompt
             }
             "command" => self.exec(ctx, InsertCommand),
+            // Not-built sweep: the Create Subclip name dialog on the first video event; or (`event-marks`) that event's
+            // audio half 5 frames late (the out-of-sync offset on both), its pitch up 2 semitones, a media region on
+            // its file and marker labels on, with Edit Details' Events view (Timecode In / Out, Tape Name).
+            "subclip" | "event-marks" => {
+                let first = self.project.timeline.video_tracks.iter().flat_map(|t| &t.clips).find(|c| c.media_id.is_some()).map(|c| c.id.clone());
+                let Some(vid) = first else { return };
+                self.sel.clips = vec![vid.clone()];
+                if what == "subclip" {
+                    self.exec(ctx, CreateSubclip);
+                    return;
+                }
+                if self.project.clip(&vid).is_some_and(|c| c.group.is_none()) {
+                    self.exec(ctx, AddMissingStream);
+                }
+                let fps = self.project.settings.frame_rate.max(1.0);
+                let mid = self.project.clip(&vid).and_then(|c| c.media_id.clone());
+                if let Some(a) = self.project.timeline.audio_tracks.iter_mut().flat_map(|t| &mut t.clips).find(|c| c.media_id == mid) {
+                    (a.position, a.pitch_cents) = (a.position + 5.0 / fps, 200.0);
+                }
+                if let Some(m) = self.project.media_pool.iter_mut().find(|m| Some(&m.id) == mid.as_ref()) {
+                    (m.markers, m.regions, m.reel, m.timecode) =
+                        (vec![(0.5, "Clap".into())], vec![(1.5, 3.0, "Take 2".into())], Some("A001".into()), Some(36_000.0));
+                }
+                (self.prefs.media_markers, self.prefs.marker_labels) = (true, true);
+                self.dock.open(crate::ui::dock::Panel::EditDetails);
+                self.project.modified = false; // the harness closes without a save prompt
+            }
             "smart-split" => {
                 (self.project.timeline.loop_region, self.prefs.ignore_grouping) = (Some((1.0, 2.0)), false);
                 self.exec(ctx, SmartSplit);

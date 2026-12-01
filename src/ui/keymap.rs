@@ -149,6 +149,8 @@ pub enum Command {
     PitchCentDown,
     PitchOctUp,
     PitchOctDown,
+    /// VEGAS's Reset Pitch (Ctrl+Shift+=): the selected audio events' pitch change goes back to 0.
+    PitchReset,
     // Markers
     InsertMarker,
     InsertRegion,
@@ -582,6 +584,7 @@ pub const TABLE: &[Row] = &[
     (PitchCentDown, "Pitch down a cent", &["Ctrl+-"]),
     (PitchOctUp, "Pitch up an octave", &["Shift+="]),
     (PitchOctDown, "Pitch down an octave", &["Shift+-"]),
+    (PitchReset, "Reset pitch", &["Ctrl+Shift+="]),
     // Markers
     (InsertMarker, "Insert Marker", &["M"]),
     (InsertRegion, "Insert Region", &["R"]),
@@ -1082,6 +1085,9 @@ mod tests {
         assert_eq!(run(key(Key::Comma, Modifiers::ALT)), vec![NudgeFrameLeft]);
         assert_eq!(run(key(Key::Period, Modifiers::ALT | Modifiers::SHIFT)), vec![NudgePixelRight]);
         assert_eq!(run(key(Key::OpenBracket, Modifiers::NONE)), vec![SelectEventStart]);
+        // VEGAS's pitch keys: = a semitone, Shift an octave, Ctrl+Shift resets.
+        assert_eq!(run(key(Key::Equals, Modifiers::SHIFT)), vec![PitchOctUp]);
+        assert_eq!(run(key(Key::Equals, Modifiers::COMMAND | Modifiers::SHIFT)), vec![PitchReset]);
         // Over the dock a plain digit is the window's, unless it ends a chord.
         let mut over = |events: Vec<Event>| {
             let mut out = Vec::new();

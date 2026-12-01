@@ -89,6 +89,9 @@ pub struct CmdState {
     pub open_panels: Vec<Panel>,
     pub quality: Option<Quality>,
     pub recent: Vec<String>,
+    /// Preferences › Audio › "Preferred audio editor" by name (its program's file name): Open in Audio Editor and Open
+    /// Copy in Audio Editor name it, as VEGAS's items name the editor ("Open in Sound Forge").
+    pub audio_editor: Option<String>,
     /// R60: the script menu (`Command::Script` id, name).
     pub scripts: Vec<(u32, String)>,
     pub tool: super::EditTool,
@@ -213,6 +216,14 @@ pub struct CmdState {
 }
 
 impl CmdState {
+    /// `label` of command `c` as the menus show it: the audio editor items name the preferred editor once one is chosen.
+    pub fn label(&self, label: &str, c: Command) -> String {
+        match (c, &self.audio_editor) {
+            (OpenInAudioEditor | OpenCopyInAudioEditor, Some(name)) if !name.is_empty() => label.replace("Audio Editor", &name.replace('&', "&&")),
+            _ => label.to_string(),
+        }
+    }
+
     pub fn enabled(&self, c: Command) -> bool {
         match c {
             New
@@ -342,7 +353,7 @@ impl CmdState {
             }
             SetResample(_) => self.video_clip,
             SetChannels(_) => self.audio_clip,
-            PitchUp | PitchDown | PitchCentUp | PitchCentDown | PitchOctUp | PitchOctDown => self.audio_clip,
+            PitchUp | PitchDown | PitchCentUp | PitchCentDown | PitchOctUp | PitchOctDown | PitchReset => self.audio_clip,
             SetStream(n) => self.clip && n < self.streams,
             SetPair(_) => self.audio_clip && self.pairs > 1,
             AddStreamTracks => self.audio_clip && self.audio_streams > 1,
@@ -650,6 +661,8 @@ fn row(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool, mark: Mark, why:
 /// A row for `cmd`: state from the published `CmdState`, shortcut from the keymap; sends it when chosen.
 pub fn cmd(ui: &mut Ui, label: &str, c: Command) {
     let st = state(ui.ctx());
+    let named = st.label(label, c);
+    let label = named.as_str();
     let radio = matches!(
         c,
         PreviewQuality(_)
@@ -2151,6 +2164,20 @@ mod tests {
             greyed(items, &mut rows);
         }
         assert!(!rows.iter().any(|(_, w)| *w == Later("R8b")), "{rows:?}");
+    }
+
+    /// VEGAS names the preferred audio editor in the Open in / Open Copy in items; until one is chosen they say Audio
+    /// Editor. An '&' in the name is shown, not a mnemonic.
+    #[test]
+    fn audio_editor_items_name_the_editor() {
+        let mut st = CmdState::default();
+        assert_eq!(st.label("&Open in Audio Editor", OpenInAudioEditor), "&Open in Audio Editor");
+        st.audio_editor = Some("Sound Forge".into());
+        assert_eq!(st.label("&Open in Audio Editor", OpenInAudioEditor), "&Open in Sound Forge");
+        assert_eq!(st.label("Open Copy in Audio Editor", OpenCopyInAudioEditor), "Open Copy in Sound Forge");
+        assert_eq!(st.label("&Cut", Cut), "&Cut");
+        st.audio_editor = Some("A&B".into());
+        assert_eq!(st.label("Open in Audio Editor", OpenInAudioEditor), "Open in A&&B");
     }
 
     /// R3a: the Loop switch, empty events, subclips, attribute paste and the group commands work, each once there is
