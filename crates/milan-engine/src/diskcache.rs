@@ -42,8 +42,10 @@ pub struct DiskCache {
 }
 
 /// FNV-1a of a frame's identity, stable across builds (`DefaultHasher` is not).
-pub fn key(media: &str, sf: i64, w: u32, h: u32, scaler: &str, proxy: bool, grid: u64) -> u64 {
-    let s = format!("{media}\n{sf}\n{w}x{h}\n{scaler}\n{proxy}\n{grid}");
+/// `look` is how the file is decoded (`MediaRef::look`): another deinterlace or view transform is another frame.
+#[allow(clippy::too_many_arguments)] // a frame's identity, one part each
+pub fn key(media: &str, sf: i64, w: u32, h: u32, scaler: &str, proxy: bool, grid: u64, look: u64) -> u64 {
+    let s = format!("{media}\n{sf}\n{w}x{h}\n{scaler}\n{proxy}\n{grid}\n{look:x}");
     s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
@@ -124,12 +126,17 @@ impl DiskCache {
         };
         self.tick += 1;
         e.used = self.tick;
-        let path = frame_path(&self.dir, key);
+        let (path, bytes) = (frame_path(&self.dir, key), e.bytes);
         let read = || -> std::io::Result<Rgba8Image> {
             let mut f = std::io::BufReader::new(std::fs::File::open(&path)?);
             let mut wh = [0u8; 8];
             f.read_exact(&mut wh)?;
-            let (w, h) = (u32::from_le_bytes([wh[0], wh[1], wh[2], wh[3]]) as usize, u32::from_le_bytes([wh[4], wh[5], wh[6], wh[7]]) as usize);
+            let (w, h) = (u32::from_le_bytes([wh[0], wh[1], wh[2], wh[3]]) as u64, u32::from_le_bytes([wh[4], wh[5], wh[6], wh[7]]) as u64);
+            // A damaged file: its header must give the size the index wrote down (and not an empty frame).
+            if w * h == 0 || (w * h).saturating_mul(4).saturating_add(8) != bytes {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "bad frame header"));
+            }
+            let (w, h) = (w as usize, h as usize);
             let mut px = vec![Rgba8::TRANSPARENT; w * h];
             f.read_exact(bytemuck::cast_slice_mut(&mut px))?;
             Ok(Rgba8Image { size: [w, h], pixels: px })
@@ -234,7 +241,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let frame = 8 + 16 * 16 * 4; // bytes of a 16x16 frame
         let mut c = DiskCache::open(dir.clone(), frame * 3);
-        let keys: Vec<u64> = (0..5).map(|i| key("m.mp4", i, 16, 16, "bilinear", false, 0)).collect();
+        let keys: Vec<u64> = (0..5).map(|i| key("m.mp4", i, 16, 16, "bilinear", false, 0, 0)).collect();
         assert!(keys.iter().all(|k| keys.iter().filter(|x| *x == k).count() == 1), "distinct keys");
         for (i, k) in keys.iter().enumerate().take(3) {
             c.put(*k, img(16, 16, i as u8 * 50));
@@ -270,5 +277,28 @@ mod tests {
         crate::caches::set_disk(None, 0);
         assert!(!frame_path(&dir, keys[3]).exists() && !index_path(&dir).exists() && dir.join("keep.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A damaged frame file (zeroed, or a header claiming a huge size) is a miss and is dropped, not an empty 0x0
+    /// frame counted as a hit nor an allocation of gigabytes.
+    #[test]
+    fn a_damaged_frame_file_is_a_miss() {
+        let dir = std::env::temp_dir().join("milan-agent").join(format!("framecache-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = DiskCache::open(dir.clone(), 1 << 20);
+        let (a, b) = (key("m.mp4", 0, 16, 16, "bilinear", false, 0, 0), key("m.mp4", 1, 16, 16, "bilinear", false, 0, 0));
+        c.put(a, img(16, 16, 9));
+        c.put(b, img(16, 16, 9));
+        c.flush();
+        std::fs::write(frame_path(&dir, a), [0u8; 8]).unwrap();
+        let mut huge = vec![0xFFu8; 8];
+        huge.extend(vec![0u8; 16 * 16 * 4]);
+        std::fs::write(frame_path(&dir, b), huge).unwrap();
+        let (ga, gb) = (c.get(a), c.get(b));
+        c.flush();
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ga.is_none(), "{:?}", ga.map(|i| i.size));
+        assert!(gb.is_none());
     }
 }

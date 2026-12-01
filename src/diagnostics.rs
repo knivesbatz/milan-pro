@@ -29,8 +29,8 @@ pub fn create(dir: &Path, prefs: Option<&Path>, logs: Option<&Path>, crashes: Op
     sections.push(text("system.txt", system_info(privacy)));
     sections.push(text("ffmpeg.txt", ffmpeg_info()));
     sections.push(("prefs.json", copy_prefs(prefs, &dir.join("prefs.json"), privacy)));
-    sections.push(("logs", copy_logs(logs, &dir.join("logs"))));
-    sections.push(("crashes", copy_crashes(crashes, &dir.join("crashes"))));
+    sections.push(("logs", copy_logs(logs, &dir.join("logs"), privacy)));
+    sections.push(("crashes", copy_crashes(crashes, &dir.join("crashes"), privacy)));
     debug_assert!(sections.iter().map(|(n, _)| *n).eq(SECTIONS));
     for (name, r) in &sections {
         match r {
@@ -54,7 +54,11 @@ fn readme(privacy: bool) -> String {
         crate::logger::VERSION,
         crate::logger::format_time(std::time::SystemTime::now(), true),
         if privacy { " (recent files and folders left out)" } else { "" },
-        if privacy { "Paths were left out of this report (Preferences > Update > Crash reports leave out file names and paths).\n" } else { "" }
+        if privacy {
+            "Paths and minidumps were left out of this report (Preferences > Update > Crash reports leave out file names and paths).\n"
+        } else {
+            ""
+        }
     )
 }
 
@@ -208,6 +212,8 @@ fn copy_prefs(prefs: Option<&Path>, to: &Path, privacy: bool) -> Result<(), Stri
                 o.remove(k);
             }
         }
+        // The folders (temporary files, prerenders, plug-in folders...) and any other path.
+        redact_json(&mut v);
         serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?
     } else {
         text
@@ -215,14 +221,34 @@ fn copy_prefs(prefs: Option<&Path>, to: &Path, privacy: bool) -> Result<(), Stri
     std::fs::write(to, text).map_err(|e| e.to_string())
 }
 
-fn copy_logs(logs: Option<&Path>, to: &Path) -> Result<(), String> {
+/// Every string in `v` with its paths left out (`logger::redact_paths`).
+fn redact_json(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => *s = crate::logger::redact_paths(s),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(redact_json),
+        serde_json::Value::Object(o) => o.values_mut().for_each(redact_json),
+        _ => {}
+    }
+}
+
+/// `from` copied to `to`, its paths left out when `privacy`.
+fn copy_text(from: &Path, to: &Path, privacy: bool) -> Result<(), String> {
+    let r = if privacy {
+        std::fs::read(from).and_then(|b| std::fs::write(to, crate::logger::redact_paths(&String::from_utf8_lossy(&b))))
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    };
+    r.map_err(|e| format!("{}: {e}", from.display()))
+}
+
+fn copy_logs(logs: Option<&Path>, to: &Path, privacy: bool) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let Some(logs) = logs else { return Err("no log folder".into()) };
     log::logger().flush();
     let files = crate::logger::log_files(logs);
     for f in &files {
         if let Some(name) = f.file_name() {
-            std::fs::copy(f, to.join(name)).map_err(|e| format!("{}: {e}", f.display()))?;
+            copy_text(f, &to.join(name), privacy)?;
         }
     }
     if files.is_empty() {
@@ -231,8 +257,9 @@ fn copy_logs(logs: Option<&Path>, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Every crash report and the three newest minidumps (they can be large).
-fn copy_crashes(crashes: Option<&Path>, to: &Path) -> Result<(), String> {
+/// Every crash report and the three newest minidumps (they can be large); with `privacy`, the reports without their
+/// paths and no minidumps (the memory in them holds paths).
+fn copy_crashes(crashes: Option<&Path>, to: &Path, privacy: bool) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let Some(crashes) = crashes else { return Err("no crash folder".into()) };
     let mut files: Vec<PathBuf> = std::fs::read_dir(crashes).into_iter().flatten().flatten().map(|e| e.path()).collect();
@@ -243,12 +270,16 @@ fn copy_crashes(crashes: Option<&Path>, to: &Path) -> Result<(), String> {
         let is_dump = f.extension().is_some_and(|x| x == "dmp");
         if is_dump {
             dumps += 1;
-            if dumps > 3 {
+            if dumps > 3 || privacy {
                 continue;
             }
         }
         if let Some(name) = f.file_name() {
-            std::fs::copy(f, to.join(name)).map_err(|e| format!("{}: {e}", f.display()))?;
+            if is_dump {
+                std::fs::copy(f, to.join(name)).map_err(|e| format!("{}: {e}", f.display()))?;
+            } else {
+                copy_text(f, &to.join(name), privacy)?;
+            }
         }
     }
     if files.is_empty() {
@@ -291,6 +322,38 @@ mod tests {
         let ff = std::fs::read_to_string(dir.join("ffmpeg.txt")).unwrap();
         assert!(ff.contains("> ffmpeg -version"), "{ff}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With the privacy preference on, the report keeps its promise: no file name or path in the copied logs, crash
+    /// reports or preferences (folders included), and no minidumps (their memory holds paths).
+    #[test]
+    fn a_private_report_leaves_out_every_path() {
+        let root = std::env::temp_dir().join("milan-agent").join("r42").join(format!("diag-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::create_dir_all(root.join("crashes")).unwrap();
+        let log = r"10:00 INFO open C:\Users\Ann\secret show.mnle
+autosave \\nas\secret\a.mnle: denied
+";
+        std::fs::write(root.join("logs").join("milan-2026-01-01.log"), log).unwrap();
+        std::fs::write(root.join("crashes").join("crash-20260101-000000.txt"), "boom D:/secret/x.mp4\n").unwrap();
+        std::fs::write(root.join("crashes").join("crash-20260101-000000.dmp"), "secret").unwrap();
+        let prefs = r#"{"temp_folder":"E:\\secret","ofx":{"folders":["F:\\secret"]},"tabs_on_top":true}"#;
+        std::fs::write(root.join("prefs.json"), prefs).unwrap();
+        let dir = root.join("report");
+        create(&dir, Some(&root.join("prefs.json")), Some(&root.join("logs")), Some(&root.join("crashes")), true).unwrap();
+        let mut leaks = Vec::new();
+        for f in ["prefs.json", "logs/milan-2026-01-01.log", "crashes/crash-20260101-000000.txt"] {
+            let text = std::fs::read_to_string(dir.join(f)).unwrap();
+            if text.contains("secret") {
+                leaks.push(format!("{f}: {text}"));
+            }
+        }
+        let dump = dir.join("crashes").join("crash-20260101-000000.dmp").exists();
+        let log = std::fs::read_to_string(dir.join("logs/milan-2026-01-01.log")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(leaks.is_empty() && !dump, "{leaks:?} dump {dump}");
+        assert!(log.contains("10:00 INFO open ") && log.contains(": denied"), "{log}");
     }
 
     #[test]

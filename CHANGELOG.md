@@ -22,6 +22,60 @@ the minor number for feature releases, the patch number for fixes.
 ### Fixed
 - The FX window no longer offers "Show plug-in UI" for CLAP plug-ins, whose editors the plug-in host cannot open yet:
   the button is greyed with the reason.
+- Importing an OTIO, FCP7 XML or FCPXML file whose media URL has a `%` before a non-ASCII character no longer crashes
+  the import (which then never finished).
+- EDL import: record timecodes starting at an hour put the first event at the timeline's start at 29.97 drop-frame
+  (it landed an hour in) and at 23.976 (it landed 3.6 s in).
+- FCPXML export: clips of camera files with a start timecode start inside their asset (the timecode is added), so Final
+  Cut Pro no longer misplaces or offlines them and Milan Pro reads them back at the right offset.
+- Subtitle export (SRT, WebVTT): a title with an empty line no longer loses the text after it; empty lines are left
+  out, since they end a cue in both formats.
+- VEGAS import: curly quotes, dashes, the euro sign and the like in Titles & Text no longer become invisible control
+  characters (their RTF escapes are read as Windows-1252).
+- VEGAS export and import: emoji and characters past U+7FFF in Titles & Text are written as RTF's signed UTF-16 units
+  (surrogate pairs past U+FFFF) and read back whole, instead of turning into other characters.
+- Save and autosave no longer write a project that cannot be opened again when a time in it is NaN or infinite: the
+  value is repaired as Open would repair it (JSON has no such numbers; they were written as null).
+- Project Media: renaming a bin to the same name in another case ("Interviews" to "interviews") no longer adds " 2".
+- Project Media tags ignore case beyond ASCII: `tag=ÉTÉ` finds "été", and "Été" and "été" typed together are one tag.
+- Project Media: a damaged project whose bins are inside each other in a loop no longer hangs Delete Bin or Move Bin
+  until memory runs out.
+- Missing Media › Search Folder: offline files of the same name from different folders (C0001.MP4 from two cards) are
+  relinked to the file under the folders of the same names, not all to the first match.
+- A project from a newer Milan Pro, once saved with Save As, no longer turns read-only again when an earlier edit is
+  undone (Save became Save As again).
+- Recover Projects no longer offers an autosave left by an earlier session that was closed with Don't Save (edits the
+  user threw away) when a later session of the same project crashes before its first autosave.
+- Video preview: changing Project Properties › Deinterlace method or Color management, or a file's colour matrix,
+  shows at once (the preview kept decoded frames, running decoders and disk-cached frames made the old way, unlike the
+  render).
+- A media file rewritten on disk (a re-exported graphic or clip) no longer plays its old picture from the Dynamic RAM
+  Preview or, in a later session too, from the disk frame cache.
+- A damaged file in the disk frame cache is dropped as a miss instead of stopping the video preview (a size overflow)
+  or showing an empty frame.
+- Draft and Preview quality no longer show a video proxy made before its source was rewritten on disk; they read the
+  source until a new proxy is made.
+- Loudness log of a 5.1 / 7.1 project: "Maximum true peak" covers every channel, as the per-second rows do (it read
+  the front pair only, so a loud centre channel showed as -Inf. and was never "over the maximum").
+- Plug-in delay compensation leaves out a VST3 / CLAP plug-in that failed or is turned off (it passes the sound
+  through undelayed), so its track no longer plays early against the others by the plug-in's latency.
+- Plug-in delay compensation pre-rolls the whole latency after a seek, a loop wrap or a render start however short the
+  first block is (it stopped after eight blocks, so the delayed tracks started with silence).
+- Plug-in delay compensation: a track without FX, delayed to meet a latent plug-in elsewhere, plays its events to the
+  end instead of losing up to the latency's last samples (a click) when an event ends near a block's end.
+- Preferences › Display: envelope colours, snap colours and icon colour strength take effect on OK / Apply and after
+  Import Preferences, as the page says (they showed only after a restart).
+- The crashes folder keeps the newest 20 crash reports and minidumps (it grew by a report and a dump per crash for
+  good), and a second crash in the same second is the one offered as newest.
+- "Crash reports leave out file names and paths" keeps its promise: paths are left out of a crash report's log lines
+  and of a diagnostic report's logs, crash reports and preferences (folders included), and its minidumps are left out.
+- Project Media: Remove All Unused Media keeps the file a used subclip was made from (and `is:unused` no longer lists
+  it), so the subclip can still be relinked through it.
+- Project Media: a search or smart bin on `is:offline` / `is:online` updates as soon as Find Missing Media finds files
+  again or loses them (it waited for the next edit).
+- Missing Media: Leave Offline (or Relink) stops a Search Folder still running instead of letting it walk the drive in
+  the background.
+- An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
 

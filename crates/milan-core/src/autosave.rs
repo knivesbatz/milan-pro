@@ -183,15 +183,16 @@ fn modified(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
-/// What the stale markers offer. A marker with nothing to recover (its autosaves gone, or no newer than the projects)
-/// is removed here, so it is not looked at again.
+/// What the stale markers offer: autosaves newer than their projects and written since the session started (one left
+/// by an earlier session, closed with Don't Save, holds edits that were thrown away). A marker with nothing to
+/// recover is removed here, so it is not looked at again.
 pub fn recoverable(stale: Vec<(PathBuf, SessionMarker)>) -> Vec<Recoverable> {
     let mut out = Vec::new();
     for (marker, m) in stale {
         let before = out.len();
         for sp in m.projects {
             let Some(saved_at) = modified(&sp.autosave) else { continue };
-            let newer = sp.path.as_deref().and_then(modified).is_none_or(|t| saved_at > t);
+            let newer = sp.path.as_deref().and_then(modified).is_none_or(|t| saved_at > t) && saved_at >= UNIX_EPOCH + Duration::from_secs(m.start);
             if newer {
                 out.push(Recoverable { marker: marker.clone(), name: sp.name, path: sp.path, autosave: sp.autosave, saved_at });
             }
@@ -258,6 +259,8 @@ pub struct Autosave {
     error: Arc<Mutex<Option<String>>>,
     /// The marker last written (None: none yet), so it is written again only when the projects change.
     marker: Option<Vec<SessionProject>>,
+    /// When the first marker was written: the session's start, kept when the marker is written again.
+    started: Option<u64>,
     /// Test hook (`MILAN_AUTOSAVE_NOW`): the first tick autosaves at once, modified or not.
     pub force_first: bool,
 }
@@ -283,7 +286,7 @@ impl Autosave {
         let wake = (interval > 0.0).then(|| Duration::from_secs_f64(interval));
         for project in projects.into_iter().filter(|p| p.modified || force) {
             let Some(path) = autosave_path(&backup_name(project)).filter(|p| Some(p) != project.path.as_ref()) else { continue };
-            let json = match serde_json::to_string_pretty(project) {
+            let json = match project.to_openable_json() {
                 Ok(j) => j,
                 Err(e) => {
                     *self.error.lock().unwrap() = Some(format!("Autosave failed: {e}"));
@@ -318,7 +321,9 @@ impl Autosave {
             return;
         }
         if let Some(dir) = sessions_dir() {
-            if let Err(e) = SessionMarker::new(list.clone()).write(&dir) {
+            let mut m = SessionMarker::new(list.clone());
+            m.start = *self.started.get_or_insert(m.start);
+            if let Err(e) = m.write(&dir) {
                 log::warn!("session marker: {e}");
             }
         }
@@ -469,6 +474,31 @@ mod tests {
         items[0].delete_files();
         assert!(!autosave.exists() && !rotated(&autosave, 1).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An autosave left by an earlier session (closed with Don't Save, so its edits were thrown away) is not offered
+    /// when a later session of the same project crashes before writing its own: only autosaves written since the
+    /// crashed session started are its work.
+    #[test]
+    fn an_autosave_from_before_the_crashed_session_is_not_offered() {
+        let dir = temp("before-session");
+        let original = dir.join("Show.mnle");
+        crate::project::Project::new("x").save(&original).unwrap();
+        let now = SystemTime::now();
+        std::fs::File::options().write(true).open(&original).unwrap().set_modified(now - Duration::from_secs(7200)).unwrap();
+        let autosave = dir.join("Show-abcdef01-autosave.mnle");
+        std::fs::write(&autosave, "{}").unwrap();
+        std::fs::File::options().write(true).open(&autosave).unwrap().set_modified(now - Duration::from_secs(3600)).unwrap();
+        let session = |start: SystemTime| {
+            let start = start.duration_since(UNIX_EPOCH).unwrap().as_secs();
+            let projects = vec![SessionProject { name: "Show".into(), path: Some(original.clone()), autosave: autosave.clone() }];
+            vec![(SessionMarker::file(&dir, 77), SessionMarker { pid: 77, start, version: "0".into(), projects })]
+        };
+        let earlier = recoverable(session(now - Duration::from_secs(5400)));
+        let later = recoverable(session(now - Duration::from_secs(600)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(earlier.len(), 1, "written by the crashed session");
+        assert!(later.is_empty(), "{later:?}");
     }
 
     /// R43 end to end: the app is started off-screen (the screenshot harness, held open), autosaves the demo project

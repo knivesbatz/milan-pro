@@ -17,9 +17,10 @@ use crate::project::{MediaItem, MediaType};
 static READY: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// The proxy of `src`, if one is known to be usable.
+/// The proxy of `src`, if one is known to be usable and the source was not rewritten since it was made.
 pub fn ready(src: &Path) -> Option<PathBuf> {
-    READY.lock().ok()?.get(src).cloned()
+    let p = READY.lock().ok()?.get(src).cloned()?;
+    (!newer(src, &p)).then_some(p)
 }
 
 pub fn generation() -> u64 {
@@ -456,6 +457,23 @@ mod tests {
         set_ready(src.into(), "gen-test.proxy.mp4".into());
         forget(src);
         assert!(ready(src).is_none() && generation() > g1);
+    }
+
+    /// A source rewritten after its proxy was made (a re-export to the same name) is read itself at Draft and Preview
+    /// again: the proxy shows the old pictures (Good and Best already showed the new ones).
+    #[test]
+    fn a_proxy_older_than_its_rewritten_source_is_not_ready() {
+        let d = tmp("rewritten");
+        let src = d.join("a.mp4");
+        touch(&src, 100);
+        touch(&proxy_path(&src), 50);
+        set_ready(src.clone(), proxy_path(&src));
+        assert_eq!(ready(&src), Some(proxy_path(&src)));
+        touch(&src, 10);
+        let after = ready(&src);
+        forget(&src);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(after, None);
     }
 
     #[test]

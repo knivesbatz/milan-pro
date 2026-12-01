@@ -126,6 +126,8 @@ struct VideoStream {
     proxy: bool,
     /// `MediaRef::grid` it decodes on.
     grid: f64,
+    /// `MediaRef::look` of the media it decodes (deinterlace filter, view transform, colour matrix, input).
+    look: u64,
     hw: bool,
     /// The frame the next read returns.
     next_sf: i64,
@@ -155,7 +157,7 @@ impl Drop for VideoStream {
     }
 }
 
-fn spawn(spec: &DecSpec, media: Arc<str>, has_alpha: bool, proxy: bool, grid: f64) -> std::io::Result<VideoStream> {
+fn spawn(spec: &DecSpec, media: Arc<str>, has_alpha: bool, proxy: bool, grid: f64, look: u64) -> std::io::Result<VideoStream> {
     let mut cmd = crate::proc::ffmpeg();
     cmd.args(args(spec)).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = crate::proc::spawn(&mut cmd)?;
@@ -195,6 +197,7 @@ fn spawn(spec: &DecSpec, media: Arc<str>, has_alpha: bool, proxy: bool, grid: f6
         scaler: spec.scaler,
         proxy,
         grid,
+        look,
         hw: !spec.hwaccel.is_empty(),
         next_sf: spec.sf,
         rx,
@@ -297,7 +300,7 @@ impl DecoderPool {
 
     /// A stream decoding the picture `q` asks for: this media, size, scaler, file (proxy or source) and grid.
     fn same(s: &VideoStream, m: &MediaRef, w: u32, h: u32, q: Quality) -> bool {
-        s.media == m.id && (s.w, s.h, s.scaler, s.proxy, s.grid) == (w, h, q.scaler(), m.proxy_for(q).is_some(), m.grid)
+        s.media == m.id && (s.w, s.h, s.scaler, s.proxy, s.grid, s.look) == (w, h, q.scaler(), m.proxy_for(q).is_some(), m.grid, m.look())
     }
 
     /// The stream that reaches `sf` reading forward the fewest frames, at most `reach`.
@@ -352,7 +355,7 @@ impl DecoderPool {
             input,
             depth,
         };
-        spawn(&spec, m.id.clone(), m.has_alpha, proxy.is_some(), m.grid).map_err(|e| crate::proc::tool_error(&e, "ffmpeg"))
+        spawn(&spec, m.id.clone(), m.has_alpha, proxy.is_some(), m.grid, m.look()).map_err(|e| crate::proc::tool_error(&e, "ffmpeg"))
     }
 
     fn open(&mut self, m: &MediaRef, sf: i64, w: u32, h: u32, q: Quality, play: bool) -> Result<usize, String> {

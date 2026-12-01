@@ -1831,9 +1831,7 @@ impl Project {
         for m in &mut self.media_pool {
             m.rel_path = dir.as_deref().and_then(|d| relative(&m.path, d));
         }
-        let res = serde_json::to_string_pretty(self)
-            .map_err(anyhow::Error::from)
-            .and_then(|json| keep_backup(path).and_then(|_| write_atomic(path, &json)));
+        let res = self.to_openable_json().and_then(|json| keep_backup(path).and_then(|_| write_atomic(path, &json)));
         match res {
             Ok(()) => {
                 self.path = Some(path.to_path_buf());
@@ -1843,6 +1841,23 @@ impl Project {
             Err(_) => (self.name, self.format_version) = (old_name, old_version),
         }
         res
+    }
+
+    /// The project as JSON that `open` reads back (Save and autosave). JSON has no NaN or infinity (serde_json writes
+    /// them as null, which does not read as a number), so a project holding one is written as `validate` repairs it;
+    /// a value it does not repair is an error rather than a file that no longer opens.
+    pub fn to_openable_json(&self) -> anyhow::Result<String> {
+        let json = serde_json::to_string_pretty(self)?;
+        if serde_json::from_str::<Self>(&json).is_ok() {
+            return Ok(json);
+        }
+        let mut fixed = self.clone();
+        for note in validate::validate(&mut fixed) {
+            log::warn!("save: {note}");
+        }
+        let json = serde_json::to_string_pretty(&fixed)?;
+        serde_json::from_str::<Self>(&json).map_err(|e| anyhow::anyhow!("the project holds a value that cannot be saved ({e})"))?;
+        Ok(json)
     }
 
     pub fn load(path: &PathBuf) -> anyhow::Result<Self> {
@@ -3151,6 +3166,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(back.name, "Show");
         assert_eq!(back.timeline.video_tracks[0].clips, p.timeline.video_tracks[0].clips);
+    }
+
+    /// A NaN or infinite time (JSON has no such number: it is written as null) is repaired before the save, so the
+    /// file opens again; before, the save succeeded and Open failed with "invalid type: null, expected f64".
+    #[test]
+    fn a_non_finite_time_does_not_make_the_saved_file_unopenable() {
+        let dir = temp_dir("nan");
+        let path = dir.join("Show.mnle");
+        let mut p = Project::new("Untitled");
+        p.timeline.video_tracks[0].clips.push(Clip::new("c", 2.0, 3.0));
+        p.timeline.video_tracks[0].clips[0].position = f64::INFINITY;
+        p.timeline.markers.push(Marker { position: f64::NAN, name: "m".into(), color: [0; 3] });
+        p.save(&path).unwrap();
+        let back = Project::open(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let back = back.unwrap().project;
+        assert_eq!((back.timeline.video_tracks[0].clips.len(), back.timeline.markers.len()), (1, 0));
+        assert!(back.timeline.video_tracks[0].clips[0].position.is_finite());
     }
 
     /// The project folder copied elsewhere: its media is found relative to the project; a BOM does not stop Open.

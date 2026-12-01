@@ -767,6 +767,12 @@ struct Line {
     used: u64,
 }
 
+/// R34a: a delay line of track `id` (its own, or a send's `id>send`) still holds sound to play out after its events
+/// ended, so the track runs on until it has.
+fn tail_pending(lines: &HashMap<String, Line>, id: &str) -> bool {
+    lines.iter().any(|(k, l)| (k == id || k.strip_prefix(id).is_some_and(|r| r.starts_with('>'))) && l.buf.iter().any(|v| *v != 0.0))
+}
+
 /// `src` (frames `ch` wide) delayed by `d` frames through the line `key` (made when needed), in `scratch`; `src`
 /// itself when `d` is 0.
 #[allow(clippy::too_many_arguments)]
@@ -1179,22 +1185,28 @@ impl Mixer {
     /// track and bus FX run on past it, so their tails are heard.
     /// R10a: `out` holds `plan.layout.channels()` interleaved channels per frame.
     pub fn block(&mut self, plan: &AudioPlan, f0: i64, out: &mut [f32]) {
-        // R34a: plug-in delay compensation. The plan's paths are delayed to the longest latency, and the mix runs that
-        // far ahead of the timeline. A block that does not follow the last one (the first, a seek) first pre-rolls the
-        // frames before it, so the plug-ins and the delay lines hold the right past when it starts.
         let lat = Lat::of(plan, !plan.bypass_fx);
+        self.block_lat(plan, f0, out, &lat);
+    }
+
+    /// `block` with the compensation `lat`.
+    /// R34a: plug-in delay compensation. The plan's paths are delayed to the longest latency, and the mix runs that far
+    /// ahead of the timeline. A block that does not follow the last one (the first, a seek) first pre-rolls the frames
+    /// before it, so the plug-ins and the delay lines hold the right past when it starts.
+    fn block_lat(&mut self, plan: &AudioPlan, f0: i64, out: &mut [f32], lat: &Lat) {
         if self.rs.taps() != plan.taps {
             self.rs = Resampler::new(plan.taps);
         }
         let n = out.len() / plan.layout.channels();
         if lat.total > 0 && n > 0 && self.last_end != Some(f0) {
-            let mut scratch = vec![0.0; out.len()];
-            let blocks = lat.total.div_ceil(n).min(8) as i64;
-            for k in (1..=blocks).rev() {
-                self.block_raw(plan, f0 + lat.total as i64 - k * n as i64, &mut scratch, &lat);
+            // Whole blocks of at least BLOCK frames, however short this one is, and as many as the latency takes.
+            let step = n.max(BLOCK);
+            let mut scratch = vec![0.0; step * plan.layout.channels()];
+            for k in (1..=lat.total.div_ceil(step) as i64).rev() {
+                self.block_raw(plan, f0 + lat.total as i64 - k * step as i64, &mut scratch, lat);
             }
         }
-        self.block_raw(plan, f0 + lat.total as i64, out, &lat);
+        self.block_raw(plan, f0 + lat.total as i64, out, lat);
         self.last_end = Some(f0 + n as i64);
     }
 
@@ -1358,7 +1370,7 @@ impl Mixer {
             let (t0, t1) = (f0 as f64 / r, f1 as f64 / r);
             if fx_on && !tr.fx.is_empty() {
                 run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, t0, &mut track, tw, &mut self.fxbuf);
-            } else if !heard {
+            } else if !heard && !tail_pending(&lines, &tr.id) {
                 continue;
             }
             let (v0, v1) = env_gain(&tr.vol_env, t0, t1);
@@ -1915,6 +1927,55 @@ pub(crate) mod tests {
         assert!(std::ptr::eq(delayed(&mut lines, "a", 0, 3, &src, &mut scratch, 2), src.as_slice()));
         let d3 = delayed(&mut lines, "a", 1, 4, &src, &mut scratch, 2).to_vec();
         assert_eq!(&d3[..4], [0.0, 0.0, 0.0, 1.0], "a new length starts silent");
+    }
+
+    /// R34a: the pre-roll after a seek covers the whole compensated latency however short the first block is (a short
+    /// render range, a short loop, the device's small buffers): a delayed path starts with its first samples, not with
+    /// silence where the pre-roll stopped short.
+    #[test]
+    fn pdc_pre_roll_covers_the_latency_with_short_blocks() {
+        let p = solo_track();
+        let plan = compile_audio(&p);
+        let saw = |k: i64| (k % 97) as f32 / 97.0;
+        let lat = Lat { total: 64, track: [(p.timeline.audio_tracks[0].id.clone(), 64)].into(), ..Default::default() };
+        let mut whole = vec![0.0; 128 * 2];
+        fake(saw).block_lat(&plan, 0, &mut whole, &lat);
+        let mut m = fake(saw);
+        let mut short = Vec::new();
+        for k in 0..32 {
+            let mut out = vec![0.0; 4 * 2];
+            m.block_lat(&plan, k * 4, &mut out, &lat);
+            short.extend(out);
+        }
+        assert!(left(&whole)[1..8].iter().any(|v| *v != 0.0), "{:?}", &left(&whole)[..8]);
+        assert_eq!(left(&short), left(&whole));
+    }
+
+    /// R34a: a track delayed to meet a latent one plays its event to the end: the delayed tail still in the line when
+    /// the event ends in the block's last frames is heard in the next block, as without compensation (it was dropped,
+    /// a click at every event end).
+    #[test]
+    fn pdc_keeps_the_tail_of_a_delayed_track() {
+        let mut p = solo_track();
+        p.timeline.audio_tracks[0].fx.clear(); // no track FX, whose tails keep a track running anyway
+        let plan = compile_audio(&p);
+        let saw = |k: i64| (k % 97) as f32 / 97.0 + 0.1;
+        let run = |lat: &Lat| {
+            let mut m = fake(saw);
+            let mut all = Vec::new();
+            // The event ends at 480000, in the last 64 raw frames of the third block.
+            for k in 0..4 {
+                let mut out = vec![0.0; BLOCK * 2];
+                m.block_lat(&plan, 478_950 - 2 * BLOCK as i64 + k * BLOCK as i64, &mut out, lat);
+                all.extend(out);
+            }
+            left(&all)
+        };
+        let delayed = run(&Lat { total: 64, track: [(p.timeline.audio_tracks[0].id.clone(), 64)].into(), ..Default::default() });
+        let plain = run(&Lat::default());
+        let end = (480_000 - (478_950 - 2 * BLOCK as i64)) as usize;
+        assert!(plain[end - 30..end - 1].iter().all(|v| *v != 0.0) && plain[end..].iter().all(|v| *v == 0.0));
+        assert_eq!(delayed, plain);
     }
 
     fn mix(p: &Project, m: &mut Mixer, f0: i64, frames: usize) -> Vec<f32> {

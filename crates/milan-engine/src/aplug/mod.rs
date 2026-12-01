@@ -305,9 +305,10 @@ pub fn note(instance: &str) -> Option<String> {
     lock(&NOTES).get(instance).cloned()
 }
 
-/// The latency (samples) of plug-in `id`: what its last instance reported, else the scan's; 0 for anything else.
+/// The latency (samples) of plug-in `id`: what its last instance reported, else the scan's; 0 for anything else, and
+/// for a plug-in bypassed now (failed, turned off, missing), which passes the sound through undelayed.
 pub fn latency(id: &str) -> usize {
-    if !is_ext(id) {
+    if !is_ext(id) || is_bypassed(id) {
         return 0;
     }
     lock(&LATENCY).get(id).copied().unwrap_or(0) as usize

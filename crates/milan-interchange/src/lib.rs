@@ -157,7 +157,12 @@ impl VegasImport {
     }
 
     pub fn poll(&mut self) -> Option<Result<Imported, String>> {
-        let r = self.rx.as_ref()?.try_recv().ok()?;
+        let r = match self.rx.as_ref()?.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            // The thread died without an answer (a reader panicked): end the import rather than stay busy.
+            Err(mpsc::TryRecvError::Disconnected) => Err("the file could not be read (an internal error)".into()),
+        };
         self.rx = None;
         Some(r)
     }
@@ -259,5 +264,16 @@ mod tests {
         let Ok(Imported::Project(p, w)) = from_json else { panic!("not a project") };
         assert_eq!((p.name.as_str(), p.timeline.audio_tracks[0].clips.len()), ("Show", 1));
         assert_eq!(w, [format!("Media offline: {} (file not found)", gone.display())]);
+    }
+
+    /// An import thread that dies without an answer (a panic in a reader) ends the import with an error instead of
+    /// leaving it busy for ever.
+    #[test]
+    fn an_import_thread_that_dies_ends_the_import_with_an_error() {
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        let mut im = VegasImport { rx: Some(rx), format: Format::Otio };
+        assert!(matches!(im.poll(), Some(Err(_))));
+        assert!(!im.busy());
     }
 }

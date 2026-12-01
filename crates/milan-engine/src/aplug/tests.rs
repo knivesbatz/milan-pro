@@ -57,10 +57,15 @@ fn parameters_map_both_ways() {
     assert!(!is_bypassed(&id) && is_bypassed("clap:nope") && !is_bypassed("milan.afx.eq"));
     assert!(bypassed_because(&id).is_none());
     assert!(bypassed_because("clap:com.example.gone").unwrap().contains("not installed"));
+    // A bypassed plug-in (failed, or turned off) passes the sound through undelayed: PDC delays nothing for it.
+    lock(&FAILED).insert(id.clone(), "crashed".into());
+    assert_eq!(latency(&id), 0, "failed");
+    lock(&FAILED).remove(&id);
     let mut off = OfxPrefs::default();
     off.disabled.insert(id.clone());
     set_registry(&cache, &off);
     assert!(crate::plugins::find(&id).is_none() && label(&id) == Some("Thing (off)".into()) && bypassed_because(&id).unwrap().contains("turned off"));
+    assert_eq!(latency(&id), 0, "turned off");
     set_registry(&ScanCache::default(), &OfxPrefs::default());
     assert_eq!(label(&id), Some("ABCDEF0123456789ABCDEF0123456789 (missing)".into()));
 }

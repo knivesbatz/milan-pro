@@ -66,6 +66,7 @@ impl History {
 fn restore(project: &mut Project, mut snap: Project) -> Project {
     snap.path = project.path.clone();
     snap.name = project.name.clone(); // derived from the path
+    snap.read_only = project.read_only; // the file's state too (Save As clears it)
     // R16a: Project Notes are typed, not edited: undoing an edit never takes back what was written since.
     snap.notes = project.notes.clone();
     // Track heights are view state too.
@@ -125,6 +126,22 @@ mod tests {
         assert!(p.timeline.markers.is_empty());
         assert_eq!((p.timeline.video_tracks[0].height, p.name.as_str()), (height, "Show"));
         assert_eq!(p.notes.len(), 1, "R16a: undo keeps the Project Notes");
+    }
+
+    /// Read-only is the file's state, as the path is: a project from a newer Milan Pro saved with Save As is writable,
+    /// and undoing an edit made before that does not make Save turn into Save As again.
+    #[test]
+    fn undo_keeps_the_read_only_state() {
+        let mut h = History::default();
+        let mut p = Project::new("Show");
+        p.read_only = true;
+        h.push(p.clone());
+        p.timeline.add_video_track();
+        p.read_only = false; // Save As
+        assert!(h.undo(&mut p));
+        assert!(!p.read_only);
+        assert!(h.redo(&mut p));
+        assert!(!p.read_only);
     }
 
     #[test]

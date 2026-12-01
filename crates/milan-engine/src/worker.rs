@@ -17,8 +17,9 @@ use crate::vdecode::{DecoderPool, Pull};
 use crate::{Played, RamStatus, Shown, Stats, VCmd};
 use crate::project::Project;
 
-/// (media, source frame or -1 for a still, decode width, scaler, read from the proxy, frame grid bits)
-type SrcKey = (Arc<str>, i64, u32, &'static str, bool, u64);
+/// (media, source frame or -1 for a still, decode width, scaler, read from the proxy, frame grid bits, how it is
+/// decoded: `MediaRef::look`)
+type SrcKey = (Arc<str>, i64, u32, &'static str, bool, u64, u64);
 /// (media, decode width, height, how many layers of it at that size were drawn before this one in the frame): one
 /// layer's picture, held while its decoder is late. Two layers of one file each hold their own.
 type HeldKey = (Arc<str>, u32, u32, usize);
@@ -107,7 +108,7 @@ fn src_key(pool: &DecoderPool, s: &SrcAt, w: u32, q: Quality) -> SrcKey {
         (None, Some(sf)) => pool.clamp(&s.m, sf, q),
         (None, None) => -1,
     };
-    (s.m.id.clone(), n, w, q.scaler(), s.m.proxy_for(q).is_some(), s.m.grid.to_bits())
+    (s.m.id.clone(), n, w, q.scaler(), s.m.proxy_for(q).is_some(), s.m.grid.to_bits(), s.m.look())
 }
 
 /// The real `Sources`: source cache, then stills or the decoder pool.
@@ -128,6 +129,15 @@ struct Live<'a> {
     /// Every layer is the frame asked for (none late): the result may be cached.
     exact: bool,
     err: Option<String>,
+    /// Each media file's modified time (`Worker::check_files`): part of a disk-cached frame's key.
+    mtimes: &'a HashMap<Arc<str>, Option<SystemTime>>,
+}
+
+/// R23: a decoded frame's key in the disk cache: the source key and the file's modified time, so a file rewritten on
+/// disk (between sessions too) is not served from frames of the old one.
+fn disk_key(key: &SrcKey, w: u32, h: u32, mtime: Option<SystemTime>) -> u64 {
+    let t = mtime.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+    diskcache::key(&key.0, key.1, w, h, key.3, key.4, key.5, key.6 ^ t)
 }
 
 impl Live<'_> {
@@ -158,7 +168,7 @@ impl Live<'_> {
                 // R23: a paused frame of a heavy source (a seek, a RAM preview build) comes from the disk cache when
                 // it is there, and goes into it once decoded; playback never waits on the disk.
                 let heavy = self.deadline.is_none() && s.m.proxy_for(self.q).is_none() && crate::hw::heavy(s.m.codec.as_deref(), s.m.w);
-                let dkey = self.disk.as_ref().filter(|_| heavy).map(|_| diskcache::key(&key.0, key.1, w, h, key.3, key.4, key.5));
+                let dkey = self.disk.as_ref().filter(|_| heavy).map(|_| disk_key(&key, w, h, self.mtimes.get(&s.m.id).copied().flatten()));
                 if let Some(img) = dkey.and_then(|k| self.disk.as_mut()?.get(k)) {
                     self.sources.insert(key, img.clone(), img.pixels.len() * 4);
                     return Some(img);
@@ -410,12 +420,21 @@ impl Worker {
             if self.mtimes.insert(src.m.id.clone(), t).is_some_and(|old| old != t) {
                 self.pool.forget(&src.m.id);
                 self.failed.remove(&src.m.id);
+                // A proxy made before the rewrite is stale: dropping it replans Draft and Preview onto the source.
+                if src.m.proxy.is_some() && crate::proxy::ready(&src.m.path).is_none() {
+                    crate::proxy::forget(&src.m.path);
+                }
                 changed = true;
             }
         }
         if changed {
             self.sources.clear();
             self.composites.clear();
+            // The RAM preview's frames show the old file too (their key is the plan's, which the file is not in).
+            if !self.ram.is_empty() {
+                (self.ram, self.ram_bytes) = (HashMap::new(), 0);
+                self.publish_bars();
+            }
         }
     }
 
@@ -491,6 +510,7 @@ impl Worker {
             held: &self.held,
             stills: &mut self.stills,
             disk: self.disk.as_mut(),
+            mtimes: &self.mtimes,
             shown: HashMap::new(),
             drawn: HashMap::new(),
             q,
@@ -728,6 +748,40 @@ pub(crate) mod tests {
         new_fx(solid, solid.presets.iter().find(|p| p.name == "Red"))
     }
 
+    /// A source decoded through another deinterlace filter, view transform, colour matrix or input is another picture:
+    /// it is cached (in RAM and on disk) and its decoders are reused apart, so Project Properties › Deinterlace or
+    /// Color management shows at once, as the render does (the media id stays the same in an 8-bit project).
+    #[test]
+    fn the_decode_settings_are_part_of_the_source_key() {
+        let pool = DecoderPool::default();
+        let base = crate::composite::tests::media(64, 36);
+        let at = |m: plan::MediaRef| SrcAt { m: Arc::new(m), sf: None, generator: None, nested: None };
+        let key = |m: plan::MediaRef| src_key(&pool, &at(m), 64, Quality::Good);
+        let k0 = key((*base).clone());
+        assert_eq!(k0, key((*base).clone()));
+        for m in [
+            plan::MediaRef { deint: "bwdif", ..(*base).clone() },
+            plan::MediaRef { pre: "zscale=t=linear".into(), ..(*base).clone() },
+            plan::MediaRef { matrix: Some("bt601"), ..(*base).clone() },
+            plan::MediaRef { input: vec!["-framerate".into(), "24".into()], ..(*base).clone() },
+        ] {
+            assert_ne!(k0, key(m.clone()), "{m:?}");
+            assert_ne!(base.look(), m.look(), "{m:?}");
+        }
+    }
+
+    /// A frame of a file rewritten on disk (another modified time) has another disk cache key, so the disk cache, which
+    /// outlives the session, never serves the old file's frames.
+    #[test]
+    fn the_disk_cache_key_follows_the_file_time() {
+        let pool = DecoderPool::default();
+        let m = crate::composite::tests::media(64, 36);
+        let key = src_key(&pool, &SrcAt { m, sf: None, generator: None, nested: None }, 64, Quality::Good);
+        let t = SystemTime::now();
+        assert_eq!(disk_key(&key, 64, 36, Some(t)), disk_key(&key, 64, 36, Some(t)));
+        assert_ne!(disk_key(&key, 64, 36, Some(t)), disk_key(&key, 64, 36, Some(t + Duration::from_secs(1))));
+    }
+
     /// No ffmpeg: generated media render in the worker, and the Video Output FX apply to the frame.
     #[test]
     fn generated_media_and_output_fx() {
@@ -862,6 +916,7 @@ pub(crate) mod tests {
             held: &held,
             stills: &mut stills,
             disk: None,
+            mtimes: &HashMap::new(),
             shown: HashMap::new(),
             drawn: HashMap::new(),
             q: Quality::Good,
@@ -913,6 +968,12 @@ pub(crate) mod tests {
         assert_eq!(centre(&mut wk), Rgba8::RED);
         write([0, 0, 255], 10);
         assert_eq!(centre(&mut wk), Rgba8::BLUE);
+        // R23: a Dynamic RAM Preview built over it shows the new picture too once the file is rewritten again.
+        let (_tx, rx) = mpsc::channel();
+        assert!(wk.build(0, 20, 64, 36, Quality::Good, &rx).is_none());
+        assert_eq!(wk.ram.len(), 20);
+        write([0, 255, 0], 20);
+        assert_eq!(centre(&mut wk), Rgba8::GREEN);
         drop(wk);
         std::fs::remove_dir_all(&dir).unwrap();
     }

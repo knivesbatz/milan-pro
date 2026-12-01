@@ -233,6 +233,11 @@ impl Ctx {
             used.extend(c.media_id.iter().cloned());
             used.extend(c.takes.iter().map(|t| t.media_id.clone()));
         }
+        // A used subclip's parent is used too: the subclip is relinked through it (the Missing Media list shows
+        // parents, not subclips), so Remove All Unused must keep it.
+        let parents: Vec<String> =
+            project.media_pool.iter().filter(|m| used.contains(&m.id)).filter_map(|m| Some(m.subclip.as_ref()?.parent.clone())).collect();
+        used.extend(parents);
         Ctx { used }
     }
 }
@@ -308,7 +313,9 @@ impl Term {
             Field::Name => text_match(&m.name, self),
             Field::Path => text_match(&m.path.to_string_lossy(), self),
             Field::Codec => m.codec.as_deref().is_some_and(|c| text_match(c, self)),
-            Field::Tag => m.tags.iter().any(|t| if self.op == Op::Has { contains_ci(t, &self.lower) } else { t.eq_ignore_ascii_case(&self.value) }),
+            Field::Tag => m.tags.iter().any(|t| {
+                if self.op == Op::Has { contains_ci(t, &self.lower) } else { t.eq_ignore_ascii_case(&self.value) || t.to_lowercase() == self.lower }
+            }),
             Field::Type => self.lower.split(',').map(str::trim).any(|v| {
                 let v = match v {
                     "image" | "images" | "stills" | "picture" => "still",
@@ -355,7 +362,7 @@ fn bin_mut<'a>(project: &'a mut Project, id: &str) -> Option<&'a mut Bin> {
 pub fn new_bin(project: &mut Project, name: &str, parent: Option<&str>) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let parent = parent.filter(|p| bin(project, p).is_some_and(|b| !b.is_smart())).map(str::to_string);
-    project.bins.push(Bin { id: id.clone(), name: unique_name(project, name, parent.as_deref(), false), parent, ..Default::default() });
+    project.bins.push(Bin { id: id.clone(), name: unique_name(project, name, parent.as_deref(), false, None), parent, ..Default::default() });
     project.mark_modified();
     id
 }
@@ -365,7 +372,7 @@ pub fn new_smart_bin(project: &mut Project, name: &str, query: &str) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     project.bins.push(Bin {
         id: id.clone(),
-        name: unique_name(project, name, None, true),
+        name: unique_name(project, name, None, true, None),
         query: Some(query.trim().to_string()),
         ..Default::default()
     });
@@ -373,9 +380,15 @@ pub fn new_smart_bin(project: &mut Project, name: &str, query: &str) -> String {
     id
 }
 
-/// `name`, or `name 2`, `name 3`... when a sibling has it, as Windows Explorer names new folders.
-fn unique_name(project: &Project, name: &str, parent: Option<&str>, smart: bool) -> String {
-    let taken = |n: &str| project.bins.iter().any(|b| b.is_smart() == smart && b.parent.as_deref() == parent && b.name.eq_ignore_ascii_case(n));
+/// `name`, or `name 2`, `name 3`... when a sibling has it, as Windows Explorer names new folders; bin `except` (the
+/// one being renamed or moved) is not a sibling of itself.
+fn unique_name(project: &Project, name: &str, parent: Option<&str>, smart: bool, except: Option<&str>) -> String {
+    let taken = |n: &str| {
+        project
+            .bins
+            .iter()
+            .any(|b| Some(b.id.as_str()) != except && b.is_smart() == smart && b.parent.as_deref() == parent && b.name.eq_ignore_ascii_case(n))
+    };
     let base = if name.trim().is_empty() { "New Bin" } else { name.trim() };
     if !taken(base) {
         return base.to_string();
@@ -388,7 +401,7 @@ pub fn rename_bin(project: &mut Project, id: &str, name: &str) -> bool {
         Some(b) if !name.trim().is_empty() && b.name != name.trim() => (b.parent.clone(), b.is_smart()),
         _ => return false,
     };
-    let name = unique_name(project, name, parent.as_deref(), smart);
+    let name = unique_name(project, name, parent.as_deref(), smart, Some(id));
     if let Some(b) = bin_mut(project, id) {
         b.name = name;
     }
@@ -411,7 +424,10 @@ pub fn subtree(project: &Project, id: &str) -> Vec<String> {
     let mut k = 0;
     while k < out.len() {
         let p = out[k].clone();
-        out.extend(project.bins.iter().filter(|b| b.parent.as_deref() == Some(p.as_str())).map(|b| b.id.clone()));
+        // Each bin once: a parent loop (a damaged file) would otherwise grow the list for ever.
+        let inside: Vec<String> =
+            project.bins.iter().filter(|b| b.parent.as_deref() == Some(p.as_str()) && !out.contains(&b.id)).map(|b| b.id.clone()).collect();
+        out.extend(inside);
         k += 1;
     }
     out
@@ -467,7 +483,7 @@ pub fn move_bin(project: &mut Project, id: &str, parent: Option<&str>) -> bool {
         return false;
     }
     let name = b.name.clone();
-    let name = unique_name(project, &name, parent, false);
+    let name = unique_name(project, &name, parent, false, Some(id));
     if let Some(b) = bin_mut(project, id) {
         (b.parent, b.name) = (parent.map(str::to_string), name);
     }
@@ -486,7 +502,7 @@ pub fn forget_media(project: &mut Project, ids: &HashSet<String>) {
 pub fn set_tags(project: &mut Project, ids: &[String], tags: &[String]) -> bool {
     let mut clean: Vec<String> = Vec::new();
     for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
-        if !clean.iter().any(|c| c.eq_ignore_ascii_case(t)) {
+        if !clean.iter().any(|c| c.eq_ignore_ascii_case(t) || c.to_lowercase() == t.to_lowercase()) {
             clean.push(t.to_string());
         }
     }
@@ -593,15 +609,25 @@ pub fn duplicates(new: &[PathBuf], known: &[Known]) -> Vec<(PathBuf, Known)> {
 }
 
 /// A missing file to look for: its file name and, when known, its size.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wanted {
     pub name: String,
     pub size: Option<u64>,
+    /// Where the file was: of several matches, the one under folders of the same names wins.
+    pub was: PathBuf,
 }
 
 impl Wanted {
     pub fn of(m: &MediaItem) -> Wanted {
-        Wanted { name: m.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: m.file_size }
+        Wanted { name: m.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: m.file_size, was: m.path.clone() }
+    }
+
+    /// How many of the folders `path` is in match those the file was in, from the innermost out (any case).
+    fn folders_in_common(&self, path: &Path) -> usize {
+        let names = |p: &Path| {
+            p.parent().into_iter().flat_map(Path::components).rev().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>()
+        };
+        names(&self.was).iter().zip(names(path)).take_while(|(a, b)| *a == b).count()
     }
 }
 
@@ -634,9 +660,17 @@ pub fn find_in_folder(dir: &Path, wanted: &[Wanted], cancel: &std::sync::atomic:
     for v in found.values_mut() {
         v.sort();
     }
+    // Of the files of the right name and size, the one under the most folders of the same names as before; a file
+    // another item already took only when there is no other.
+    let mut taken: HashSet<PathBuf> = HashSet::new();
     wanted
         .iter()
-        .map(|w| found.get(&w.name.to_lowercase())?.iter().find(|(_, len)| w.size.is_none_or(|s| s == *len)).map(|(p, _)| p.clone()))
+        .map(|w| {
+            let fits = found.get(&w.name.to_lowercase())?.iter().filter(|(_, len)| w.size.is_none_or(|s| s == *len));
+            let best = fits.enumerate().max_by_key(|(k, (p, _))| (!taken.contains(p), w.folders_in_common(p), std::cmp::Reverse(*k)))?.1.0.clone();
+            taken.insert(best.clone());
+            Some(best)
+        })
         .collect()
 }
 
@@ -788,6 +822,13 @@ mod tests {
         p2.timeline.video_tracks[0].clips.push(clip);
         let cx2 = Ctx::of(&p2);
         assert!(cx2.used.contains("b") && cx2.used.contains("c") && !cx2.used.contains("a"));
+        // A subclip on the timeline keeps its parent in use (Remove All Unused keeps it; relink goes through it).
+        let mut sub = p2.media_pool[0].clone();
+        (sub.id, sub.subclip) = ("s".into(), Some(crate::project::Subclip { parent: "a".into(), start: 1.0 }));
+        p2.media_pool.push(sub);
+        p2.timeline.video_tracks[0].clips[0].media_id = Some("s".into());
+        let cx3 = Ctx::of(&p2);
+        assert!(cx3.used.contains("s") && cx3.used.contains("a") && !cx3.used.contains("c"));
     }
 
     #[test]
@@ -837,6 +878,41 @@ mod tests {
         assert!(!add_to_bin(&mut p, &s, &["b".into()]) && !move_bin(&mut p, &b, Some(&s)));
         assert!(set_query(&mut p, &s, "type:video") && rename_bin(&mut p, &s, "Video"));
         assert_eq!((bin(&p, &s).unwrap().name.as_str(), bin(&p, &s).unwrap().query.as_deref()), ("Video", Some("type:video")));
+    }
+
+    /// A rename that changes only the case keeps the name as typed (the bin does not clash with itself), as Windows
+    /// Explorer renames a folder; a sibling of that name still gets a number.
+    #[test]
+    fn a_bin_renamed_to_another_case_keeps_the_name() {
+        let (mut p, _) = library();
+        let a = new_bin(&mut p, "Interviews", None);
+        assert!(rename_bin(&mut p, &a, "interviews"));
+        assert_eq!(bin(&p, &a).unwrap().name, "interviews");
+        let b = new_bin(&mut p, "B", None);
+        assert!(rename_bin(&mut p, &b, "INTERVIEWS"));
+        assert_eq!(bin(&p, &b).unwrap().name, "INTERVIEWS 2");
+    }
+
+    /// Tags ignore case beyond ASCII as the rest of the search does: `tag=ÉTÉ` finds "été", and "Été" and "été" are
+    /// one tag (all_tags already counted them as one).
+    #[test]
+    fn tags_ignore_case_beyond_ascii() {
+        let (mut p, cx) = library();
+        assert!(set_tags(&mut p, &["c".into()], &["Été".into(), "été".into()]));
+        assert_eq!(p.media_pool[2].tags, ["Été"]);
+        assert_eq!(hits(&p, &cx, "tag=ÉTÉ"), ["c"]);
+        assert_eq!(hits(&p, &cx, "tag=été"), ["c"]);
+    }
+
+    /// Bins whose parents form a loop (a damaged or hand-edited project) do not hang `subtree` and so Delete Bin.
+    #[test]
+    fn a_bin_parent_loop_does_not_hang() {
+        let (mut p, _) = library();
+        let a = new_bin(&mut p, "A", None);
+        let b = new_bin(&mut p, "B", Some(&a));
+        p.bins.iter_mut().find(|x| x.id == a).unwrap().parent = Some(b.clone());
+        assert_eq!(subtree(&p, &a), [a.clone(), b.clone()]);
+        assert!(delete_bin(&mut p, &a) && p.bins.is_empty());
     }
 
     #[test]
@@ -968,7 +1044,7 @@ mod tests {
         let mut pool = vec![m.clone()];
         assert!(refresh_missing(&mut pool) && pool[0].offline());
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let found = find_in_folder(&d.join("new"), &[Wanted::of(&m), Wanted { name: "none.wav".into(), size: None }], &stop);
+        let found = find_in_folder(&d.join("new"), &[Wanted::of(&m), Wanted { name: "none.wav".into(), ..Default::default() }], &stop);
         assert_eq!(found, [Some(d.join("new/deep/er/clip.mov")), None]);
         // Without a known size the name alone decides.
         m.file_size = None;
@@ -978,5 +1054,23 @@ mod tests {
         assert!(relink(&mut p, "m", found[0].as_ref().unwrap()));
         assert!(!p.media_pool[0].offline() && p.media_pool[0].path == d.join("new/deep/er/clip.mov"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Two items of the same name from different card folders (sizes unknown, as for media imported before R45b, or
+    /// equal) relink to the file in the folder of their own name, not both to the first match.
+    #[test]
+    fn same_named_files_relink_by_their_folder() {
+        let d = temp("relink-cards");
+        let mut wanted = Vec::new();
+        for card in ["CardB", "CardA"] {
+            let to = d.join("new").join(card);
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::write(to.join("C0001.MP4"), vec![1u8; 100]).unwrap();
+            let m = MediaItem { id: card.into(), path: d.join("old").join(card).join("C0001.MP4"), ..Default::default() };
+            wanted.push(Wanted::of(&m));
+        }
+        let found = find_in_folder(&d.join("new"), &wanted, &std::sync::atomic::AtomicBool::new(false));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(found, [Some(d.join("new/CardB/C0001.MP4")), Some(d.join("new/CardA/C0001.MP4"))]);
     }
 }

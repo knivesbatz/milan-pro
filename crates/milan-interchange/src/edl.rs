@@ -206,6 +206,8 @@ struct Line {
     src_in: f64,
     rec_in: f64,
     rec_out: f64,
+    /// The whole hour of timecode `rec_in` is in (01:00:00:00 as seconds at this line's numbering).
+    rec_hour: f64,
     /// `M2`: source frames per second (negative backwards).
     speed: Option<f64>,
     from_name: Option<String>,
@@ -298,6 +300,8 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
             continue;
         };
         let (video, audio) = channels(f[2]);
+        let hour = times[2].split([':', ';']).next().and_then(|h| h.parse::<u32>().ok());
+        let rec_hour = hour.and_then(|h| parse_tc(&format!("{h}:00:00:00"), cur_drop || times[2].contains(';'))).unwrap_or(0.0);
         lines.push(Line {
             num,
             reel: f[1].to_string(),
@@ -307,6 +311,7 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
             src_in: tcs[0],
             rec_in: tcs[2],
             rec_out: tcs[3],
+            rec_hour,
             speed: None,
             from_name: None,
             to_name: None,
@@ -317,9 +322,10 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
     if lines.is_empty() {
         anyhow::bail!("no EDL events found");
     }
-    // Record timecodes usually start at an hour: the timeline starts at zero.
-    let first = lines.iter().map(|l| l.rec_in).fold(f64::MAX, f64::min);
-    cut.start_tc = (first / 3600.0).floor() * 3600.0;
+    // Record timecodes usually start at an hour: the timeline starts at zero. An hour of timecode, not 3600 s (it is
+    // 3599.996 s drop-frame and 3603.6 s at 23.976).
+    let first = lines.iter().min_by(|a, b| a.rec_in.total_cmp(&b.rec_in)).expect("not empty");
+    cut.start_tc = first.rec_hour.min(first.rec_in);
     if cut.start_tc > 0.0 {
         warnings.push(format!("Record timecodes start at {}; the timeline starts at 00:00:00:00", tc(cut.start_tc, fps, drop)));
     }
@@ -584,6 +590,21 @@ mod tests {
             let (q, _) = to_project(&back, &probed);
             assert!((q.timeline.audio_tracks[1].clips[0].in_point - 1.0).abs() < half);
         }
+    }
+
+    /// The hour the record timecodes start at is an hour of timecode, not 3600 s: 01:00:00;00 drop-frame is 3599.996 s
+    /// and 01:00:00:00 at 23.976 is 3603.6 s; either way the first event lands at the timeline's zero.
+    #[test]
+    fn an_hour_start_at_ntsc_rates_puts_the_first_event_at_zero() {
+        let df = "FCM: DROP FRAME\n001  AX  V  C  00:00:00;00 00:00:05;00 01:00:00;00 01:00:05;00\n* FROM CLIP NAME: a.mp4\n";
+        let (cut, _) = read_cmx(df, 29.97, None).unwrap();
+        let v = &cut.tracks[0].clips[0];
+        assert!(v.start.abs() < 1e-6 && (v.end - 5.0 * 1.001).abs() < 0.01, "{} .. {}", v.start, v.end);
+        let ndf = "FCM: NON-DROP FRAME\n001  AX  V  C  00:00:00:00 00:00:05:00 01:00:00:00 01:00:05:00\n* FROM CLIP NAME: a.mp4\n";
+        let (cut, w) = read_cmx(ndf, 23.976, None).unwrap();
+        let v = &cut.tracks[0].clips[0];
+        assert!(v.start.abs() < 1e-6, "{}", v.start);
+        assert!(w[0].contains("01:00:00:00"), "{w:?}");
     }
 
     #[test]

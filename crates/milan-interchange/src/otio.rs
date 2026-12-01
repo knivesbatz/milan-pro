@@ -310,8 +310,10 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(b);
+            // Bytes, not `&s[..]`: the two after a `%` may be the start of a multi-byte character.
+            let hex = |b: u8| (b as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h * 16 + l) as u8);
                 i += 3;
                 continue;
             }
@@ -1086,5 +1088,14 @@ mod tests {
         assert_eq!(url_path("file:///C:/m/a%20b.mp4", None), r"C:\m\a b.mp4");
         assert_eq!(url_path("file://localhost/C:/m/a.mp4", None), r"C:\m\a.mp4");
         assert_eq!(url_path("clips/a.mp4", Some(Path::new(r"D:\x"))), r"D:\x\clips\a.mp4");
+    }
+
+    /// A `%` before a non-ASCII character (an unencoded one, as some writers leave them) is kept as it is, not sliced
+    /// through (which panicked and left the import busy for ever); encoded UTF-8 still decodes.
+    #[test]
+    fn a_percent_before_unicode_in_a_file_url_is_kept() {
+        assert_eq!(url_path("file:///C:/m/Price%€.mov", None), r"C:\m\Price%€.mov");
+        assert_eq!(url_path("file:///C:/m/%E2%82%AC%é.mov", None), r"C:\m\€%é.mov");
+        assert_eq!(url_path("file:///C:/m/a%2", None), r"C:\m\a%2");
     }
 }

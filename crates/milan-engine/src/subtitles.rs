@@ -268,11 +268,16 @@ fn vtt_text(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// A cue's text without its blank lines, which would end the cue in SRT and WebVTT (the rest would be lost).
+fn cue_lines(text: &str) -> String {
+    text.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 /// SRT: numbered from 1, "-->" between the times, a blank line after each cue.
 pub fn write_srt(cues: &[Cue]) -> String {
     let mut s = String::new();
     for (i, c) in cues.iter().enumerate() {
-        s.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, format_time(c.start, ','), format_time(c.end, ','), c.text));
+        s.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, format_time(c.start, ','), format_time(c.end, ','), cue_lines(&c.text)));
     }
     s
 }
@@ -281,7 +286,7 @@ pub fn write_srt(cues: &[Cue]) -> String {
 pub fn write_vtt(cues: &[Cue]) -> String {
     let mut s = String::from("WEBVTT\n\n");
     for c in cues {
-        let text = c.text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let text = cue_lines(&c.text).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         s.push_str(&format!("{} --> {}\n{text}\n\n", format_time(c.start, '.'), format_time(c.end, '.')));
     }
     s
@@ -621,6 +626,17 @@ mod tests {
         assert_eq!(parse(&crlf, Format::Srt).unwrap(), s);
         assert_eq!(format_time(3723.456, ','), "01:02:03,456");
         assert_eq!(parse_time("02:03.5"), Some(123.5));
+    }
+
+    /// A blank line ends a cue in SRT and WebVTT, so a title's empty lines are left out of the export: the text after
+    /// them is kept (it was read back as junk and lost), and the next cue still reads.
+    #[test]
+    fn blank_lines_in_a_cue_text_do_not_lose_the_rest() {
+        let cues = [Cue::new(0.0, 1.0, "A\n\n  \nB"), Cue::new(1.0, 2.0, "C")];
+        for f in [Format::Srt, Format::Vtt] {
+            let back = parse(&write(&cues, f), f).unwrap().cues;
+            assert_eq!(back, [Cue::new(0.0, 1.0, "A\nB"), Cue::new(1.0, 2.0, "C")], "{f:?}");
+        }
     }
 
     #[test]
