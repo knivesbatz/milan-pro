@@ -254,3 +254,31 @@ fn scan_lists_scripts_by_name() {
         std::fs::remove_dir(d).unwrap();
     }
 }
+
+/// The examples of docs/SCRIPTING.md run (those that need no host).
+#[test]
+fn the_documented_examples_run() {
+    let (p, id) = project();
+    let doc = include_str!("../../../../docs/SCRIPTING.md");
+    let blocks: Vec<&str> = doc.split("```rhai\n").skip(1).map(|b| &b[..b.find("```").unwrap()]).collect();
+    assert_eq!(blocks.len(), 5);
+    // The language tour ends in a throw.
+    let tour = go(blocks[0], &p);
+    assert_eq!((tour.error.map(|e| e.message), tour.output.len()), (Some("Select an event first.".into()), 6));
+    for b in &blocks[1..3] {
+        let out = run(b, &p, std::slice::from_ref(&id), Rc::new(RefCell::new(NoHost)), Limits::default());
+        assert!(out.error.is_none() && out.project.is_some(), "{b}: {:?}", out.error);
+    }
+    // Split at the cursor: the right half muted.
+    let mut q = p.clone();
+    q.timeline.cursor_position = 5.0;
+    let out = go(blocks[3], &q).project.unwrap();
+    let c = &out.timeline.video_tracks[0].clips;
+    assert!(c.len() == 2 && !c[0].muted && c[1].muted && c[1].position == 5.0);
+    // The exports and renders, through a host.
+    q.path = Some(std::env::temp_dir().join("milan-agent").join("r60").join("doc.mnle"));
+    let rec = Rc::new(RefCell::new(Rec::default()));
+    let out = run(blocks[4], &q, &[], rec.clone(), Limits::default());
+    assert!(out.error.is_none() && out.show && out.output == ["1 renders queued"], "{out:?}");
+    assert_eq!(rec.borrow().0.len(), 3);
+}
