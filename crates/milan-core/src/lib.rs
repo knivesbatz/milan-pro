@@ -1,6 +1,7 @@
 //! Milan Pro's data model (R50: the `milan-core` crate, no UI and no engine): the project and its `.mnle` file
 //! (`project`), every timeline edit (`edit`), undo (`history`), the media library (`library`), keyframe and velocity
-//! maths (`keyframes`, `velocity`), the plug-in registry (`plugins`) and autosave (`autosave`).
+//! maths (`keyframes`, `velocity`), the plug-in registry (`plugins`), autosave (`autosave`) and (R60) the scripts of
+//! Tools › Scripting (`script`).
 pub mod autosave;
 pub mod edit;
 pub mod history;
@@ -8,6 +9,7 @@ pub mod keyframes;
 pub mod library;
 pub mod plugins;
 pub mod project;
+pub mod script;
 pub mod velocity;
 
 use std::path::PathBuf;
