@@ -1,6 +1,6 @@
 //! Hand-written `#[repr(C)]` bindings for the parts of the OpenFX 1.4 C API that Milan Pro hosts (ofxCore.h,
 //! ofxProperty.h, ofxImageEffect.h, ofxParam.h, ofxMemory.h, ofxMultiThread.h, ofxMessage.h, ofxProgress.h,
-//! ofxTimeLine.h, ofxInteract.h, ofxKeySyms.h) and OpenFX 1.5's draw suite (ofxDrawSuite.h). The names and string values
+//! ofxTimeLine.h, ofxInteract.h, ofxKeySyms.h, ofxParametricParam.h) and OpenFX 1.5's draw suite (ofxDrawSuite.h). The names and string values
 //! come from the OpenFX headers, Copyright (c) 2003-2015 (ofxDrawSuite.h: 2003-2023) The Open Effects
 //! Association Ltd, BSD-3-Clause (see README.md, "OFX plug-ins"). Shared by `milan-plugin-host` and the test plug-in in
 //! tools/ofx-test-plugin.
@@ -235,6 +235,19 @@ pub struct OfxDrawSuiteV1 {
     pub drawText: unsafe extern "C" fn(OfxDrawContextHandle, *const c_char, *const OfxPointD, c_int) -> OfxStatus,
 }
 
+/// The parametric (curve) parameter suite (ofxParametricParam.h). Its C `bool` arguments are one byte: `u8` here, so
+/// a caller's upper register bits never make an invalid Rust `bool`.
+#[repr(C)]
+pub struct OfxParametricParameterSuiteV1 {
+    pub parametricParamGetValue: unsafe extern "C" fn(OfxParamHandle, c_int, OfxTime, f64, *mut f64) -> OfxStatus,
+    pub parametricParamGetNControlPoints: unsafe extern "C" fn(OfxParamHandle, c_int, f64, *mut c_int) -> OfxStatus,
+    pub parametricParamGetNthControlPoint: unsafe extern "C" fn(OfxParamHandle, c_int, f64, c_int, *mut f64, *mut f64) -> OfxStatus,
+    pub parametricParamSetNthControlPoint: unsafe extern "C" fn(OfxParamHandle, c_int, f64, c_int, f64, f64, u8) -> OfxStatus,
+    pub parametricParamAddControlPoint: unsafe extern "C" fn(OfxParamHandle, c_int, f64, f64, f64, u8) -> OfxStatus,
+    pub parametricParamDeleteControlPoint: unsafe extern "C" fn(OfxParamHandle, c_int, c_int) -> OfxStatus,
+    pub parametricParamDeleteAllControlPoints: unsafe extern "C" fn(OfxParamHandle, c_int) -> OfxStatus,
+}
+
 #[repr(C)]
 pub struct OfxProgressSuiteV1 {
     pub progressStart: unsafe extern "C" fn(*mut c_void, *const c_char) -> OfxStatus,
@@ -450,6 +463,9 @@ names! {
     kOfxImageEffectPluginPropOverlayInteractV2 = c"OfxImageEffectPluginPropOverlayInteractV2";
     kOfxParamPropInteractV1 = c"OfxParamPropInteractV1";
     kOfxParamPropInteractSize = c"OfxParamPropInteractSize";
+    kOfxParamPropInteractSizeAspect = c"OfxParamPropInteractSizeAspect";
+    kOfxParamPropInteractMinimumSize = c"OfxParamPropInteractMinimumSize";
+    kOfxParamPropInteractPreferedSize = c"OfxParamPropInteractPreferedSize";
     kOfxTypeInteract = c"OfxTypeInteract";
     kOfxTypeInteractInstance = c"OfxTypeInteractInstance";
     kOfxPropEffectInstance = c"OfxPropEffectInstance";
@@ -475,4 +491,12 @@ names! {
     kOfxInteractPropDrawContext = c"OfxInteractPropDrawContext";
     kOfxPropKeySym = c"kOfxPropKeySym";
     kOfxPropKeyString = c"kOfxPropKeyString";
+    // Parametric parameters (ofxParametricParam.h)
+    kOfxParametricParameterSuite = c"OfxParametricParameterSuite";
+    kOfxParamTypeParametric = c"OfxParamTypeParametric";
+    kOfxParamPropParametricDimension = c"OfxParamPropParametricDimension";
+    kOfxParamPropParametricUIColour = c"OfxParamPropParametricUIColour";
+    kOfxParamPropParametricInteractBackground = c"OfxParamPropParametricInteractBackground";
+    kOfxParamPropParametricRange = c"OfxParamPropParametricRange";
+    kOfxParamPropDimensionLabel = c"OfxParamPropDimensionLabel";
 }

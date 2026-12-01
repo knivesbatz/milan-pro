@@ -1,7 +1,7 @@
-//! The host suites a plug-in fetches: property, image effect, parameter, memory, multithread, message, progress and
-//! time line (the interact and draw suites are in `interact.rs`). Every handle given to a plug-in is a pointer to one of
-//! the boxed objects below; they live as long as the descriptor or instance that owns them (`host.rs`). Parametric and
-//! GPU suites are not offered: `fetch_suite` returns NULL for them, which OFX defines as "not supported".
+//! The host suites a plug-in fetches: property, image effect, parameter, parametric parameter, memory, multithread,
+//! message, progress and time line (the interact and draw suites are in `interact.rs`). Every handle given to a plug-in
+//! is a pointer to one of the boxed objects below; they live as long as the descriptor or instance that owns them
+//! (`host.rs`). GPU suites are not offered: `fetch_suite` returns NULL for them, which OFX defines as "not supported".
 //!
 //! Variadic parameter functions: stable Rust cannot define C `...` functions, so `paramGetValue` and friends are fixed
 //! arity functions that read four pointer-sized slots. On the Windows x64 calling convention a variadic call passes its
@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::thread::ThreadId;
 use crate::ofx::*;
+use crate::proto::{Curves, curve_value, sort_points};
 
 /// Lock, ignoring poisoning (a panic in the host aborts it anyway: `panic = abort` behaviour across `extern "C"`).
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -435,6 +436,8 @@ pub struct ParamSet {
 pub enum PV {
     N(Vec<f64>),
     S(CString),
+    /// A parametric parameter's curves.
+    C(Curves),
 }
 
 pub struct Param {
@@ -445,6 +448,8 @@ pub struct Param {
     pub value: Mutex<PV>,
     /// Strings read at other times, kept so their pointers stay valid (cleared with each request).
     pub at_time: Mutex<Vec<CString>>,
+    /// A parametric parameter's curves at other times, by time (cleared with each request).
+    pub curves_at: Mutex<HashMap<u64, Curves>>,
 }
 
 /// How a parameter type stores its value: ints, doubles (with their count) or a string.
@@ -453,6 +458,8 @@ pub enum Class {
     Int(usize),
     Dbl(usize),
     Str,
+    /// Parametric: curves (`PV::C`).
+    Curve,
     None,
 }
 
@@ -466,6 +473,7 @@ pub fn class(kind: &str) -> Class {
         "Double3D" | "RGB" => Class::Dbl(3),
         "RGBA" => Class::Dbl(4),
         "String" | "Custom" => Class::Str,
+        "Parametric" => Class::Curve,
         _ => Class::None,
     }
 }
@@ -473,12 +481,19 @@ pub fn class(kind: &str) -> Class {
 impl Param {
     pub fn new(name: &str, kind: &str, props: Box<Props>) -> Box<Param> {
         let value = Mutex::new(Self::default_of(kind, &props));
-        Box::new(Param { name: name.into(), kind: kind.into(), props, value, at_time: Mutex::new(Vec::new()) })
+        Box::new(Param { name: name.into(), kind: kind.into(), props, value, at_time: Mutex::new(Vec::new()), curves_at: Mutex::default() })
+    }
+
+    /// A parametric parameter's curve count (kOfxParamPropParametricDimension, 1 to 64).
+    pub fn dim(&self) -> usize {
+        self.props.i0(kOfxParamPropParametricDimension).unwrap_or(1).clamp(1, 64) as usize
     }
 
     pub fn default_of(kind: &str, props: &Props) -> PV {
         match class(kind) {
             Class::Str => PV::S(cstring(&props.s0(kOfxParamPropDefault))),
+            // Its default control points are added through the parametric suite on the descriptor.
+            Class::Curve => PV::C(Vec::new()),
             Class::Int(n) | Class::Dbl(n) => {
                 let mut d = props.get_d(kOfxParamPropDefault);
                 d.resize(n, 0.0);
@@ -488,11 +503,16 @@ impl Param {
         }
     }
 
-    /// A copy for an instance: same properties, the default value.
+    /// A copy for an instance: same properties, the default value (a parametric parameter's: the descriptor's curves).
     pub fn instance_copy(&self) -> Box<Param> {
         let props = self.props.copy();
         props.s(kOfxPropType, kOfxTypeParameterInstance);
-        Param::new(&self.name, &self.kind, props)
+        let p = Param::new(&self.name, &self.kind, props);
+        if class(&self.kind) == Class::Curve {
+            let v = lock(&self.value).clone();
+            *lock(&p.value) = v;
+        }
+        p
     }
 }
 
@@ -795,7 +815,7 @@ unsafe fn param<'a>(h: OfxParamHandle) -> Option<&'a Param> {
 }
 
 /// The OFX parameter types Milan Pro hosts.
-const TYPES: [&CStr; 15] = [
+const TYPES: [&CStr; 16] = [
     kOfxParamTypeInteger,
     kOfxParamTypeDouble,
     kOfxParamTypeBoolean,
@@ -811,6 +831,7 @@ const TYPES: [&CStr; 15] = [
     kOfxParamTypeGroup,
     kOfxParamTypePage,
     kOfxParamTypePushButton,
+    kOfxParamTypeParametric,
 ];
 
 unsafe extern "C" fn param_define(set: OfxParamSetHandle, kind: *const c_char, n: *const c_char, out: *mut OfxPropertySetHandle) -> OfxStatus {
@@ -835,6 +856,12 @@ unsafe extern "C" fn param_define(set: OfxParamSetHandle, kind: *const c_char, n
     p.i(kOfxParamPropIsAnimating, 0);
     p.i(kOfxParamPropPersistant, 1);
     p.i(kOfxParamPropEvaluateOnChange, 1);
+    // A parameter's own interact, and the size it asks for (none until the plug-in sets one).
+    p.p(kOfxParamPropInteractV1, 0);
+    p.d(kOfxParamPropInteractSize, &[0.0, 0.0]);
+    p.d(kOfxParamPropInteractSizeAspect, &[1.0]);
+    p.set(kOfxParamPropInteractMinimumSize, V::I(vec![10, 10]));
+    p.set(kOfxParamPropInteractPreferedSize, V::I(vec![10, 10]));
     match class(kind) {
         Class::Int(k) => {
             p.set(kOfxParamPropDefault, V::I(vec![0; k]));
@@ -859,6 +886,13 @@ unsafe extern "C" fn param_define(set: OfxParamSetHandle, kind: *const c_char, n
         Class::Str => {
             p.st(kOfxParamPropDefault, "");
             p.s(kOfxParamPropStringMode, kOfxParamStringIsSingleLine);
+        }
+        Class::Curve => {
+            p.i(kOfxParamPropParametricDimension, 1);
+            p.d(kOfxParamPropParametricRange, &[0.0, 1.0]);
+            p.set(kOfxParamPropParametricUIColour, V::D(Vec::new()));
+            p.p(kOfxParamPropParametricInteractBackground, 0);
+            p.set(kOfxParamPropDimensionLabel, V::S(Vec::new()));
         }
         Class::None => {}
     }
@@ -965,6 +999,7 @@ unsafe fn write_value(p: &Param, v: &PV, out: [usize; 4]) -> OfxStatus {
             // Valid until the value changes.
             unsafe { *(out[0] as *mut *const c_char) = s.as_ptr() };
         }
+        // A parametric parameter's values are read through the parametric suite.
         _ => return kOfxStatErrUnsupported,
     }
     kOfxStatOK
@@ -980,7 +1015,7 @@ unsafe fn set_value(h: OfxParamHandle, a: [u64; 4]) -> OfxStatus {
             let s = a[0] as *const c_char;
             PV::S(if s.is_null() { CString::default() } else { unsafe { CStr::from_ptr(s) }.to_owned() })
         }
-        Class::None => return kOfxStatErrUnsupported,
+        Class::Curve | Class::None => return kOfxStatErrUnsupported,
     };
     // The host reports the change to Milan after the action (`Host::outcome`).
     // shortcut: no instanceChanged with kOfxChangePluginEdited; add it if a plug-in needs to see its own edits echoed.
@@ -1075,6 +1110,155 @@ pub static PARAMETER_SUITE: OfxParameterSuiteV1 = OfxParameterSuiteV1 {
     paramCopy: param_copy,
     paramEditBegin: param_edit_begin,
     paramEditEnd: param_edit_end,
+};
+
+// ---- parametric (curve) parameters (ofxParametricParam.h)
+
+/// A parametric parameter's curve `curve`: `f` with its control points now (`edit`: to change them). The curves are
+/// grown to the parameter's dimension; a curve index outside it is refused.
+unsafe fn with_curve<R>(h: OfxParamHandle, curve: c_int, f: impl FnOnce(&mut Vec<[f64; 2]>) -> R) -> Result<R, OfxStatus> {
+    let Some(p) = (unsafe { param(h) }) else { return Err(kOfxStatErrBadHandle) };
+    if class(&p.kind) != Class::Curve {
+        return Err(kOfxStatErrBadHandle);
+    }
+    let dim = p.dim();
+    if curve < 0 || curve as usize >= dim {
+        return Err(kOfxStatErrBadIndex);
+    }
+    let mut v = lock(&p.value);
+    if !matches!(*v, PV::C(_)) {
+        *v = PV::C(Vec::new());
+    }
+    let PV::C(c) = &mut *v else { unreachable!("made curves") };
+    if c.len() < dim {
+        c.resize(dim, Vec::new());
+    }
+    Ok(f(&mut c[curve as usize]))
+}
+
+/// Curve `curve` of `h` at plug-in time `t`: an animated parameter's curves there come from Milan during a render.
+unsafe fn curve_at(h: OfxParamHandle, curve: c_int, t: f64) -> Result<Vec<[f64; 2]>, OfxStatus> {
+    let now = unsafe { with_curve(h, curve, |c| c.clone()) }?;
+    // SAFETY: checked by with_curve.
+    let p = unsafe { &*(h as *const Param) };
+    let key = t.to_bits();
+    if let Some(c) = lock(&p.curves_at).get(&key) {
+        return Ok(c.get(curve as usize).cloned().unwrap_or_default());
+    }
+    match lock(&NESTED).as_mut().and_then(|n| n.value(&p.name, t)) {
+        Some(crate::proto::PVal::S(s)) => {
+            let c = crate::proto::parse_curves(&s, p.dim());
+            let one = c.get(curve as usize).cloned().unwrap_or_default();
+            lock(&p.curves_at).insert(key, c);
+            Ok(one)
+        }
+        _ => Ok(now),
+    }
+}
+
+/// The point index `n` of `pts`, when it has one.
+fn nth(pts: &[[f64; 2]], n: c_int) -> Result<usize, OfxStatus> {
+    if n < 0 || n as usize >= pts.len() { Err(kOfxStatErrBadIndex) } else { Ok(n as usize) }
+}
+
+fn status(r: Result<OfxStatus, OfxStatus>) -> OfxStatus {
+    r.unwrap_or_else(|e| e)
+}
+
+unsafe extern "C" fn parametric_get_value(h: OfxParamHandle, curve: c_int, t: OfxTime, x: f64, out: *mut f64) -> OfxStatus {
+    if out.is_null() {
+        return kOfxStatErrBadHandle;
+    }
+    status(unsafe { curve_at(h, curve, t) }.map(|pts| {
+        unsafe { *out = curve_value(&pts, x) };
+        kOfxStatOK
+    }))
+}
+
+unsafe extern "C" fn parametric_get_n(h: OfxParamHandle, curve: c_int, t: f64, out: *mut c_int) -> OfxStatus {
+    if out.is_null() {
+        return kOfxStatErrBadHandle;
+    }
+    status(unsafe { curve_at(h, curve, t) }.map(|pts| {
+        unsafe { *out = pts.len() as c_int };
+        kOfxStatOK
+    }))
+}
+
+unsafe extern "C" fn parametric_get_nth(h: OfxParamHandle, curve: c_int, t: f64, n: c_int, key: *mut f64, value: *mut f64) -> OfxStatus {
+    if key.is_null() || value.is_null() {
+        return kOfxStatErrBadHandle;
+    }
+    status(unsafe { curve_at(h, curve, t) }.and_then(|pts| {
+        let i = nth(&pts, n)?;
+        unsafe { (*key, *value) = (pts[i][0], pts[i][1]) };
+        Ok(kOfxStatOK)
+    }))
+}
+
+/// A point the plug-in gives, when it is a number.
+fn point(key: f64, value: f64) -> Result<[f64; 2], OfxStatus> {
+    if key.is_finite() && value.is_finite() { Ok([key, value]) } else { Err(kOfxStatErrValue) }
+}
+
+// The host reports changed curves to Milan after the action, as any value (`Host::outcome`). `addAnimationKey` and
+// the time: shortcut, the change applies to the curves as they are now (Milan keys them as a whole at the cursor when
+// the parameter animates), as paramSetValueAtTime does.
+unsafe extern "C" fn parametric_set_nth(h: OfxParamHandle, curve: c_int, _t: f64, n: c_int, key: f64, value: f64, _add: u8) -> OfxStatus {
+    status(
+        unsafe {
+            with_curve(h, curve, |pts| {
+                let i = nth(pts, n)?;
+                pts[i] = point(key, value)?;
+                sort_points(pts);
+                Ok(kOfxStatOK)
+            })
+        }
+        .and_then(|r| r),
+    )
+}
+
+unsafe extern "C" fn parametric_add(h: OfxParamHandle, curve: c_int, _t: f64, key: f64, value: f64, _add: u8) -> OfxStatus {
+    status(
+        unsafe {
+            with_curve(h, curve, |pts| {
+                let p = point(key, value)?;
+                // A point at an existing x replaces it.
+                pts.retain(|q| q[0] != p[0]);
+                pts.push(p);
+                sort_points(pts);
+                Ok(kOfxStatOK)
+            })
+        }
+        .and_then(|r| r),
+    )
+}
+
+unsafe extern "C" fn parametric_delete(h: OfxParamHandle, curve: c_int, n: c_int) -> OfxStatus {
+    status(
+        unsafe {
+            with_curve(h, curve, |pts| {
+                let i = nth(pts, n)?;
+                pts.remove(i);
+                Ok(kOfxStatOK)
+            })
+        }
+        .and_then(|r| r),
+    )
+}
+
+unsafe extern "C" fn parametric_delete_all(h: OfxParamHandle, curve: c_int) -> OfxStatus {
+    status(unsafe { with_curve(h, curve, Vec::clear) }.map(|_| kOfxStatOK))
+}
+
+pub static PARAMETRIC_SUITE: OfxParametricParameterSuiteV1 = OfxParametricParameterSuiteV1 {
+    parametricParamGetValue: parametric_get_value,
+    parametricParamGetNControlPoints: parametric_get_n,
+    parametricParamGetNthControlPoint: parametric_get_nth,
+    parametricParamSetNthControlPoint: parametric_set_nth,
+    parametricParamAddControlPoint: parametric_add,
+    parametricParamDeleteControlPoint: parametric_delete,
+    parametricParamDeleteAllControlPoints: parametric_delete_all,
 };
 
 // ---------------------------------------------------------------- memory
@@ -1464,13 +1648,14 @@ pub unsafe extern "C" fn fetch_suite(_host: OfxPropertySetHandle, n: *const c_ch
         ("OfxProgressSuite", 1) => p(&PROGRESS_SUITE_V1),
         ("OfxProgressSuite", 2) => p(&PROGRESS_SUITE_V2),
         ("OfxTimeLineSuite", 1) => p(&TIMELINE_SUITE),
+        ("OfxParametricParameterSuite", 1) => p(&PARAMETRIC_SUITE),
         // 10.24: overlays, drawn through the OFX 1.5 draw suite (`interact.rs`).
         ("OfxInteractSuite", 1) => p(&crate::interact::INTERACT_SUITE),
         ("OfxDrawSuite", 1) => {
             crate::interact::DRAW_FETCHED.store(true, Ordering::Relaxed);
             p(&crate::interact::DRAW_SUITE)
         }
-        // Parametric parameters, OpenGL/CUDA/Metal/OpenCL, dialogs, host-private suites: not supported. Noted, so an
+        // OpenGL/CUDA/Metal/OpenCL, dialogs, host-private suites: not supported. Noted, so an
         // error can say what the plug-in asked for.
         (n, v) => {
             lock(&REFUSED).insert(format!("{n} v{v}"));
@@ -1538,12 +1723,14 @@ pub fn host_props() -> Box<Props> {
     p.i(kOfxImageEffectPropSetableFielding, 0);
     p.i(kOfxImageEffectInstancePropSequentialRender, 0);
     p.s(kOfxImageEffectHostPropNativeOrigin, kOfxHostNativeOriginBottomLeft);
-    p.i(kOfxParamHostPropSupportsCustomInteract, 0);
+    // A parameter's own interact draws in the FX window through the draw suite (`interact.rs`).
+    p.i(kOfxParamHostPropSupportsCustomInteract, 1);
     p.i(kOfxParamHostPropSupportsCustomAnimation, 0);
     p.i(kOfxParamHostPropSupportsStringAnimation, 0);
     p.i(kOfxParamHostPropSupportsBooleanAnimation, 0);
     p.i(kOfxParamHostPropSupportsChoiceAnimation, 0);
-    p.i(kOfxParamHostPropSupportsParametricAnimation, 0);
+    // Parametric curves are keyed as a whole (Milan's whole-curve keys; the time argument is honoured).
+    p.i(kOfxParamHostPropSupportsParametricAnimation, 1);
     p.i(kOfxParamHostPropMaxParameters, -1);
     p.i(kOfxParamHostPropMaxPages, 0);
     p.set(kOfxParamHostPropPageRowColumnCount, V::I(vec![0, 0]));
@@ -1592,10 +1779,7 @@ mod tests {
             for (t, n) in [(kOfxParamTypeDouble, c"d"), (kOfxParamTypeRGBA, c"c"), (kOfxParamTypeInteger2D, c"i"), (kOfxParamTypeString, c"s")] {
                 assert_eq!((s.paramDefine)(set.handle(), t.as_ptr(), n.as_ptr(), std::ptr::null_mut()), kOfxStatOK);
             }
-            assert_eq!(
-                (s.paramDefine)(set.handle(), c"OfxParamTypeParametric".as_ptr(), c"p".as_ptr(), std::ptr::null_mut()),
-                kOfxStatErrUnsupported
-            );
+            assert_eq!((s.paramDefine)(set.handle(), c"OfxParamTypeCamera".as_ptr(), c"p".as_ptr(), std::ptr::null_mut()), kOfxStatErrUnsupported);
             let mut h = std::ptr::null_mut();
             (s.paramGetHandle)(set.handle(), c"c".as_ptr(), &mut h, std::ptr::null_mut());
             assert_eq!((s.paramSetValue)(h, 0.25f64, 0.5f64, 0.75f64, 1.0f64), kOfxStatOK);
@@ -1613,6 +1797,70 @@ mod tests {
             assert_eq!((s.paramGetValue)(h, &mut p as *mut *const c_char), kOfxStatOK);
             assert_eq!(CStr::from_ptr(p).to_str().unwrap(), "hello");
         }
+    }
+
+    /// The parametric suite through its C entry points, as a plug-in uses it on a descriptor and then an instance: two
+    /// curves, points added (an x given twice replaces), read back sorted, moved, deleted; values are the monotone
+    /// curve through them, flat outside; bad curve and point indices are refused; the instance starts with the
+    /// descriptor's curves, and paramGetValue is not the way to read them.
+    #[test]
+    fn parametric_suite() {
+        let set = ParamSet::default();
+        let (s, c) = (&PARAMETER_SUITE, &PARAMETRIC_SUITE);
+        unsafe {
+            let mut props = std::ptr::null_mut();
+            assert_eq!((s.paramDefine)(set.handle(), kOfxParamTypeParametric.as_ptr(), c"curve".as_ptr(), &mut props), kOfxStatOK);
+            assert_eq!((PROPERTY_SUITE.propSetInt)(props, kOfxParamPropParametricDimension.as_ptr(), 0, 2), kOfxStatOK);
+            let mut h = std::ptr::null_mut();
+            (s.paramGetHandle)(set.handle(), c"curve".as_ptr(), &mut h, std::ptr::null_mut());
+            for (k, x, y) in [(0, 1.0, 1.0), (0, 0.0, 0.0), (0, 0.5, 0.9), (0, 0.5, 0.75), (1, 0.0, 1.0), (1, 1.0, 0.0)] {
+                assert_eq!((c.parametricParamAddControlPoint)(h, k, 0.0, x, y, 0), kOfxStatOK);
+            }
+            assert_eq!((c.parametricParamAddControlPoint)(h, 2, 0.0, 0.0, 0.0, 0), kOfxStatErrBadIndex);
+            assert_eq!((c.parametricParamAddControlPoint)(h, 0, 0.0, f64::NAN, 0.0, 0), kOfxStatErrValue);
+            let mut n = 0;
+            assert_eq!((c.parametricParamGetNControlPoints)(h, 0, 0.0, &mut n), kOfxStatOK);
+            assert_eq!(n, 3);
+            let (mut x, mut y) = (0.0, 0.0);
+            assert_eq!((c.parametricParamGetNthControlPoint)(h, 0, 0.0, 1, &mut x, &mut y), kOfxStatOK);
+            assert_eq!((x, y), (0.5, 0.75), "sorted; the second point at 0.5 replaced the first");
+            assert_eq!((c.parametricParamGetNthControlPoint)(h, 0, 0.0, 3, &mut x, &mut y), kOfxStatErrBadIndex);
+            let mut v = 0.0;
+            assert_eq!((c.parametricParamGetValue)(h, 0, 0.0, 0.5, &mut v), kOfxStatOK);
+            assert_eq!(v, 0.75);
+            (c.parametricParamGetValue)(h, 0, 0.0, 2.0, &mut v);
+            assert_eq!(v, 1.0, "flat after the last point");
+            (c.parametricParamGetValue)(h, 1, 0.0, 0.25, &mut v);
+            assert!((v - 0.75).abs() < 1e-12, "a straight line stays straight: {v}");
+            assert_eq!((c.parametricParamSetNthControlPoint)(h, 0, 0.0, 0, 0.9, 0.2, 1), kOfxStatOK);
+            (c.parametricParamGetNthControlPoint)(h, 0, 0.0, 1, &mut x, &mut y);
+            assert_eq!((x, y), (0.9, 0.2), "moved past its neighbour, it is sorted again");
+            assert_eq!((c.parametricParamDeleteControlPoint)(h, 0, 0), kOfxStatOK);
+            assert_eq!((c.parametricParamDeleteControlPoint)(h, 0, 9), kOfxStatErrBadIndex);
+            (c.parametricParamGetNControlPoints)(h, 0, 0.0, &mut n);
+            assert_eq!(n, 2);
+            let p = &*(h as *const Param);
+            assert_eq!(*lock(&p.value), PV::C(vec![vec![[0.9, 0.2], [1.0, 1.0]], vec![[0.0, 1.0], [1.0, 0.0]]]));
+            let inst = p.instance_copy();
+            assert_eq!(*lock(&inst.value), *lock(&p.value), "an instance starts with the descriptor's curves");
+            assert_eq!((c.parametricParamDeleteAllControlPoints)(h, 1), kOfxStatOK);
+            (c.parametricParamGetNControlPoints)(h, 1, 0.0, &mut n);
+            assert_eq!(n, 0);
+            (c.parametricParamGetValue)(h, 1, 0.0, 0.5, &mut v);
+            assert_eq!(v, 0.0, "no points: 0");
+            let mut d = 0.0f64;
+            assert_eq!((s.paramGetValue)(h, &mut d as *mut f64), kOfxStatErrUnsupported);
+            // Not a parametric parameter.
+            (s.paramDefine)(set.handle(), kOfxParamTypeDouble.as_ptr(), c"d".as_ptr(), std::ptr::null_mut());
+            (s.paramGetHandle)(set.handle(), c"d".as_ptr(), &mut h, std::ptr::null_mut());
+            assert_eq!((c.parametricParamGetNControlPoints)(h, 0, 0.0, &mut n), kOfxStatErrBadHandle);
+        }
+        assert!(!fetch_suite_is_null("OfxParametricParameterSuite"));
+    }
+
+    fn fetch_suite_is_null(name: &str) -> bool {
+        let n = cstring(name);
+        unsafe { fetch_suite(std::ptr::null_mut(), n.as_ptr(), 1) }.is_null()
     }
 
     /// A plug-in's message arrives as it worded it: the printf arguments are formatted from the variadic slots.

@@ -170,7 +170,7 @@ pub fn place(project: &Project, fx: &Fx) -> Option<(Target, Affine)> {
 }
 
 /// The OFX key symbol of an egui key (ofxKeySyms.h: X11 keysyms), and the text it types.
-fn keysym(k: Key, shift: bool) -> Option<(i32, String)> {
+pub(super) fn keysym(k: Key, shift: bool) -> Option<(i32, String)> {
     let named = |sym: i32| Some((sym, String::new()));
     match k {
         Key::Escape => named(0xff1b),

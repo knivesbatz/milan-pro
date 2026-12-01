@@ -185,7 +185,10 @@ Object as every other child, with no window or console. One host process serves 
   `composite::temporal_input` composes the input there (kept per compositing thread); a plug-in of the same binary run
   while answering goes to a second host (`ofx::HOSTS` by nesting depth). Overlays (`interact.rs`): the interact suite
   and OFX 1.5's draw suite, whose calls go back to Milan (`engine/ofx/overlay.rs`, a thread of its own) and are painted
-  over the Video Preview (`ui/ofx_overlay.rs`). Parametric and GPU suites are not offered.
+  over the Video Preview (`ui/ofx_overlay.rs`); a parameter's own interact (`Req::ParamInteract`) the same way, painted
+  in its row of the FX window (`ui/fx_window.rs`). The parametric suite (`suites.rs`) keeps curves as `proto::Curves`,
+  sent as text (`proto::curves_text`) and stored in `Fx::text`, keyed as whole curves (`engine/ofx/parametric.rs`).
+  GPU suites are not offered.
 - **VST3** (`vst3.rs`, through the `vst3` crate) and **CLAP** (`clap.rs`, through `clap-sys`): stereo 32-bit float
   effects at the project rate, parameters, state, programs, latency and tail. A VST3 editor (IPlugView) or a CLAP GUI
   (`clap.gui`, embedded Win32) opens in a window the host owns on its own thread (`editor.rs`), per-monitor DPI aware

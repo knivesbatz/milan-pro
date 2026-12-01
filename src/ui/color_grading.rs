@@ -255,93 +255,138 @@ fn wheel(ui: &mut Ui, fx: &mut Fx, e: &FxEval, title: &str, prefix: &str, neutra
 
 /// The curves editor: a click adds a point, a drag moves one (between its neighbours), a right-click removes one.
 fn curves(ui: &mut Ui, st: &mut ColorGrading, fx: &mut Fx, e: &FxEval) {
-    let t = theme::get();
     ui.horizontal(|ui| {
         ui.label(RichText::new("Curves").strong());
         for (k, name) in ["Master", "R", "G", "B"].into_iter().enumerate() {
-            let selected = st.channel == k;
-            let hit = {
-                // Chrome buttons, the current channel pressed in.
-                let w = ui.painter().layout_no_wrap(name.to_owned(), t.font(t.font.ui), t.text).size().x + 12.0;
-                let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
-                let state = if selected {
-                    widgets::Chrome::Active
-                } else if resp.hovered() {
-                    widgets::Chrome::Hover
-                } else {
-                    widgets::Chrome::Raised
-                };
-                widgets::chrome_button(ui.painter(), r, state, &t.metal);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, name, t.font(t.font.ui), t.text);
-                resp
-            };
-            if hit.clicked() {
+            if channel_button(ui, name, st.channel == k).clicked() {
                 (st.channel, st.drag) = (k, None);
             }
         }
     });
     let key = ["curve.m", "curve.r", "curve.g", "curve.b"][st.channel];
-    let mut pts = vfx::parse_points(e.t(key));
-    let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 200.0), Sense::click_and_drag());
-    let to_screen = |(x, y): (f32, f32)| pos2(rect.min.x + x * rect.width(), rect.max.y - y * rect.height());
-    let from_screen = |q: Pos2| (((q.x - rect.min.x) / rect.width()).clamp(0.0, 1.0), ((rect.max.y - q.y) / rect.height()).clamp(0.0, 1.0));
+    let ink =
+        [Color32::WHITE, Color32::from_rgb(0xDC, 0x50, 0x50), Color32::from_rgb(0x50, 0xC8, 0x78), Color32::from_rgb(0x3C, 0x8C, 0xDC)][st.channel];
+    let mut pts = [vfx::parse_points(e.t(key))];
+    let view = CurveView { x: (0.0, 1.0), y: (0.0, 1.0) };
+    let value = |pts: &[(f32, f32)], x: f32| vfx::monotone(pts, x).clamp(0.0, 1.0);
+    let (_, edited) = curve_well(ui, vec2(200.0, 200.0), &mut pts, 0, &mut st.drag, &[ink], view, &value, &mut |_, _| {});
+    if edited {
+        fx.text.insert(key.into(), points_text(&pts[0]));
+    }
+}
+
+/// A curve's chrome button above a curve well, pressed in when `selected`.
+pub fn channel_button(ui: &mut Ui, name: &str, selected: bool) -> Response {
+    let t = theme::get();
+    let w = ui.painter().layout_no_wrap(name.to_owned(), t.font(t.font.ui), t.text).size().x + 12.0;
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
+    let state = if selected {
+        widgets::Chrome::Active
+    } else if resp.hovered() {
+        widgets::Chrome::Hover
+    } else {
+        widgets::Chrome::Raised
+    };
+    widgets::chrome_button(ui.painter(), r, state, &t.metal);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, name, t.font(t.font.ui), t.text);
+    resp
+}
+
+/// What a curve well shows: its x and y ranges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveView {
+    pub x: (f32, f32),
+    pub y: (f32, f32),
+}
+
+/// A curve well (the Color Grading curves; OFX parametric parameters in the FX window): `curves` (each sorted by x)
+/// over `view` in a sunken dark well with a dotted grid, each in its ink, `active` on top with chrome knobs on its
+/// points. On the active curve a click adds a point (the first keeps the curve straight between the corners), a drag
+/// moves one (between its neighbours), a right-click removes one. `value` gives a curve's height at x; `back` paints
+/// over the well, behind the grid and the curves. The well's response, and whether the active curve changed.
+#[allow(clippy::too_many_arguments)]
+pub fn curve_well(
+    ui: &mut Ui,
+    size: Vec2,
+    curves: &mut [Vec<(f32, f32)>],
+    active: usize,
+    drag: &mut Option<usize>,
+    inks: &[Color32],
+    view: CurveView,
+    value: &dyn Fn(&[(f32, f32)], f32) -> f32,
+    back: &mut dyn FnMut(&Painter, Rect),
+) -> (Response, bool) {
+    let t = theme::get();
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let (x0, x1, y0, y1) = (view.x.0, view.x.1, view.y.0, view.y.1);
+    let (sx, sy) = ((x1 - x0).max(1e-6), (y1 - y0).max(1e-6));
+    let to_screen = |(x, y): (f32, f32)| pos2(rect.min.x + (x - x0) / sx * rect.width(), rect.max.y - (y - y0) / sy * rect.height());
+    let from_screen =
+        |q: Pos2| (x0 + ((q.x - rect.min.x) / rect.width()).clamp(0.0, 1.0) * sx, y0 + ((rect.max.y - q.y) / rect.height()).clamp(0.0, 1.0) * sy);
     let hit = |pts: &[(f32, f32)], q: Pos2| pts.iter().position(|&p| to_screen(p).distance(q) <= 7.0);
     let mut edited = false;
-    // egui clears press_origin on release, the frame `clicked` is true in.
-    let q = if resp.drag_started() {
-        ui.input(|i| i.pointer.press_origin())
-    } else if resp.clicked() {
-        resp.interact_pointer_pos()
-    } else {
-        None
-    };
-    if let Some(q) = q {
-        st.drag = hit(&pts, q);
-        if st.drag.is_none() {
-            // The first point keeps the curve straight between the corners.
-            if pts.is_empty() {
-                pts = vec![(0.0, 0.0), (1.0, 1.0)];
+    if let Some(pts) = curves.get_mut(active) {
+        // egui clears press_origin on release, the frame `clicked` is true in.
+        let q = if resp.drag_started() {
+            ui.input(|i| i.pointer.press_origin())
+        } else if resp.clicked() {
+            resp.interact_pointer_pos()
+        } else {
+            None
+        };
+        if let Some(q) = q {
+            *drag = hit(pts, q);
+            if drag.is_none() {
+                // The first point keeps the curve straight between the corners.
+                if pts.is_empty() {
+                    *pts = vec![(x0, y0), (x1, y1)];
+                }
+                let p = from_screen(q);
+                pts.retain(|o| o.0 != p.0);
+                pts.push(p);
+                pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                *drag = pts.iter().position(|o| *o == p);
+                edited = true;
             }
-            let p = from_screen(q);
-            pts.retain(|o| o.0 != p.0);
-            pts.push(p);
-            pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-            st.drag = pts.iter().position(|o| *o == p);
+        }
+        if let (Some(i), Some(q)) = (drag.filter(|&i| i < pts.len()), resp.interact_pointer_pos().filter(|_| resp.dragged())) {
+            let (x, y) = from_screen(q);
+            let step = sx * 0.005;
+            let lo = if i > 0 { pts[i - 1].0 + step } else { x0 };
+            let hi = pts.get(i + 1).map_or(x1, |n| n.0 - step);
+            pts[i] = (x.clamp(lo, hi.max(lo)), y);
+            edited = true;
+        }
+        if resp.drag_stopped() || resp.clicked() {
+            *drag = None;
+        }
+        if let Some(i) = resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()).and_then(|q| hit(pts, q)) {
+            pts.remove(i);
             edited = true;
         }
     }
-    if let (Some(i), Some(q)) = (st.drag.filter(|&i| i < pts.len()), resp.interact_pointer_pos().filter(|_| resp.dragged())) {
-        let (x, y) = from_screen(q);
-        let lo = if i > 0 { pts[i - 1].0 + 0.005 } else { 0.0 };
-        let hi = pts.get(i + 1).map_or(1.0, |n| n.0 - 0.005);
-        pts[i] = (x.clamp(lo, hi.max(lo)), y);
-        edited = true;
-    }
-    if resp.drag_stopped() || resp.clicked() {
-        st.drag = None;
-    }
-    if let Some(i) = resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()).and_then(|q| hit(&pts, q)) {
-        pts.remove(i);
-        edited = true;
-    }
-    if edited {
-        fx.text.insert(key.into(), points_text(&pts));
-    }
     let p = ui.painter_at(rect.expand(2.0));
-    // A sunken dark well with a dotted grid and chrome knobs on the curve.
     widgets::sunken(&p, rect.expand(2.0), t.neutral_well, &t.metal);
+    back(&ui.painter_at(rect), rect);
     for k in 1..4 {
         let f = k as f32 / 4.0;
         widgets::dotted(&p, pos2(rect.min.x + f * rect.width(), rect.min.y), pos2(rect.min.x + f * rect.width(), rect.max.y), t.grid_line);
         widgets::dotted(&p, pos2(rect.min.x, rect.min.y + f * rect.height()), pos2(rect.max.x, rect.min.y + f * rect.height()), t.grid_line);
     }
-    let ink =
-        [Color32::WHITE, Color32::from_rgb(0xDC, 0x50, 0x50), Color32::from_rgb(0x50, 0xC8, 0x78), Color32::from_rgb(0x3C, 0x8C, 0xDC)][st.channel];
-    let line: Vec<Pos2> = (0..=64).map(|i| i as f32 / 64.0).map(|x| to_screen((x, vfx::monotone(&pts, x).clamp(0.0, 1.0)))).collect();
-    p.add(Shape::line(line, Stroke::new(1.5_f32, ink)));
-    for &q in &pts {
-        widgets::chrome_button(&p, Rect::from_center_size(to_screen(q).round(), vec2(7.0, 7.0)), widgets::Chrome::Raised, &t.metal);
+    let clip = ui.painter_at(rect);
+    let order = (0..curves.len()).filter(|&k| k != active).chain((active < curves.len()).then_some(active));
+    for k in order {
+        let ink = inks.get(k).copied().unwrap_or(Color32::WHITE);
+        let ink = if k == active { ink } else { ink.gamma_multiply(0.45) };
+        let line: Vec<Pos2> = (0..=64).map(|i| x0 + sx * i as f32 / 64.0).map(|x| to_screen((x, value(&curves[k], x)))).collect();
+        clip.add(Shape::line(line, Stroke::new(if k == active { 1.5_f32 } else { 1.0 }, ink)));
     }
+    if let Some(pts) = curves.get(active) {
+        for &q in pts {
+            widgets::chrome_button(&p, Rect::from_center_size(to_screen(q).round(), vec2(7.0, 7.0)), widgets::Chrome::Raised, &t.metal);
+        }
+    }
+    (resp, edited)
 }
 
 #[cfg(test)]

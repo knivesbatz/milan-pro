@@ -58,6 +58,10 @@ pub enum Req {
     /// 10.24: an OFX instance's overlay interact (no picture: `Render::shm` is unused): draw it, or give it a pen or key
     /// event. The reply's `Outcome::overlay` has what it drew; its parameter edits come back as for a button.
     Overlay(Render, OverlayView, OverlayOp),
+    /// A parameter's own interact (its `kOfxParamPropInteractV1`, or a parametric parameter's
+    /// `kOfxParamPropParametricInteractBackground`), named by the parameter, drawn in the FX window: as `Overlay`, in
+    /// the interact's own coordinates (`OverlayView`: the control's size; a curve background: the curve's units).
+    ParamInteract(Render, String, OverlayView, OverlayOp),
     Quit,
 }
 
@@ -558,6 +562,141 @@ pub struct ParamDesc {
     /// A page's children, in its order.
     #[serde(default)]
     pub children: Vec<String>,
+    /// kOfxParamPropAnimates as described (a parametric parameter's curves are keyed as a whole when true).
+    #[serde(default = "yes")]
+    pub animates: bool,
+    /// Its own interact (`kOfxParamPropInteractV1`) and the size it asks for; None: Milan's standard control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interact: Option<InteractSize>,
+    /// A parametric (curve) parameter's curves; its default curves are in `text` (`curves_text`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parametric: Option<Parametric>,
+}
+
+/// The size a parameter's own interact asks for (kOfxParamPropInteractSize, ...SizeAspect, ...MinimumSize,
+/// ...PreferedSize), in pixels.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InteractSize {
+    pub size: [f64; 2],
+    pub aspect: f64,
+    pub min: [f64; 2],
+    pub preferred: [f64; 2],
+}
+
+/// What a parametric parameter (`kOfxParamTypeParametric`) said of its curves.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Parametric {
+    /// kOfxParamPropParametricDimension: how many curves.
+    pub dim: u32,
+    /// kOfxParamPropParametricRange: the curves' x range.
+    pub range: [f64; 2],
+    /// kOfxParamPropParametricUIColour: RGB 0..1 per curve (may be empty).
+    pub colours: Vec<f64>,
+    /// kOfxParamPropDimensionLabel: a name per curve (may be empty).
+    pub labels: Vec<String>,
+    /// It draws behind its curves (kOfxParamPropParametricInteractBackground): `Req::ParamInteract` in curve units.
+    pub background: bool,
+}
+
+impl Default for Parametric {
+    fn default() -> Self {
+        Self { dim: 1, range: [0.0, 1.0], colours: Vec::new(), labels: Vec::new(), background: false }
+    }
+}
+
+/// A parametric parameter's curves: per curve its control points (x, y), sorted by x.
+pub type Curves = Vec<Vec<[f64; 2]>>;
+
+/// `c` as text, the way both sides store and send it: curves split by `|`, points by `;`, "x:y" each (32-bit floats,
+/// so a value reads back exactly).
+pub fn curves_text(c: &[Vec<[f64; 2]>]) -> String {
+    c.iter().map(|pts| pts.iter().map(|p| format!("{}:{}", p[0] as f32, p[1] as f32)).collect::<Vec<_>>().join(";")).collect::<Vec<_>>().join("|")
+}
+
+/// `curves_text` read back as `dim` curves (missing ones empty, extra ones dropped); bad points are skipped, points
+/// sorted by x, one per x.
+pub fn parse_curves(s: &str, dim: usize) -> Curves {
+    let mut out: Curves = s
+        .split('|')
+        .take(dim)
+        .map(|c| {
+            let mut pts: Vec<[f64; 2]> = c
+                .split(';')
+                .filter_map(|p| {
+                    let (x, y) = p.split_once(':')?;
+                    let (x, y) = (x.trim().parse::<f32>().ok()? as f64, y.trim().parse::<f32>().ok()? as f64);
+                    (x.is_finite() && y.is_finite()).then_some([x, y])
+                })
+                .collect();
+            sort_points(&mut pts);
+            pts
+        })
+        .collect();
+    out.resize(dim, Vec::new());
+    out
+}
+
+/// Sorted by x, one point per x (the last given wins).
+pub fn sort_points(pts: &mut Vec<[f64; 2]>) {
+    pts.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut i = pts.len();
+    while i > 1 {
+        i -= 1;
+        if pts[i][0] == pts[i - 1][0] {
+            pts.remove(i - 1);
+        }
+    }
+}
+
+/// A curve's value at `x`: a monotone cubic (Fritsch-Carlson) through its points, flat outside them; 0 without
+/// points. The plug-in host answers `parametricParamGetValue` with it and the FX window draws it, so both agree.
+pub fn curve_value(pts: &[[f64; 2]], x: f64) -> f64 {
+    let n = pts.len();
+    match n {
+        0 => return 0.0,
+        1 => return pts[0][1],
+        _ => {}
+    }
+    if x <= pts[0][0] {
+        return pts[0][1];
+    }
+    if x >= pts[n - 1][0] {
+        return pts[n - 1][1];
+    }
+    let d: Vec<f64> = pts.windows(2).map(|w| (w[1][1] - w[0][1]) / (w[1][0] - w[0][0]).max(1e-12)).collect();
+    let mut m: Vec<f64> = (0..n)
+        .map(|i| {
+            if i == 0 {
+                d[0]
+            } else if i == n - 1 {
+                d[n - 2]
+            } else if d[i - 1] * d[i] <= 0.0 {
+                0.0
+            } else {
+                (d[i - 1] + d[i]) / 2.0
+            }
+        })
+        .collect();
+    for i in 0..n - 1 {
+        if d[i] == 0.0 {
+            (m[i], m[i + 1]) = (0.0, 0.0);
+        } else {
+            let (a, b) = (m[i] / d[i], m[i + 1] / d[i]);
+            let s = a * a + b * b;
+            if s > 9.0 {
+                let t = 3.0 / s.sqrt();
+                (m[i], m[i + 1]) = (t * a * d[i], t * b * d[i]);
+            }
+        }
+    }
+    let i = pts.partition_point(|p| p[0] <= x) - 1;
+    let ([x0, y0], [x1, y1]) = (pts[i], pts[i + 1]);
+    let h = x1 - x0;
+    let t = (x - x0) / h;
+    let (t2, t3) = (t * t, t * t * t);
+    (2.0 * t3 - 3.0 * t2 + 1.0) * y0 + (t3 - 2.0 * t2 + t) * h * m[i] + (-2.0 * t3 + 3.0 * t2) * y1 + (t3 - t2) * h * m[i + 1]
 }
 
 fn yes() -> bool {

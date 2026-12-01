@@ -1802,6 +1802,73 @@ mod tests {
         dir
     }
 
+    /// OFX parameter interacts and curves in the FX window (after `cargo build --release`): "Test Curves" on the Video
+    /// Output shows its Level interact, drawn by the plug-in in its row; a pen drag across it, made of synthetic input,
+    /// sets Level where the pen let go as one undo step, which Undo takes back. A click in its curve editor adds a point
+    /// to the curve on top (red), one undo step, sent to the plug-in as that curve.
+    #[test]
+    #[ignore]
+    fn ofx_param_interact_and_curve_edit_in_the_fx_window() {
+        use crate::engine::ofx;
+        use eframe::App;
+        let cache = ofx::scan::scan_all(&[ofx_test_bundle()], &[], &ofx::ScanCache::default(), false, &ofx::scan::describe_binary);
+        ofx::set_registry(&cache, &Default::default());
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let info = crate::engine::plugins::find("ofx:com.meridiannle.test.curves@1").expect("the test bundle's Test Curves");
+        let fx = crate::engine::plugins::new_fx(info, None);
+        let id = fx.id.clone();
+        app.project.timeline.master.video_fx.push(fx);
+        app.open_fx(crate::edit::FxTarget::VideoOutput);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut d = ui::input::Driver::with(ctx.clone());
+        let mine = |app: &MeridianApp| app.project.timeline.master.video_fx.iter().find(|f| f.id == id).unwrap().clone();
+        let level = |app: &MeridianApp| crate::engine::plugins::eval(&mine(app), 0.0).unwrap().f("level");
+        // The interact is drawn in the plug-in host, then in its row.
+        let mut rect = None;
+        for _ in 0..500 {
+            d.frame(vec![], |c| app.update(c, &mut frame));
+            let r = app.fx_win.as_ref().and_then(|w| w.ofx_rect(&id, "level"));
+            if let (Some(s), Some(r)) = (ofx::overlay::shown_param(&id, "level"), r) {
+                assert!(s.error.is_none(), "{:?}", s.error);
+                if !s.drawing.cmds.is_empty() {
+                    rect = Some(r);
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let rect = rect.expect("the Level interact is drawn in the FX window");
+        assert_eq!((rect.width(), rect.height()), (240.0, 40.0), "its preferred size");
+        let steps = app.history.lens().0;
+        assert_eq!(level(&app), 1.0);
+        // A drag from a quarter to half way along its bar (2 pixels of edge each side).
+        let at = |f: f32| egui::pos2(rect.min.x + 2.0 + (rect.width() - 4.0) * f, rect.center().y);
+        d.drag(at(0.25), at(0.5), 5, |c| app.update(c, &mut frame));
+        assert!(ofx::overlay::settle(std::time::Duration::from_secs(20)));
+        for _ in 0..5 {
+            d.frame(vec![], |c| app.update(c, &mut frame));
+        }
+        assert!((level(&app) - 0.5).abs() < 0.01, "Level {}", level(&app));
+        assert_eq!(app.history.lens().0, steps + 1, "the drag is one undo step");
+        app.exec(&ctx, Command::Undo);
+        assert_eq!(level(&app), 1.0, "Undo takes the drag back");
+        // A click in the middle of the curve well, above red's straight line: a point there.
+        let well = app.fx_win.as_ref().and_then(|w| w.ofx_rect(&id, "curve")).expect("the curve editor");
+        let steps = app.history.lens().0;
+        let q = egui::pos2(well.min.x + well.width() * 0.5, well.min.y + well.height() * 0.25);
+        d.click(q, |c| app.update(c, &mut frame));
+        for _ in 0..3 {
+            d.frame(vec![], |c| app.update(c, &mut frame));
+        }
+        let text = mine(&app).text.get("curve").cloned().expect("the curves are in the project");
+        let red = ofx::proto::parse_curves(&text, 3).remove(0);
+        assert_eq!(red.len(), 3, "{text}");
+        assert!((red[1][0] - 0.5).abs() < 0.01 && (red[1][1] - 0.75).abs() < 0.01, "{red:?}");
+        assert_eq!(app.history.lens().0, steps + 1, "one undo step");
+        ofx::close_hosts();
+    }
+
     /// 10.24 acceptance (after `cargo build --release`: the plug-in host and the test bundle): the OFX FX selected in the
     /// FX window ("Test Crosshair" on the Video Output) draws its overlay over the Video Preview; a pen drag of its
     /// crosshair there, made of synthetic input, moves its Center parameter to where the pen let go and is one undo

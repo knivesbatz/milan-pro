@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, c_int};
 use std::path::{Path, PathBuf};
 use crate::ofx::*;
-use crate::proto::{Depth, Outcome, PVal, ParamDesc, ParamState, PluginDesc, Render, Reply};
+use crate::proto::{Depth, InteractSize, Outcome, PVal, ParamDesc, ParamState, Parametric, PluginDesc, Render, Reply};
 use crate::suites::{self, Class, Effect, Frame, PV, Props, V, class, cstring, lock};
 
 const TRANSITION: &str = "OfxImageEffectContextTransition";
@@ -30,6 +30,8 @@ struct Instance {
     owned: std::collections::HashSet<String>,
     /// 10.24: its overlay interact, made when Milan first shows it.
     interact: Option<Box<crate::interact::Interact>>,
+    /// Its parameters' own interacts (by parameter), made when the FX window first shows each.
+    param_interacts: HashMap<String, Box<crate::interact::Interact>>,
 }
 
 pub struct Host {
@@ -199,7 +201,7 @@ impl Host {
         if !depths.is_empty() {
             out.depths = depths;
         }
-        out.params = lock(&ctx.params.params).iter().map(|p| param_desc(&p.name, &p.kind, &p.props)).collect();
+        out.params = lock(&ctx.params.params).iter().map(|p| param_desc(&p.name, &p.kind, &p.props, Some(&lock(&p.value)))).collect();
         out.temporal = ctx.props.i0(kOfxImageEffectPropTemporalClipAccess).unwrap_or(0) != 0;
         out.overlay = if ctx.props.p0(kOfxImageEffectPluginPropOverlayInteractV2) != 0 {
             2
@@ -268,6 +270,37 @@ impl Host {
                 i.interact = Some(crate::interact::Interact::create(entry, i.effect.handle() as *const _, view)?);
             }
             let o = i.interact.as_ref().expect("made");
+            drawing = Some(o.run(i.effect.handle() as *const _, view, f.time, op));
+            Ok(())
+        };
+        match self.with_instance(r, false, None, run) {
+            Ok(o) => Reply::Rendered(Outcome { overlay: drawing, ..o }),
+            Err(e) => Reply::Error(e),
+        }
+    }
+
+    /// The interact of parameter `param` of the instance (its `kOfxParamPropInteractV1`, else a parametric parameter's
+    /// background), made the first time: `op`, then a draw, as `overlay`.
+    pub fn param_interact(&mut self, r: &Render, param: &str, view: &crate::proto::OverlayView, op: &crate::proto::OverlayOp) -> Reply {
+        let mut drawing = None;
+        let run = |_: &Host, i: &mut Instance, f: &Frame| {
+            if !i.param_interacts.contains_key(param) {
+                // SAFETY: parameters live as long as their effect.
+                let Some(p) = i.effect.params.find(param).map(|p| unsafe { &*p }) else {
+                    return Err(format!("the plug-in has no parameter \"{param}\""));
+                };
+                let entry = Some(p.props.p0(kOfxParamPropInteractV1))
+                    .filter(|&e| e != 0)
+                    .unwrap_or_else(|| if class(&p.kind) == Class::Curve { p.props.p0(kOfxParamPropParametricInteractBackground) } else { 0 });
+                if entry == 0 {
+                    return Err(format!("the parameter \"{param}\" has no interact"));
+                }
+                // SAFETY: the plug-in set this property to its interact's entry point (OfxPluginEntryPoint).
+                let entry: OfxPluginEntryPoint = unsafe { std::mem::transmute::<usize, OfxPluginEntryPoint>(entry) };
+                let made = crate::interact::Interact::create(entry, i.effect.handle() as *const _, view)?;
+                i.param_interacts.insert(param.to_string(), made);
+            }
+            let o = &i.param_interacts[param];
             drawing = Some(o.run(i.effect.handle() as *const _, view, f.time, op));
             Ok(())
         };
@@ -625,7 +658,16 @@ impl Host {
                     .collect()
             })
             .unwrap_or_default();
-        Ok(Instance { effect: e, sent, began: None, used: self.clock, state, owned: Default::default(), interact: None })
+        Ok(Instance {
+            effect: e,
+            sent,
+            began: None,
+            used: self.clock,
+            state,
+            owned: Default::default(),
+            interact: None,
+            param_interacts: HashMap::new(),
+        })
     }
 
     fn end_sequence(&self, index: u32, e: &Effect, scale: f64) {
@@ -648,6 +690,9 @@ impl Host {
 
     fn destroy(&self, index: u32, i: Instance) {
         if let Some(o) = &i.interact {
+            o.destroy();
+        }
+        for o in i.param_interacts.values() {
             o.destroy();
         }
         if let Some(scale) = i.began {
@@ -693,6 +738,7 @@ fn set_time_props(e: &Effect, r: &Render) {
     for p in lock(&e.params.params).iter() {
         p.props.i(kOfxParamPropIsAnimating, r.animated.contains(&p.name) as c_int);
         lock(&p.at_time).clear();
+        lock(&p.curves_at).clear();
     }
 }
 
@@ -707,6 +753,7 @@ fn set_param(e: &Effect, k: &str, v: &PVal) {
             PV::N(x)
         }
         (Class::Str, PVal::S(s)) => PV::S(cstring(s)),
+        (Class::Curve, PVal::S(s)) => PV::C(crate::proto::parse_curves(s, p.dim())),
         _ => return,
     };
     *lock(&p.value) = new;
@@ -722,10 +769,12 @@ fn stored(kind: &str, v: &PV) -> PVal {
                 .collect(),
         ),
         PV::S(s) => PVal::S(s.to_string_lossy().into_owned()),
+        // As text, read back exactly by both sides.
+        PV::C(c) => PVal::S(crate::proto::curves_text(c)),
     }
 }
 
-fn param_desc(name: &str, kind: &str, p: &Props) -> ParamDesc {
+fn param_desc(name: &str, kind: &str, p: &Props, value: Option<&PV>) -> ParamDesc {
     let first = |k: &CStr| p.get_d(k).first().copied();
     let lo = first(kOfxParamPropDisplayMin).or(first(kOfxParamPropMin)).unwrap_or(0.0);
     let hi = first(kOfxParamPropDisplayMax).or(first(kOfxParamPropMax)).unwrap_or(1.0);
@@ -734,7 +783,15 @@ fn param_desc(name: &str, kind: &str, p: &Props) -> ParamDesc {
         label: Some(p.s0(kOfxPropLabel)).filter(|l| !l.is_empty()).unwrap_or_else(|| name.into()),
         kind: kind.strip_prefix("OfxParamType").unwrap_or(kind).into(),
         default: p.get_d(kOfxParamPropDefault),
-        text: if class(kind) == Class::Str { p.s0(kOfxParamPropDefault) } else { String::new() },
+        text: match class(kind) {
+            Class::Str => p.s0(kOfxParamPropDefault),
+            // A parametric parameter's default curves, as the descriptor holds them.
+            Class::Curve => match value {
+                Some(PV::C(c)) => crate::proto::curves_text(c),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        },
         min: lo,
         max: hi,
         vmin: first(kOfxParamPropMin).filter(|v| v.is_finite()).unwrap_or(-f64::MAX),
@@ -747,6 +804,33 @@ fn param_desc(name: &str, kind: &str, p: &Props) -> ParamDesc {
         enabled: p.i0(kOfxParamPropEnabled).unwrap_or(1) != 0,
         open: p.i0(kOfxParamPropGroupOpen).unwrap_or(1) != 0,
         children: p.get_s(kOfxParamPropPageChild),
+        animates: p.i0(kOfxParamPropAnimates).unwrap_or(1) != 0,
+        interact: (p.p0(kOfxParamPropInteractV1) != 0).then(|| {
+            let two = |k: &CStr, d: f64| {
+                let v = p.get_d(k);
+                [0, 1].map(|i| v.get(i).copied().filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(d))
+            };
+            InteractSize {
+                size: two(kOfxParamPropInteractSize, 0.0),
+                aspect: first(kOfxParamPropInteractSizeAspect).filter(|a| a.is_finite() && *a > 0.0).unwrap_or(1.0),
+                min: two(kOfxParamPropInteractMinimumSize, 10.0),
+                preferred: two(kOfxParamPropInteractPreferedSize, 10.0),
+            }
+        }),
+        parametric: (class(kind) == Class::Curve).then(|| {
+            let range = p.get_d(kOfxParamPropParametricRange);
+            let range = match range[..] {
+                [a, b, ..] if a.is_finite() && b.is_finite() && b > a => [a, b],
+                _ => [0.0, 1.0],
+            };
+            Parametric {
+                dim: p.i0(kOfxParamPropParametricDimension).unwrap_or(1).clamp(1, 64) as u32,
+                range,
+                colours: p.get_d(kOfxParamPropParametricUIColour),
+                labels: p.get_s(kOfxParamPropDimensionLabel),
+                background: p.p0(kOfxParamPropParametricInteractBackground) != 0,
+            }
+        }),
     }
 }
 

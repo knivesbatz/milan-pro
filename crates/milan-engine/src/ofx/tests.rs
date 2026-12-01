@@ -168,6 +168,7 @@ const PREVIOUS: &str = "ofx:com.meridiannle.test.previous@1";
 const AVERAGE: &str = "ofx:com.meridiannle.test.average@1";
 const GAIN_AHEAD: &str = "ofx:com.meridiannle.test.gain_ahead@1";
 const CROSSHAIR: &str = "ofx:com.meridiannle.test.crosshair@1";
+const CURVES: &str = "ofx:com.meridiannle.test.curves@1";
 
 fn picture() -> Rgba8Image {
     let (w, h) = (64usize, 36usize);
@@ -204,7 +205,7 @@ fn describe_through_the_host() {
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     let ids: Vec<String> = b.plugins.iter().map(id_of).collect();
-    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS, PREVIOUS, AVERAGE, GAIN_AHEAD, CROSSHAIR]);
+    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS, PREVIOUS, AVERAGE, GAIN_AHEAD, CROSSHAIR, CURVES]);
     // R33 temporal and 10.24: what the describe actions said of temporal access and overlays.
     assert!(b.plugins[7].temporal && b.plugins[8].temporal && !b.plugins[0].temporal);
     assert!(is_temporal(PREVIOUS) && !is_temporal(GAIN));
@@ -232,7 +233,7 @@ fn describe_through_the_host() {
     let info = plugins::find(GAIN).unwrap();
     assert!(plugins::catalog(PluginKind::VideoFx).any(|i| i.id == GAIN), "offered in the Video FX chooser");
     assert_eq!((info.name, info.group, info.params[0].key), ("Test Gain", "Milan Test", "gain"));
-    assert!(entries().iter().filter(|e| e.status == Status::Ok).count() >= 11);
+    assert!(entries().iter().filter(|e| e.status == Status::Ok).count() >= 12);
     assert_eq!(entries().iter().find(|e| e.id == DISSOLVE).unwrap().kind, "OFX Transition");
     close_hosts();
 }
@@ -521,6 +522,191 @@ fn overlay_draws_and_a_pen_drag_moves_the_center() {
     close_hosts();
 }
 
+// ---- Parametric parameters and parameter interacts
+
+/// What "Test Curves" makes of `src`: each colour (straight) through its curve, times `level`, premultiplied again.
+fn curves_expect(src: &Rgba8Image, curves: &proto::Curves, level: f64) -> Rgba8Image {
+    let mut out = src.clone();
+    for p in &mut out.pixels {
+        let [r, g, b, a] = p.to_array();
+        let af = a as f64 / 255.0;
+        let c = |k: usize, v: u8| {
+            if a == 0 {
+                return 0;
+            }
+            let s = v as f64 / 255.0 / af;
+            (proto::curve_value(&curves[k], s.clamp(0.0, 1.0)).clamp(0.0, 1.0) * af * level * 255.0).round().min(a as f64) as u8
+        };
+        *p = Rgba8::from_rgba_premultiplied(c(0, r), c(1, g), c(2, b), a);
+    }
+    out
+}
+
+/// Parametric parameters through the host: "Test Curves" describes three curves (labels, colours, range, a
+/// background interact; its defaults added through the parametric suite on its descriptor), renders each colour
+/// through its curve read with parametricParamGetValue at the frame's time (Milan's curves, keyed curves halfway
+/// between keys, and at another time through Milan's whole-curve keys); its buttons change the curves through the
+/// suite (set, delete one, delete all, add) and the new curves come back to the project as the user's edit.
+#[test]
+#[ignore]
+fn parametric_curves_through_the_host() {
+    let _registry = crate::ofx::registry_test_lock();
+    let cache = registered();
+    let _ = take_edits();
+    let d = cache.binaries[0].plugins.iter().find(|p| id_of(p) == CURVES).expect("described").clone();
+    assert_eq!(d.params.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(), ["Parametric", "Double", "PushButton", "PushButton"]);
+    let curve = &d.params[0];
+    let c = curve.parametric.as_ref().expect("its curves");
+    assert_eq!((c.dim, c.range, c.labels.as_slice(), c.background), (3, [0.0, 1.0], &["Red".to_string(), "Green".into(), "Blue".into()][..], true));
+    assert_eq!(c.colours.len(), 9);
+    assert_eq!(curve.text, "0:0;1:1|0:0;0.5:0.7;1:1|0:1;1:0", "the defaults it added on its descriptor");
+    assert!(curve.animates && curve.interact.is_none());
+    let level = &d.params[1];
+    let size = level.interact.as_ref().expect("Level has its own interact");
+    assert_eq!((size.preferred, size.min, size.aspect), ([240.0, 40.0], [80.0, 20.0], 6.0));
+    let rows = layout(CURVES, "x", &|_, d| d).unwrap();
+    assert!(matches!(&rows[0], Row::Curve { name, curves, .. } if name == "curve" && curves.dim == 3));
+    assert!(matches!(&rows[1], Row::Interact { name, .. } if name == "level"));
+    // The defaults: green lifted in the middle, blue inverted.
+    let src = picture();
+    let defaults = proto::parse_curves(&curve.text, 3);
+    let mut img = src.clone();
+    vfx::apply(&mut img, &eval_at(CURVES, None, 0.0, 36.0), 1);
+    assert!(failure(CURVES).is_none(), "{:?}", failure(CURVES));
+    assert!(max_diff(&img, &curves_expect(&src, &defaults, 1.0)) <= 1);
+    // The project's curves and level.
+    let info = plugins::find(CURVES).unwrap();
+    let mut fx = plugins::new_fx(info, None);
+    let mine = "0:0.2;1:0.8|0:0;0.25:0.6;1:1|0:0;1:1";
+    fx.text.insert("curve".into(), mine.into());
+    fx.params.insert("level".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.5, curve: Curve::Linear }] });
+    let mut img = src.clone();
+    vfx::apply(&mut img, &eval_at(CURVES, Some(fx.clone()), 0.0, 36.0), 1);
+    assert!(max_diff(&img, &curves_expect(&src, &proto::parse_curves(mine, 3), 0.5)) <= 1);
+    // Keyed as a whole at 0 and 2 s: at 1 s each point is halfway.
+    let mut keyed = fx.clone();
+    let flat = vec![vec![[0.0, 0.0], [1.0, 1.0]], vec![[0.0, 0.0], [0.25, 0.2], [1.0, 1.0]], vec![[0.0, 1.0], [1.0, 1.0]]];
+    assert!(set_curves(&mut keyed, "curve", flat, Some(2.0), 30.0));
+    let mut img = src.clone();
+    vfx::apply(&mut img, &eval_at(CURVES, Some(keyed.clone()), 1.0, 36.0), 1);
+    let half = parametric::at(&keyed.text["curve"], 3, 1.0);
+    assert!(half[1].len() == 3 && (half[1][1][1] - 0.4).abs() < 1e-6, "{half:?}");
+    assert!(max_diff(&img, &curves_expect(&src, &half, 0.5)) <= 1);
+    // The buttons: Lift Red (set a point), then Reset Curves (delete one by one, delete all, add).
+    let mut fx = plugins::new_fx(info, None);
+    fx.text.insert("curve".into(), mine.into());
+    for (button, want) in [("lift", "0:0.25;1:0.8|0:0;0.25:0.6;1:1|0:0;1:1"), ("reset", "0:0;1:1|0:0;0.5:0.7;1:1|0:1;1:0")] {
+        press(None, &fx, 0.0, button, (64, 36), 30.0, 1.0);
+        wait_idle(&fx.id);
+        let eds: Vec<Edit> = take_edits().into_iter().filter(|e| !e.initial).collect();
+        assert_eq!(eds.len(), 1, "{button}: {eds:?}");
+        assert!(eds[0].by_user);
+        assert!(apply_edits(&mut fx, &eds[0].edits, false), "{button}");
+        assert_eq!(fx.text["curve"], want, "{button}");
+    }
+    assert!(note(&fx.id).is_none_or(|n| !n.starts_with("Error")), "{:?}", note(&fx.id));
+    close_hosts();
+}
+
+/// Parameter interacts through the host: "Test Curves"'s Level draws its own control in its pixels (a bar filled to
+/// the value, its value as text) at the size Milan gives it, and its pen drag, arrow keys and focus reach it; what it
+/// sets comes back as one gesture of the user's, and it draws the new value. The curves' background draws in curve
+/// units (a dashed diagonal, red's points from getNthControlPoint). A crash in an interact is contained like any
+/// other: the host dies, the plug-in is bypassed with a message.
+#[test]
+#[ignore]
+fn param_interacts_draw_take_the_pen_and_crash_contained() {
+    let _registry = crate::ofx::registry_test_lock();
+    use overlay::{DrawCmd, OverlayOp, OverlayView, PenPhase, Target};
+    registered();
+    let _ = take_edits();
+    let _ = take_events();
+    let fx = plugins::new_fx(plugins::find(CURVES).unwrap(), None);
+    let target = Target { fx: fx.clone(), at: 1.0, size: (64, 36), fps: 30.0, par: 1.0 };
+    let view = OverlayView { pixel_scale: [1.0, 1.0], viewport: [204.0, 34.0], background: [0.2; 3] };
+    let settle = || assert!(overlay::settle(std::time::Duration::from_secs(20)));
+    let drawn = |param: &str| {
+        let s = overlay::shown_param(&fx.id, param).expect("drawn");
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert!(s.drawing.draw_suite);
+        s
+    };
+    let bar = |s: &overlay::Shown| {
+        s.drawing
+            .cmds
+            .iter()
+            .filter_map(|c| if let DrawCmd::Shape { kind: 3, pts } = c { Some(pts[1][0]) } else { None })
+            .nth(1)
+            .expect("the filled bar")
+    };
+    overlay::post_param(None, target.clone(), "level", view.clone(), OverlayOp::Draw, 1);
+    settle();
+    let s = drawn("level");
+    assert_eq!(s.key, 1);
+    // Its background is the whole control, the bar full (Level 1) at 2 pixels from the right.
+    assert!(s.drawing.cmds.iter().any(|c| matches!(c, DrawCmd::Shape { kind: 3, pts } if pts[1] == [204.0, 34.0])));
+    assert_eq!(bar(&s), 202.0);
+    assert!(s.drawing.cmds.iter().any(|c| matches!(c, DrawCmd::Text { text, at, .. } if text == "Level 100%" && *at == [102.0, 17.0])));
+    // The overlay of the Video Preview is another thing: nothing shown for it.
+    assert!(overlay::shown(&fx.id).is_none());
+    // A drag from x 52 to x 102: Level 0.25, then 0.5.
+    for (phase, x) in [(PenPhase::Down, 52.0), (PenPhase::Motion, 80.0), (PenPhase::Up, 102.0)] {
+        overlay::post_param(None, target.clone(), "level", view.clone(), overlay::pen(phase, [x, 10.0], [x, 10.0]), 2);
+    }
+    settle();
+    let edits: Vec<Edit> = take_edits().into_iter().filter(|e| !e.initial).collect();
+    assert!(!edits.is_empty() && edits.iter().all(|e| e.by_user && e.instance == fx.id && e.at == Some((1.0, 30.0))), "{edits:?}");
+    assert!(edits.windows(2).all(|w| w[0].gesture == w[1].gesture) && edits[0].gesture != 0, "one gesture");
+    let mut f = fx.clone();
+    for e in &edits {
+        overlay::apply_edits_keyed(&mut f, &e.edits, e.at.unwrap());
+    }
+    assert_eq!(plugins::eval(&f, 1.0).unwrap().f("level"), 0.5);
+    let s = drawn("level");
+    assert_eq!(bar(&s), 102.0, "drawn at its new value");
+    // Focus and keys: a dotted edge while it has the keyboard; the right arrow adds a tenth.
+    overlay::post_param(None, target.clone(), "level", view.clone(), OverlayOp::Focus(true), 3);
+    settle();
+    assert!(drawn("level").drawing.cmds.iter().any(|c| matches!(c, DrawCmd::Stipple(1))));
+    overlay::post_param(
+        None,
+        target.clone(),
+        "level",
+        view.clone(),
+        OverlayOp::Key { down: true, repeat: false, sym: 0xff53, text: String::new() },
+        4,
+    );
+    settle();
+    let edits: Vec<Edit> = take_edits().into_iter().filter(|e| !e.initial).collect();
+    assert_eq!(edits.last().map(|e| e.edits.clone()), Some(vec![("level".to_string(), PVal::N(vec![0.6f32 as f64]))]));
+    // The curves' background: in curve units, the half below the diagonal shaded, a dashed diagonal and a square on each
+    // of red's two points.
+    let bg = OverlayView { pixel_scale: [1.0 / 128.0, 1.0 / 128.0], viewport: [128.0, 128.0], background: [0.0; 3] };
+    overlay::post_param(None, target.clone(), "curve", bg, OverlayOp::Draw, 5);
+    settle();
+    let s = drawn("curve");
+    assert!(s.drawing.cmds.contains(&DrawCmd::Stipple(2)));
+    assert!(s.drawing.cmds.iter().any(|c| matches!(c, DrawCmd::Shape { kind: 4, pts } if *pts == [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]])));
+    assert!(s.drawing.cmds.iter().any(|c| matches!(c, DrawCmd::Shape { kind: 0, pts } if *pts == [[0.0, 0.0], [1.0, 1.0]])));
+    let squares: Vec<[f64; 2]> =
+        s.drawing.cmds.iter().filter_map(|c| if let DrawCmd::Shape { kind: 3, pts } = c { Some(pts[0]) } else { None }).collect();
+    assert_eq!(squares, [[-5.0 / 128.0, -5.0 / 128.0], [1.0 - 5.0 / 128.0, 1.0 - 5.0 / 128.0]]);
+    // A parameter without an interact says so.
+    overlay::post_param(None, target.clone(), "reset", view.clone(), OverlayOp::Draw, 6);
+    settle();
+    assert!(overlay::shown_param(&fx.id, "reset").unwrap().error.as_deref().is_some_and(|e| e.contains("no interact")));
+    // The X key crashes the plug-in in its interact: contained, bypassed with a message.
+    overlay::post_param(None, target.clone(), "level", view.clone(), OverlayOp::Key { down: true, repeat: false, sym: 0x78, text: "x".into() }, 7);
+    settle();
+    let why = failure(CURVES).expect("bypassed");
+    assert!(why.contains("crashed"), "{why}");
+    assert!(overlay::shown_param(&fx.id, "level").unwrap().error.is_some());
+    assert!(take_events().iter().any(|m| m.contains("bypassed")));
+    assert!(is_bypassed(CURVES));
+    clear_failures();
+    close_hosts();
+}
+
 /// R32/R33b acceptance: a plug-in that crashes or hangs is contained: the host is killed, the FX is bypassed with a
 /// message, and the rest of the chain (another plug-in of the same binary in a new host, the built-ins) keeps
 /// rendering.
@@ -563,7 +749,7 @@ fn crash_and_hang_are_contained() {
 fn a_panicking_host_is_reported() {
     let bin = test_bundle().join("MilanTest.ofx.bundle").join("Contents").join("Win64").join("MilanTest.ofx");
     let (mut c, n) = Conn::start(&bin).unwrap();
-    assert_eq!(n, 11);
+    assert_eq!(n, 12);
     assert!(matches!(c.request(&Req::Panic, Some(std::time::Duration::from_secs(5))), Err(client::Fail::Crashed(_))));
 }
 
@@ -650,6 +836,8 @@ fn layout_follows_pages_groups_and_state() {
                     options.as_ref().map_or(String::new(), |o| format!("[{}]", o.join(",")))
                 ),
                 Row::Button { label, .. } => format!("B:{label}"),
+                Row::Interact { label, .. } => format!("I:{label}"),
+                Row::Curve { label, .. } => format!("C:{label}"),
             })
             .collect::<Vec<_>>()
     };
@@ -719,6 +907,90 @@ fn layout_follows_pages_groups_and_state() {
     dismiss_hint(id);
     assert!(colour_hint(id, &fx.id, &e).is_none() && hints_changed().unwrap().contains(id) && hints_changed().is_none());
     assert!(is_bypassed("ofx:nope@1") && !is_bypassed(id) && !is_bypassed("milan.fx.invert"));
+    set_registry(&ScanCache::default(), &OfxPrefs::default());
+}
+
+/// A parametric parameter is stored as text (its default curves the default), shown as a curve editor with what the
+/// plug-in said of its curves, and sent at the frame's time (keyed curves interpolated); a parameter with its own
+/// interact is shown as that interact at its size. The plug-in's curve edits are written as plain curves, or keyed at
+/// the time of an interact's gesture when the curves are keyed; keys show in the lane and Animate off flattens them.
+#[test]
+fn curves_and_interacts_map_to_the_project_and_the_fx_window() {
+    let _registry = crate::ofx::registry_test_lock();
+    let mut d = desc();
+    d.params.clear();
+    let par = Parametric { dim: 2, range: [0.0, 2.0], colours: vec![1.0, 0.0, 0.0], labels: vec!["Lo".into(), "Hi".into()], background: true };
+    d.params.push(ParamDesc { text: "0:0;2:2|0:1;2:1".into(), parametric: Some(par.clone()), ..param("curve", "Parametric", &[]) });
+    let size = InteractSize { size: [0.0, 0.0], aspect: 6.0, min: [80.0, 20.0], preferred: [240.0, 40.0] };
+    d.params.push(ParamDesc { interact: Some(size.clone()), ..param("level", "Double", &[1.0]) });
+    d.params.push(ParamDesc { animates: false, parametric: Some(Parametric::default()), ..param("still", "Parametric", &[]) });
+    let info = leak_info(&d);
+    assert!(matches!(info.params[0].kind, ParamKind::Text { default: "0:0;2:2|0:1;2:1", .. }));
+    let mut p = Plugin { info, binary: PathBuf::new(), desc: d.clone(), depth: Depth::Float, specs: HashMap::new(), stamp: (0, 0) };
+    for (i, s) in p.info.params.iter().enumerate() {
+        p.specs.entry(param_of(&d, s.key).to_string()).or_default().push(i);
+    }
+    let rows = layout_of(&p, None, &|_, d| d);
+    assert_eq!(
+        rows[0],
+        Row::Curve {
+            index: 0,
+            name: "curve".into(),
+            label: "CURVE".into(),
+            depth: 0,
+            enabled: true,
+            hint: String::new(),
+            curves: par.clone(),
+            animates: true
+        }
+    );
+    assert_eq!(rows[1], Row::Interact { name: "level".into(), label: "LEVEL".into(), depth: 0, enabled: true, hint: String::new(), size });
+    assert!(matches!(&rows[2], Row::Curve { animates: false, .. }));
+    {
+        let mut r = Registry::default();
+        r.usable.insert(info.id.to_string(), Arc::new(p));
+        install(r);
+    }
+    // The default curves go to the plug-in as they are.
+    let fx = plugins::new_fx(info, None);
+    let vals = values(&d, &plugins::eval(&fx, 0.0).unwrap());
+    assert_eq!(vals[0], ("curve".to_string(), PVal::S("0:0;2:2|0:1;2:1".into())));
+    // Keyed at 1 s (the second curve lowered), the frame halfway at 0.5 s gets the curves halfway.
+    let mut f = fx.clone();
+    assert!(set_curves(&mut f, "curve", vec![vec![[0.0, 0.0], [2.0, 2.0]], vec![[0.0, 0.0], [2.0, 0.0]]], Some(1.0), 30.0));
+    assert!(curves_animated(&f) && curve_key_times(&f) == [0.0, 1.0]);
+    let mut e = plugins::eval(&f, 0.5).unwrap();
+    add_frame_vals(&mut e, &f.id, true, 0.5, 36.0, 30.0, 1.0);
+    assert_eq!(values(&d, &e)[0].1, PVal::S("0:0;2:2|0:0.5;2:0.5".into()));
+    // It animates: the plug-in may read it at other times (`add_curves`, `values_at`).
+    add_curves(&mut e, &f);
+    assert_eq!(animated_names(&d, &f), ["curve"]);
+    let pl = find(info.id).unwrap();
+    assert_eq!(values_at(&pl, &e, 30.0).unwrap()[0].1, PVal::S("0:0;2:2|0:0;2:0".into()), "at frame 30 (1 s)");
+    // The keyframe controller: a key of every curve at 2 s, then moved to 3 s, then deleted; Animate off flattens.
+    key_curves(&mut f, 2.0, 30.0);
+    assert_eq!(curve_key_times(&f), [0.0, 1.0, 2.0], "the curve that does not animate is not keyed");
+    edit_curve_keys(&mut f, 2.0, Some(3.0), 0.01);
+    assert_eq!(curve_key_times(&f), [0.0, 1.0, 3.0]);
+    edit_curve_keys(&mut f, 3.0, None, 0.01);
+    assert_eq!(curve_key_times(&f), [0.0, 1.0]);
+    let mut flat = f.clone();
+    flatten_curves(&mut flat, 0.5);
+    assert_eq!(flat.text["curve"], "0:0;2:2|0:0.5;2:0.5");
+    assert!(!curves_animated(&flat));
+    // Not Animate: plain curves; a parameter that does not animate is never keyed.
+    let mut g = fx.clone();
+    assert!(set_curves(&mut g, "still", vec![vec![[0.0, 0.5]]], Some(1.0), 30.0));
+    assert_eq!(g.text["still"], "0:0.5");
+    // The plug-in's own edits: plain curves are written; keyed curves keep the user's keys (a button), or get a key at
+    // the gesture's time (an interact).
+    let edit = [("curve".to_string(), PVal::S("0:0.25;2:2|0:1;2:1".into()))];
+    assert!(apply_edits(&mut g, &edit, false));
+    assert_eq!(g.text["curve"], "0:0.25;2:2|0:1;2:1");
+    let mut k = f.clone();
+    assert!(!apply_edits(&mut k, &edit, false));
+    assert!(overlay::apply_edits_keyed(&mut k, &edit, (0.5, 30.0)));
+    assert_eq!(curve_key_times(&k), [0.0, 0.5, 1.0]);
     set_registry(&ScanCache::default(), &OfxPrefs::default());
 }
 

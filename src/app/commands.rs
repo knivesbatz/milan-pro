@@ -3284,6 +3284,17 @@ impl MeridianApp {
                     self.open_fx(target);
                 }
             }
+            // The test bundle's "Test Curves" (MILAN_OFX_DIR) on the focus video event, selected in the FX window: its
+            // parametric parameter's curve editor (over the plug-in's own background) and its Level parameter's own
+            // interact.
+            "fx-ofx-curves" => {
+                if let (Some(id), Some(info)) = (self.focus_clip(true), crate::engine::plugins::find("ofx:com.meridiannle.test.curves@1")) {
+                    let target = edit::FxTarget::Event(id);
+                    edit::add_fx(&mut self.project, &target, crate::engine::plugins::new_fx(info, None));
+                    self.project.modified = false;
+                    self.open_fx(target);
+                }
+            }
             "fx-film" => {
                 if let (Some(id), Some(info)) = (self.focus_clip(true), crate::engine::plugins::find("milan.fx.film")) {
                     let target = edit::FxTarget::Event(id);

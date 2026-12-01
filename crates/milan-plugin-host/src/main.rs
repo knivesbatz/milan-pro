@@ -93,6 +93,10 @@ fn main() {
                 Some(_) => Reply::Error("an AE-format effect has no overlay".into()),
                 None => host.overlay(&r, &view, &op),
             },
+            Req::ParamInteract(r, param, view, op) => match &aexm {
+                Some(_) => Reply::Error("an AE-format effect has no parameter interacts".into()),
+                None => host.param_interact(&r, &param, &view, &op),
+            },
             Req::Panic => panic!("asked to panic"),
             Req::GpuCheck => host::gpu_check(),
             Req::AScan => match &mut audio {

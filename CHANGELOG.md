@@ -8,6 +8,11 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **OFX parameter interacts and curves:** an OFX plug-in's own parameter controls (`kOfxParamPropInteractV1`) are
+  drawn in the FX window at the size they ask for and take the pen, keys and focus (one undo step per drag); OFX
+  parametric (curve) parameters run (the whole parametric parameter suite) with a curve editor in the FX window (the
+  plug-in's own background behind the curves), are kept in the project and keyed as whole curves when they animate.
+  A crash in a parameter interact bypasses the plug-in like any other.
 - **External Control (R59):** a Mackie Control surface over MIDI (Preferences › External Control & Automation: the
   device type and its MIDI input and output; Options › External Control turns it on). Play, Stop, Record, Rewind,
   Fast Forward and Cycle (Loop Playback); the jog wheel moves the cursor a frame a click (a second with Scrub lit);

@@ -52,7 +52,7 @@ pub struct ScanCache {
     pub binaries: Vec<Binary>,
 }
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 impl ScanCache {
     /// The cache at `path`; empty when missing, damaged or of another version (it is only a cache).

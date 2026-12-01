@@ -56,6 +56,24 @@ pub struct FxWindow {
     pub offscreen: bool,
     /// When an open plug-in editor was last polled for its edits.
     polled: f64,
+    /// OFX parameter interacts and curve editors shown here (`ofx_param_ui`).
+    ofx_ui: OfxParamUi,
+}
+
+/// What the FX window keeps of OFX parameters' own interacts and curve editors between frames.
+#[derive(Default)]
+struct OfxParamUi {
+    /// What each interact's last draw was asked for (FX id, parameter): it is asked again when this changes.
+    posted: std::collections::HashMap<(String, String), u64>,
+    /// The pen is down on an interact (FX id, parameter), at this point.
+    pen: Option<((String, String), Pos2)>,
+    /// The interact that has the keyboard.
+    focus: Option<(String, String)>,
+    /// Per curve editor (FX id, parameter): the curve shown on top, and the point being dragged.
+    curves: std::collections::HashMap<(String, String), (usize, Option<usize>)>,
+    /// Where each interact and curve well was last drawn (tests drive the pen with it).
+    #[cfg(test)]
+    last: std::collections::HashMap<(String, String), Rect>,
 }
 
 /// Buses: the layout of the audio node `target`'s FX run on (an event's: its track's; a bus or FX chain following the
@@ -100,7 +118,7 @@ fn chain_name(id: &str) -> String {
 
 /// Some parameter is keyed over time (a key off 0, or several).
 pub fn animated(fx: &Fx) -> bool {
-    fx.params.values().any(|k| k.keys.len() > 1 || k.keys.iter().any(|k| k.t != 0.0))
+    fx.params.values().any(|k| k.keys.len() > 1 || k.keys.iter().any(|k| k.t != 0.0)) || ofx::curves_animated(fx)
 }
 
 /// Give slider rails, check boxes and fields a visible fill and edge in the FX window.
@@ -158,6 +176,8 @@ fn numbers(info: &PluginInfo, e: &FxEval) -> Vec<(String, f32)> {
 pub fn lane(fx: &Fx, fps: f64) -> Vec<(f64, Curve)> {
     let tol = 0.5 / fps.max(1.0);
     let mut v: Vec<(f64, Curve)> = fx.params.values().flat_map(|k| k.keys.iter().map(|k| (k.t, k.curve))).collect();
+    // An OFX plug-in's curves keyed as a whole.
+    v.extend(ofx::curve_key_times(fx).into_iter().map(|t| (t, Curve::Linear)));
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     v.dedup_by(|later, kept| (later.0 - kept.0).abs() < tol);
     v
@@ -177,16 +197,19 @@ pub fn apply_lane(fx: &mut Fx, info: &PluginInfo, r: KfResponse, at: f64, fps: f
             for (key, v) in numbers(info, &e) {
                 set_num(fx, &key, v, v, Some(at), fps);
             }
+            ofx::key_curves(fx, at, fps);
         }
         // The first key holds the start value: it stays.
         KfResponse::Delete(i) if i > 0 => {
             if let Some(t) = lane_t(fx, i) {
                 fx.params.values_mut().for_each(|k| k.keys.retain(|k| (k.t - t).abs() >= tol));
+                ofx::edit_curve_keys(fx, t, None, tol);
             }
         }
         KfResponse::Move(i, to) if i > 0 => {
             if let Some(t) = lane_t(fx, i) {
                 keys_at(fx, t, &|k| k.t = to);
+                ofx::edit_curve_keys(fx, t, Some(to), tol);
             }
         }
         KfResponse::SetCurve(i, c) => {
@@ -248,6 +271,7 @@ impl FxWindow {
             toggled: HashSet::new(),
             offscreen: false,
             polled: 0.0,
+            ofx_ui: OfxParamUi::default(),
         })
     }
 
@@ -260,6 +284,12 @@ impl FxWindow {
         let (list, _) = edit::fx_list(project, &self.target)?;
         let fx = list.get(self.sel.min(list.len().saturating_sub(1)))?;
         (fx.enabled && ofx::overlay_kind(&fx.plugin) > 0 && !ofx::is_bypassed(&fx.plugin)).then(|| fx.clone())
+    }
+
+    /// Where the interact or curve well of parameter `param` of FX `fx_id` was last drawn (tests).
+    #[cfg(test)]
+    pub fn ofx_rect(&self, fx_id: &str, param: &str) -> Option<Rect> {
+        self.ofx_ui.last.get(&(fx_id.to_string(), param.to_string())).copied()
     }
 
     /// Select the plug-in last in the chain (just dropped on it).
@@ -563,6 +593,7 @@ impl FxWindow {
                             for k in fx.params.values_mut().filter(|k| !k.keys.is_empty()) {
                                 *k = Keyframes { keys: vec![Keyframe { t: 0.0, v: k.at(at), curve: Curve::Linear }] };
                             }
+                            ofx::flatten_curves(fx, at);
                         }
                     }
                 }
@@ -685,6 +716,8 @@ impl FxWindow {
                 }
             }
             let (mut pressed, mut toggle) = (None, None);
+            let ofx_ui = &mut self.ofx_ui;
+            let place = OfxPlace { at, size, fps, par };
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(rows) = &ofx_rows {
                     let busy = ofx::busy(&fx.id).is_some();
@@ -737,6 +770,29 @@ impl FxWindow {
                                             param(ui, fx, spec.key, kind, &e.vals[i].1, key_at, fps, &mut self.fonts);
                                         }
                                     });
+                                });
+                            }
+                            ofx::Row::Interact { name, label, depth, enabled, hint, size } => {
+                                ui.horizontal_top(|ui| {
+                                    ui.add_space(*depth as f32 * 12.0);
+                                    name_cell(ui, label, false, *depth, hint);
+                                    param_interact(ui, ofx_ui, fx, name, size, editable && *enabled, place);
+                                });
+                            }
+                            ofx::Row::Curve { index, name, label, depth, enabled, hint, curves, animates } => {
+                                let (i, spec) = (*index, &info.params[*index]);
+                                let changed = e.vals[i].1 != d.vals[i].1;
+                                let text = match &e.vals[i].1 {
+                                    Val::T(t) => t.clone(),
+                                    _ => String::new(),
+                                };
+                                ui.horizontal_top(|ui| {
+                                    ui.add_space(*depth as f32 * 12.0);
+                                    if name_cell(ui, label, changed, *depth, hint) && editable {
+                                        reset(fx, spec.key, spec.kind);
+                                    }
+                                    let key_at = key_at.filter(|_| *animates);
+                                    ui.add_enabled_ui(editable && *enabled, |ui| curve_editor(ui, ofx_ui, fx, name, curves, &text, key_at, place));
                                 });
                             }
                         }
@@ -904,6 +960,226 @@ fn param(ui: &mut Ui, fx: &mut Fx, key: &str, kind: ParamKind, cur: &Val, key_at
         _ => {}
     }
     false
+}
+
+/// Where an OFX FX window's interacts work: its FX time, the project's frame size, rate and pixel aspect.
+#[derive(Clone, Copy)]
+struct OfxPlace {
+    at: f64,
+    size: (u32, u32),
+    fps: f64,
+    par: f64,
+}
+
+impl OfxPlace {
+    fn target(&self, fx: &Fx) -> ofx::overlay::Target {
+        ofx::overlay::Target { fx: fx.clone(), at: self.at, size: self.size, fps: self.fps, par: if self.par > 0.0 { self.par } else { 1.0 } }
+    }
+}
+
+/// Ask the plug-in host to draw the interact of `param` again when what it would show changed (its FX's values, the
+/// time, the view): `post_param` with a key naming that.
+fn draw_interact(ui: &Ui, st: &mut OfxParamUi, target: &ofx::overlay::Target, param: &str, view: &ofx::overlay::OverlayView) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let key = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?} {} {:?} {param}", target.fx, target.at, view).hash(&mut h);
+        h.finish()
+    };
+    let id = (target.fx.id.clone(), param.to_string());
+    if st.posted.get(&id) != Some(&key) {
+        ofx::overlay::post_param(Some(&crate::repaint(ui.ctx())), target.clone(), param, view.clone(), ofx::overlay::OverlayOp::Draw, key);
+        st.posted.insert(id, key);
+    }
+    key
+}
+
+/// The size an OFX parameter interact is shown at, in points: its size (else its preferred size), at least its minimum,
+/// narrowed to `room` keeping its shape; never taller than 400.
+fn interact_size(s: &ofx::InteractSize, room: f32) -> Vec2 {
+    let base = if s.size[0] > 0.0 && s.size[1] > 0.0 { s.size } else { s.preferred };
+    let (mut w, mut h) = (base[0].max(s.min[0]).max(1.0) as f32, base[1].max(s.min[1]).max(1.0) as f32);
+    // A preferred size left at OFX's 10 x 10 default: its aspect over the room there is.
+    if s.size == [0.0, 0.0] && s.preferred == [10.0, 10.0] && s.aspect > 0.0 {
+        w = room.min(300.0);
+        h = (w / s.aspect as f32).max(s.min[1] as f32);
+    }
+    if w > room && room > 0.0 {
+        (h, w) = (h * room / w, room);
+    }
+    vec2(w.max(s.min[0] as f32).min(room.max(1.0)), h.clamp(s.min[1] as f32, 400.0))
+}
+
+/// An OFX parameter's own interact, drawn by the plug-in at its size: what it drew (through the draw suite, in its
+/// pixels, origin bottom left), with the pen, the keys over it and the keyboard focus going to it.
+fn param_interact(ui: &mut Ui, st: &mut OfxParamUi, fx: &Fx, param: &str, size: &ofx::InteractSize, input: bool, place: OfxPlace) {
+    use ofx::overlay::{OverlayOp, OverlayView, PenPhase};
+    let t = super::theme::get();
+    let room = ui.available_width() - 4.0;
+    let (rect, resp) = ui.allocate_exact_size(interact_size(size, room), if input { Sense::click_and_drag() } else { Sense::hover() });
+    let view = OverlayView {
+        pixel_scale: [1.0, 1.0],
+        viewport: [rect.width() as f64, rect.height() as f64],
+        background: [t.input_bg.r(), t.input_bg.g(), t.input_bg.b()].map(|v| v as f64 / 255.0),
+    };
+    let target = place.target(fx);
+    let key = draw_interact(ui, st, &target, param, &view);
+    #[cfg(test)]
+    st.last.insert((fx.id.clone(), param.to_string()), rect);
+    let p = ui.painter_at(rect);
+    let shown = ofx::overlay::shown_param(&fx.id, param);
+    match shown.as_deref() {
+        Some(s) if s.error.is_none() && !s.drawing.cmds.is_empty() => {
+            let map = |q: [f64; 2]| pos2(rect.min.x + q[0] as f32, rect.max.y - q[1] as f32);
+            super::ofx_overlay::paint(&p, &super::ofx_overlay::translate(&s.drawing.cmds, &map));
+        }
+        _ => {
+            widgets::sunken(&p, rect, t.neutral_well, &t.metal);
+            let why = match shown.as_deref() {
+                Some(Shown { error: Some(e), .. }) => e.clone(),
+                Some(s) if !s.drawing.draw_suite => "It draws with OpenGL, which Milan Pro cannot show".into(),
+                _ => "...".into(),
+            };
+            p.text(rect.center(), Align2::CENTER_CENTER, why, t.font(t.font.ui), t.text_dim);
+        }
+    }
+    if !input {
+        return;
+    }
+    let id = (fx.id.clone(), param.to_string());
+    let post = |op: OverlayOp| ofx::overlay::post_param(Some(&crate::repaint(ui.ctx())), target.clone(), param, view.clone(), op, key);
+    let pen = |phase: PenPhase, at: Pos2| {
+        let (x, y) = ((at.x - rect.min.x) as f64, (rect.max.y - at.y) as f64);
+        ofx::overlay::pen(phase, [x, y], [x, y])
+    };
+    // The keyboard goes to the interact clicked last; a click elsewhere takes it away.
+    let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+    if let Some(q) = pressed {
+        let inside = rect.contains(q);
+        if inside && st.focus.as_ref() != Some(&id) {
+            post(OverlayOp::Focus(true));
+            st.focus = Some(id.clone());
+        } else if !inside && st.focus.as_ref() == Some(&id) {
+            post(OverlayOp::Focus(false));
+            st.focus = None;
+        }
+    }
+    if resp.drag_started() || (resp.clicked() && st.pen.is_none()) {
+        if let Some(at) = resp.interact_pointer_pos() {
+            post(pen(PenPhase::Down, at));
+            st.pen = Some((id.clone(), at));
+        }
+    }
+    if let (Some((who, last)), Some(at)) = (st.pen.clone(), resp.interact_pointer_pos()) {
+        if who == id && resp.dragged() && at != last {
+            post(pen(PenPhase::Motion, at));
+            st.pen = Some((id.clone(), at));
+        }
+    }
+    if resp.drag_stopped() || resp.clicked() {
+        if let Some((who, at)) = st.pen.take() {
+            if who == id {
+                post(pen(PenPhase::Up, resp.interact_pointer_pos().unwrap_or(at)));
+            } else {
+                st.pen = Some((who, at));
+            }
+        }
+    }
+    if st.focus.as_ref() == Some(&id) && resp.hovered() {
+        let keys: Vec<(Key, bool, bool, bool)> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Key { key, pressed, repeat, modifiers, .. } => Some((*key, *pressed, *repeat, modifiers.shift)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (k, down, repeat, shift) in keys {
+            if let Some((sym, text)) = super::ofx_overlay::keysym(k, shift) {
+                post(OverlayOp::Key { down, repeat, sym, text });
+            }
+        }
+    }
+}
+
+use ofx::overlay::Shown;
+
+/// An OFX parametric parameter's curve editor: a button per curve (when it has several) to bring it on top, the
+/// curves in a well over the plug-in's range (the plug-in's own background, when it draws one, behind them), the one
+/// on top edited with the pen. Edits are keyed as a whole at `key_at` (Animate, a parameter that animates).
+#[allow(clippy::too_many_arguments)]
+fn curve_editor(ui: &mut Ui, st: &mut OfxParamUi, fx: &mut Fx, param: &str, c: &ofx::Parametric, text: &str, key_at: Option<f64>, place: OfxPlace) {
+    let dim = c.dim.clamp(1, 64) as usize;
+    let id = (fx.id.clone(), param.to_string());
+    let (mut active, mut drag) = st.curves.get(&id).copied().unwrap_or((0, None));
+    active = active.min(dim - 1);
+    let curves = ofx::parametric::at(text, dim, place.at);
+    let ink = |k: usize| match c.colours.get(k * 3..k * 3 + 3) {
+        Some(&[r, g, b]) => {
+            Color32::from_rgb((r.clamp(0.0, 1.0) * 255.0) as u8, (g.clamp(0.0, 1.0) * 255.0) as u8, (b.clamp(0.0, 1.0) * 255.0) as u8)
+        }
+        _ => super::theme::get().text,
+    };
+    ui.vertical(|ui| {
+        if dim > 1 {
+            ui.horizontal(|ui| {
+                for k in 0..dim {
+                    let name = c.labels.get(k).filter(|l| !l.is_empty()).cloned().unwrap_or_else(|| format!("Curve {}", k + 1));
+                    if super::color_grading::channel_button(ui, &name, k == active).clicked() {
+                        (active, drag) = (k, None);
+                    }
+                }
+            });
+        }
+        // y: the plug-in's range, widened to every point.
+        let (lo, hi) = (c.range[0] as f32, c.range[1] as f32);
+        let (mut y0, mut y1) = (lo, hi);
+        for q in curves.iter().flatten() {
+            (y0, y1) = (y0.min(q[1] as f32), y1.max(q[1] as f32));
+        }
+        let view = super::color_grading::CurveView { x: (lo, hi), y: (y0, y1) };
+        let mut pts: Vec<Vec<(f32, f32)>> = curves.iter().map(|c| c.iter().map(|q| (q[0] as f32, q[1] as f32)).collect()).collect();
+        let inks: Vec<Color32> = (0..dim).map(ink).collect();
+        let w = (ui.available_width() - 4.0).clamp(120.0, 320.0);
+        let size = vec2(w, (w * 0.62).round());
+        let value = |p: &[(f32, f32)], x: f32| {
+            let q: Vec<[f64; 2]> = p.iter().map(|&(x, y)| [x as f64, y as f64]).collect();
+            ofx::proto::curve_value(&q, x as f64) as f32
+        };
+        // The plug-in's background, in curve units.
+        let bg_view = c.background.then(|| ofx::overlay::OverlayView {
+            pixel_scale: [((hi - lo) / size.x) as f64, ((y1 - y0).max(1e-6) / size.y) as f64],
+            viewport: [size.x as f64, size.y as f64],
+            background: [0.0; 3],
+        });
+        let target = place.target(fx);
+        if let Some(v) = &bg_view {
+            draw_interact(ui, st, &target, param, v);
+        }
+        let shown = bg_view.as_ref().and_then(|_| ofx::overlay::shown_param(&fx.id, param));
+        let mut back = |p: &Painter, r: Rect| {
+            if let Some(s) = shown.as_deref().filter(|s| s.error.is_none()) {
+                let map = |q: [f64; 2]| {
+                    pos2(
+                        r.min.x + (q[0] as f32 - lo) / (hi - lo).max(1e-6) * r.width(),
+                        r.max.y - (q[1] as f32 - y0) / (y1 - y0).max(1e-6) * r.height(),
+                    )
+                };
+                super::ofx_overlay::paint(p, &super::ofx_overlay::translate(&s.drawing.cmds, &map));
+            }
+        };
+        let (_resp, edited) = super::color_grading::curve_well(ui, size, &mut pts, active, &mut drag, &inks, view, &value, &mut back);
+        #[cfg(test)]
+        st.last.insert((fx.id.clone(), param.to_string()), _resp.rect);
+        // Room for the well's sunken edge before the next row.
+        ui.add_space(4.0);
+        if edited {
+            let new: ofx::proto::Curves = pts.iter().map(|c| c.iter().map(|&(x, y)| [x as f64, y as f64]).collect()).collect();
+            ofx::set_curves(fx, param, new, key_at, place.fps);
+        }
+    });
+    st.curves.insert(id, (active, drag));
 }
 
 #[cfg(test)]

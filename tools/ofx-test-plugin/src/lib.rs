@@ -7,7 +7,9 @@
 //! (temporal: its Source one frame earlier), 8 "Test Average" (temporal: the mean of its Source at t-2..t+2, which it
 //! asks for in its frames needed action), 9 "Test Gain Ahead" (its gain read five frames later with
 //! paramGetValueAtTime), 10 "Test Crosshair" (an overlay drawn with the OFX 1.5 draw suite: a crosshair at its Center
-//! parameter, dragged with the pen).
+//! parameter, dragged with the pen), 11 "Test Curves" (a parametric parameter of three curves, R, G and B, applied to
+//! the picture and drawn over a background of its own, and a Level parameter with its own interact: a bar dragged with
+//! the pen, nudged with the arrow keys, which crashes on purpose on the X key).
 #![allow(non_upper_case_globals, clippy::missing_safety_doc)]
 #[path = "../../../crates/milan-plugin-host/src/ofx.rs"]
 mod ofx;
@@ -22,6 +24,8 @@ static EFFECT: AtomicPtr<OfxImageEffectSuiteV1> = AtomicPtr::new(std::ptr::null_
 static PARAMS: AtomicPtr<OfxParameterSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
 static THREADS: AtomicPtr<OfxMultiThreadSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
 static DRAW: AtomicPtr<OfxDrawSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
+static INTERACT: AtomicPtr<OfxInteractSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
+static PARAMETRIC: AtomicPtr<OfxParametricParameterSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
 
 unsafe fn props() -> &'static OfxPropertySuiteV1 {
     unsafe { &*PROPS.load(Ordering::Acquire) }
@@ -46,13 +50,15 @@ unsafe fn load() -> OfxStatus {
     PARAMS.store(fetch(kOfxParameterSuite) as _, Ordering::Release);
     THREADS.store(fetch(kOfxMultiThreadSuite) as _, Ordering::Release);
     DRAW.store(fetch(kOfxDrawSuite) as _, Ordering::Release);
+    INTERACT.store(fetch(kOfxInteractSuite) as _, Ordering::Release);
+    PARAMETRIC.store(fetch(kOfxParametricParameterSuite) as _, Ordering::Release);
     if PROPS.load(Ordering::Acquire).is_null() || EFFECT.load(Ordering::Acquire).is_null() || PARAMS.load(Ordering::Acquire).is_null() {
         return kOfxStatErrMissingHostFeature;
     }
     kOfxStatOK
 }
 
-const LABELS: [&CStr; 11] = [
+const LABELS: [&CStr; 12] = [
     c"Test Invert",
     c"Test Gain",
     c"Test Crash",
@@ -64,6 +70,7 @@ const LABELS: [&CStr; 11] = [
     c"Test Average",
     c"Test Gain Ahead",
     c"Test Crosshair",
+    c"Test Curves",
 ];
 const DISSOLVE: usize = 4;
 const SOLID: usize = 5;
@@ -72,6 +79,7 @@ const PREVIOUS: usize = 7;
 const AVERAGE: usize = 8;
 const GAIN_AHEAD: usize = 9;
 const CROSSHAIR: usize = 10;
+const CURVES: usize = 11;
 
 unsafe fn params() -> &'static OfxParameterSuiteV1 {
     unsafe { &*PARAMS.load(Ordering::Acquire) }
@@ -135,6 +143,9 @@ unsafe fn create_instance(which: usize, fx: OfxImageEffectHandle) -> OfxStatus {
 }
 
 unsafe fn instance_changed(which: usize, fx: OfxImageEffectHandle, args: OfxPropertySetHandle) -> OfxStatus {
+    if which == CURVES {
+        return unsafe { curves_changed(fx, args) };
+    }
     if which != PARAMS_FX {
         return kOfxStatReplyDefault;
     }
@@ -283,6 +294,295 @@ unsafe extern "C" fn overlay_main(action: *const c_char, _h: *const c_void, args
     }
 }
 
+// ---- "Test Curves": a parametric parameter and a parameter interact
+
+unsafe fn parametric() -> &'static OfxParametricParameterSuiteV1 {
+    unsafe { &*PARAMETRIC.load(Ordering::Acquire) }
+}
+
+/// The curves' defaults: R straight, G lifted in the middle, B inverted.
+const DEFAULT_CURVES: [&[(f64, f64)]; 3] = [&[(0.0, 0.0), (1.0, 1.0)], &[(0.0, 0.0), (0.5, 0.7), (1.0, 1.0)], &[(0.0, 1.0), (1.0, 0.0)]];
+
+unsafe fn curves_params(fx: OfxImageEffectHandle) {
+    unsafe {
+        let p = define(fx, kOfxParamTypeParametric, c"curve", c"Curves", false);
+        (props().propSetInt)(p, kOfxParamPropParametricDimension.as_ptr(), 0, 3);
+        for (i, l) in [c"Red", c"Green", c"Blue"].into_iter().enumerate() {
+            (props().propSetString)(p, kOfxParamPropDimensionLabel.as_ptr(), i as c_int, l.as_ptr());
+        }
+        let colours = [1.0, 0.3, 0.3, 0.3, 0.9, 0.3, 0.35, 0.55, 1.0];
+        (props().propSetDoubleN)(p, kOfxParamPropParametricUIColour.as_ptr(), 9, colours.as_ptr());
+        (props().propSetDoubleN)(p, kOfxParamPropParametricRange.as_ptr(), 2, [0.0, 1.0].as_ptr());
+        (props().propSetPointer)(p, kOfxParamPropParametricInteractBackground.as_ptr(), 0, curve_background as *mut c_void);
+        (props().propSetString)(p, kOfxParamPropHint.as_ptr(), 0, c"Output per input, for each colour".as_ptr());
+        // The defaults go in through the parametric suite on the descriptor, as OFX plug-ins set them.
+        let (h, _) = param(fx, c"curve");
+        for (k, pts) in DEFAULT_CURVES.iter().enumerate() {
+            for &(x, y) in pts.iter() {
+                (parametric().parametricParamAddControlPoint)(h, k as c_int, 0.0, x, y, 0);
+            }
+        }
+        let p = define(fx, kOfxParamTypeDouble, c"level", c"Level", false);
+        (props().propSetDouble)(p, kOfxParamPropDefault.as_ptr(), 0, 1.0);
+        (props().propSetDouble)(p, kOfxParamPropMin.as_ptr(), 0, 0.0);
+        (props().propSetDouble)(p, kOfxParamPropMax.as_ptr(), 0, 1.0);
+        (props().propSetPointer)(p, kOfxParamPropInteractV1.as_ptr(), 0, level_interact as *mut c_void);
+        (props().propSetIntN)(p, kOfxParamPropInteractPreferedSize.as_ptr(), 2, [240, 40].as_ptr());
+        (props().propSetIntN)(p, kOfxParamPropInteractMinimumSize.as_ptr(), 2, [80, 20].as_ptr());
+        (props().propSetDouble)(p, kOfxParamPropInteractSizeAspect.as_ptr(), 0, 6.0);
+        define(fx, kOfxParamTypePushButton, c"reset", c"Reset Curves", false);
+        define(fx, kOfxParamTypePushButton, c"lift", c"Lift Red", false);
+    }
+}
+
+/// Reset Curves: every curve back to its default (each way of removing points used once); Lift Red: red's first
+/// point to 0.25.
+unsafe fn curves_changed(fx: OfxImageEffectHandle, args: OfxPropertySetHandle) -> OfxStatus {
+    unsafe {
+        let mut name = std::ptr::null_mut();
+        (props().propGetString)(args, kOfxPropName.as_ptr(), 0, &mut name);
+        if name.is_null() {
+            return kOfxStatReplyDefault;
+        }
+        let (h, _) = param(fx, c"curve");
+        let s = parametric();
+        match CStr::from_ptr(name).to_bytes() {
+            b"reset" => {
+                (s.parametricParamDeleteAllControlPoints)(h, 0);
+                for k in 1..3 {
+                    let mut n = 0;
+                    (s.parametricParamGetNControlPoints)(h, k, 0.0, &mut n);
+                    for i in (0..n).rev() {
+                        (s.parametricParamDeleteControlPoint)(h, k, i);
+                    }
+                }
+                for (k, pts) in DEFAULT_CURVES.iter().enumerate() {
+                    for &(x, y) in pts.iter() {
+                        (s.parametricParamAddControlPoint)(h, k as c_int, 0.0, x, y, 0);
+                    }
+                }
+            }
+            b"lift" => {
+                let (mut x, mut y) = (0.0, 0.0);
+                (s.parametricParamGetNthControlPoint)(h, 0, 0.0, 0, &mut x, &mut y);
+                (s.parametricParamSetNthControlPoint)(h, 0, 0.0, 0, x, 0.25, 0);
+            }
+            _ => return kOfxStatReplyDefault,
+        }
+    }
+    kOfxStatOK
+}
+
+/// Each colour through its curve at `t` (looked up in a table of 1025 samples), times Level.
+unsafe fn curves_render(fx: OfxImageEffectHandle, t: f64) -> OfxStatus {
+    unsafe {
+        let (h, _) = param(fx, c"curve");
+        let mut level = 1.0f64;
+        (params().paramGetValueAtTime)(param(fx, c"level").0, t, &mut level as *mut f64);
+        let lut: Vec<Vec<f64>> = (0..3)
+            .map(|k| {
+                (0..=1024)
+                    .map(|i| {
+                        let mut v = 0.0;
+                        (parametric().parametricParamGetValue)(h, k, t, i as f64 / 1024.0, &mut v);
+                        v
+                    })
+                    .collect()
+            })
+            .collect();
+        let look = |k: usize, x: f64| {
+            let f = x.clamp(0.0, 1.0) * 1024.0;
+            let i = (f as usize).min(1023);
+            let w = f - i as f64;
+            lut[k][i] * (1.0 - w) + lut[k][i + 1] * w
+        };
+        let (Some(src), Some(dst)) = (image(fx, kOfxImageEffectSimpleSourceClipName, t), image(fx, kOfxImageEffectOutputClipName, t)) else {
+            return kOfxStatFailed;
+        };
+        let ok = src.w == dst.w && src.h == dst.h && src.float == dst.float;
+        if ok {
+            for y in 0..src.h {
+                for x in 0..src.w {
+                    let at = |i: &Img| (i.data as isize + y as isize * i.row) as usize;
+                    if src.float {
+                        let (sp, dp) = ((at(&src) as *const f32).add(x * 4), (at(&dst) as *mut f32).add(x * 4));
+                        let a = *sp.add(3) as f64;
+                        for c in 0..3 {
+                            let v = if a > 0.0 { look(c, *sp.add(c) as f64 / a).clamp(0.0, 1.0) * a * level } else { 0.0 };
+                            *dp.add(c) = v as f32;
+                        }
+                        *dp.add(3) = a as f32;
+                    } else {
+                        let (sp, dp) = ((at(&src) as *const u8).add(x * 4), (at(&dst) as *mut u8).add(x * 4));
+                        let a = *sp.add(3) as f64;
+                        for c in 0..3 {
+                            let v = if a > 0.0 { look(c, *sp.add(c) as f64 / a).clamp(0.0, 1.0) * a * level } else { 0.0 };
+                            *dp.add(c) = v.round().min(a) as u8;
+                        }
+                        *dp.add(3) = a as u8;
+                    }
+                }
+            }
+        }
+        (effect().clipReleaseImage)(src.handle);
+        (effect().clipReleaseImage)(dst.handle);
+        if ok { kOfxStatOK } else { kOfxStatErrFormat }
+    }
+}
+
+/// An interact's own properties (its viewport size).
+unsafe fn interact_props(h: *const c_void) -> OfxPropertySetHandle {
+    unsafe {
+        let mut p = std::ptr::null_mut();
+        let s = INTERACT.load(Ordering::Acquire);
+        if !s.is_null() {
+            ((*s).interactGetPropertySet)(h as *mut c_void, &mut p);
+        }
+        p
+    }
+}
+
+/// The effect an interact belongs to, and its draw context (null outside a draw).
+unsafe fn interact_args(args: OfxPropertySetHandle) -> (OfxImageEffectHandle, OfxDrawContextHandle) {
+    unsafe {
+        let (mut fx, mut ctx) = (std::ptr::null_mut(), std::ptr::null_mut());
+        (props().propGetPointer)(args, kOfxPropEffectInstance.as_ptr(), 0, &mut fx);
+        (props().propGetPointer)(args, kOfxInteractPropDrawContext.as_ptr(), 0, &mut ctx);
+        (fx as OfxImageEffectHandle, ctx)
+    }
+}
+
+/// Level's interact: a drag on it is under way; it has the keyboard.
+static LEVEL_DRAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LEVEL_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Level's own control: a bar filled to its value across the interact, its value as text; the pen sets it from its x,
+/// the arrow keys nudge it by a tenth, the X key crashes (the host's crash containment test).
+unsafe extern "C" fn level_interact(action: *const c_char, h: *const c_void, args: OfxPropertySetHandle, _o: OfxPropertySetHandle) -> OfxStatus {
+    unsafe {
+        let a = CStr::from_ptr(action);
+        if a == kOfxActionDescribe || a == kOfxActionCreateInstance || a == kOfxActionDestroyInstance {
+            return kOfxStatOK;
+        }
+        let (fx, ctx) = interact_args(args);
+        let mut size = [0 as c_int; 2];
+        (props().propGetIntN)(interact_props(h), kOfxInteractPropViewportSize.as_ptr(), 2, size.as_mut_ptr());
+        let (w, hh) = (size[0].max(1) as f64, size[1].max(1) as f64);
+        let level_h = param(fx, c"level").0;
+        let level = get_d(fx, c"level");
+        let set = |v: f64| (params().paramSetValue)(level_h, v.clamp(0.0, 1.0));
+        if a == kOfxInteractActionDraw {
+            let draw = DRAW.load(Ordering::Acquire);
+            if draw.is_null() || ctx.is_null() {
+                return kOfxStatReplyDefault;
+            }
+            let d = &*draw;
+            let colour = |c: &OfxRGBAColourF| (d.setColour)(ctx, c);
+            colour(&OfxRGBAColourF { r: 0.15, g: 0.15, b: 0.18, a: 1.0 });
+            (d.draw)(ctx, kOfxDrawPrimitiveRectangle, [OfxPointD { x: 0.0, y: 0.0 }, OfxPointD { x: w, y: hh }].as_ptr(), 2);
+            colour(&OfxRGBAColourF { r: 0.95, g: 0.6, b: 0.15, a: 1.0 });
+            let fill = 2.0 + (w - 4.0) * level;
+            (d.draw)(ctx, kOfxDrawPrimitiveRectangle, [OfxPointD { x: 2.0, y: 2.0 }, OfxPointD { x: fill, y: hh - 2.0 }].as_ptr(), 2);
+            let mut c = OfxRGBAColourF::default();
+            (d.getColour)(ctx, kOfxStandardColourOverlayText, &mut c);
+            colour(&c);
+            let text = std::ffi::CString::new(format!("Level {:.0}%", level * 100.0)).unwrap_or_default();
+            (d.drawText)(ctx, text.as_ptr(), &OfxPointD { x: w / 2.0, y: hh / 2.0 }, kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV);
+            if LEVEL_FOCUS.load(Ordering::Relaxed) {
+                (d.setLineStipple)(ctx, kOfxDrawLineStipplePatternDot);
+                let edge = [
+                    OfxPointD { x: 1.0, y: 1.0 },
+                    OfxPointD { x: w - 1.0, y: 1.0 },
+                    OfxPointD { x: w - 1.0, y: hh - 1.0 },
+                    OfxPointD { x: 1.0, y: hh - 1.0 },
+                ];
+                (d.draw)(ctx, kOfxDrawPrimitiveLineLoop, edge.as_ptr(), 4);
+            }
+            return kOfxStatOK;
+        }
+        if a == kOfxInteractActionGainFocus || a == kOfxInteractActionLoseFocus {
+            LEVEL_FOCUS.store(a == kOfxInteractActionGainFocus, Ordering::Relaxed);
+            return kOfxStatOK;
+        }
+        if a == kOfxInteractActionKeyDown || a == kOfxInteractActionKeyRepeat {
+            let mut sym = 0;
+            (props().propGetInt)(args, kOfxPropKeySym.as_ptr(), 0, &mut sym);
+            return match sym {
+                0x58 | 0x78 => {
+                    std::ptr::null_mut::<u32>().write_volatile(1);
+                    kOfxStatOK
+                }
+                0xff51 => {
+                    set(level - 0.1);
+                    kOfxStatOK
+                }
+                0xff53 => {
+                    set(level + 0.1);
+                    kOfxStatOK
+                }
+                _ => kOfxStatReplyDefault,
+            };
+        }
+        let mut pen = [0.0f64; 2];
+        (props().propGetDoubleN)(args, kOfxInteractPropPenPosition.as_ptr(), 2, pen.as_mut_ptr());
+        let to = (pen[0] - 2.0) / (w - 4.0).max(1.0);
+        if a == kOfxInteractActionPenDown {
+            LEVEL_DRAG.store(true, Ordering::Relaxed);
+            set(to);
+            return kOfxStatOK;
+        }
+        if (a == kOfxInteractActionPenMotion || a == kOfxInteractActionPenUp) && LEVEL_DRAG.load(Ordering::Relaxed) {
+            set(to);
+            if a == kOfxInteractActionPenUp {
+                LEVEL_DRAG.store(false, Ordering::Relaxed);
+            }
+            return kOfxStatOK;
+        }
+        kOfxStatReplyDefault
+    }
+}
+
+/// The curves' background, in curve units: the half below the diagonal shaded, a dashed diagonal (no change) and a small
+/// square on each of red's points.
+unsafe extern "C" fn curve_background(action: *const c_char, _h: *const c_void, args: OfxPropertySetHandle, _o: OfxPropertySetHandle) -> OfxStatus {
+    unsafe {
+        let a = CStr::from_ptr(action);
+        if a == kOfxActionDescribe || a == kOfxActionCreateInstance || a == kOfxActionDestroyInstance {
+            return kOfxStatOK;
+        }
+        if a != kOfxInteractActionDraw {
+            return kOfxStatReplyDefault;
+        }
+        let (fx, ctx) = interact_args(args);
+        let draw = DRAW.load(Ordering::Acquire);
+        if draw.is_null() || ctx.is_null() {
+            return kOfxStatReplyDefault;
+        }
+        let d = &*draw;
+        let (mut t, mut px) = (0.0, [0.01f64; 2]);
+        (props().propGetDouble)(args, kOfxPropTime.as_ptr(), 0, &mut t);
+        (props().propGetDoubleN)(args, kOfxInteractPropPixelScale.as_ptr(), 2, px.as_mut_ptr());
+        (d.setColour)(ctx, &OfxRGBAColourF { r: 0.55, g: 0.6, b: 0.7, a: 0.18 });
+        let below = [OfxPointD { x: 0.0, y: 0.0 }, OfxPointD { x: 1.0, y: 0.0 }, OfxPointD { x: 1.0, y: 1.0 }];
+        (d.draw)(ctx, kOfxDrawPrimitivePolygon, below.as_ptr(), 3);
+        (d.setColour)(ctx, &OfxRGBAColourF { r: 0.6, g: 0.6, b: 0.6, a: 0.8 });
+        (d.setLineStipple)(ctx, kOfxDrawLineStipplePatternDash);
+        (d.draw)(ctx, kOfxDrawPrimitiveLines, [OfxPointD { x: 0.0, y: 0.0 }, OfxPointD { x: 1.0, y: 1.0 }].as_ptr(), 2);
+        (d.setLineStipple)(ctx, kOfxDrawLineStipplePatternSolid);
+        (d.setColour)(ctx, &OfxRGBAColourF { r: 1.0, g: 0.3, b: 0.3, a: 0.6 });
+        let (h, _) = param(fx, c"curve");
+        let mut n = 0;
+        (parametric().parametricParamGetNControlPoints)(h, 0, t, &mut n);
+        for i in 0..n {
+            let (mut x, mut y) = (0.0, 0.0);
+            (parametric().parametricParamGetNthControlPoint)(h, 0, t, i, &mut x, &mut y);
+            let r = [OfxPointD { x: x - 5.0 * px[0], y: y - 5.0 * px[1] }, OfxPointD { x: x + 5.0 * px[0], y: y + 5.0 * px[1] }];
+            (d.draw)(ctx, kOfxDrawPrimitiveRectangle, r.as_ptr(), 2);
+        }
+        kOfxStatOK
+    }
+}
+
 unsafe fn describe_in_context(which: usize, fx: OfxImageEffectHandle) -> OfxStatus {
     unsafe {
         let clips: &[&CStr] = match which {
@@ -302,6 +602,9 @@ unsafe fn describe_in_context(which: usize, fx: OfxImageEffectHandle) -> OfxStat
             let p = define(fx, kOfxParamTypeDouble, c"gain", c"Gain", false);
             (props().propSetDouble)(p, kOfxParamPropDefault.as_ptr(), 0, 1.0);
             (props().propSetDouble)(p, kOfxParamPropDisplayMax.as_ptr(), 0, 4.0);
+        }
+        if which == CURVES {
+            curves_params(fx);
         }
         if which == CROSSHAIR {
             let p = define(fx, kOfxParamTypeDouble2D, c"center", c"Center", false);
@@ -374,7 +677,9 @@ struct Img {
 unsafe fn image(fx: OfxImageEffectHandle, name: &CStr, t: f64) -> Option<Img> {
     unsafe {
         let (mut clip, mut img) = (std::ptr::null_mut(), std::ptr::null_mut());
-        if (effect().clipGetHandle)(fx, name.as_ptr(), &mut clip, std::ptr::null_mut()) != kOfxStatOK || (effect().clipGetImage)(clip, t, std::ptr::null(), &mut img) != kOfxStatOK {
+        if (effect().clipGetHandle)(fx, name.as_ptr(), &mut clip, std::ptr::null_mut()) != kOfxStatOK
+            || (effect().clipGetImage)(clip, t, std::ptr::null(), &mut img) != kOfxStatOK
+        {
             return None;
         }
         let (mut data, mut row, mut b, mut depth) = (std::ptr::null_mut(), 0, [0 as c_int; 4], std::ptr::null_mut::<c_char>());
@@ -448,6 +753,9 @@ unsafe fn render(which: usize, fx: OfxImageEffectHandle, args: OfxPropertySetHan
         if which == SOLID {
             return solid(fx, t);
         }
+        if which == CURVES {
+            return curves_render(fx, t);
+        }
         if which == PREVIOUS || which == CROSSHAIR {
             return mean(fx, t, if which == PREVIOUS { &[-1.0] } else { &[0.0] });
         }
@@ -461,7 +769,14 @@ unsafe fn render(which: usize, fx: OfxImageEffectHandle, args: OfxPropertySetHan
             if get_i(fx, c"mode") == 2 {
                 let fetch = (*HOST.load(Ordering::Acquire)).fetchSuite;
                 let messages = fetch((*HOST.load(Ordering::Acquire)).host, kOfxMessageSuite.as_ptr(), 1) as *const OfxMessageSuiteV1;
-                ((*messages).message)(fx, kOfxMessageError.as_ptr(), c"renderer".as_ptr(), c"%s (%d)".as_ptr(), c"No Vulkan physical device is available.".as_ptr(), 7 as c_int);
+                ((*messages).message)(
+                    fx,
+                    kOfxMessageError.as_ptr(),
+                    c"renderer".as_ptr(),
+                    c"%s (%d)".as_ptr(),
+                    c"No Vulkan physical device is available.".as_ptr(),
+                    7 as c_int,
+                );
                 return kOfxStatFailed;
             }
         }
@@ -471,15 +786,19 @@ unsafe fn render(which: usize, fx: OfxImageEffectHandle, args: OfxPropertySetHan
             (params().paramGetValueAtTime)(param(fx, c"gain").0, t + 5.0, &mut v as *mut f64);
             gain = Some(v);
         }
-        let gain = gain.or_else(|| (which == 1).then(|| {
-            let (mut set, mut p, mut v) = (std::ptr::null_mut(), std::ptr::null_mut(), 1.0f64);
-            (effect().getParamSet)(fx, &mut set);
-            let ps = &*PARAMS.load(Ordering::Acquire);
-            (ps.paramGetHandle)(set, c"gain".as_ptr(), &mut p, std::ptr::null_mut());
-            (ps.paramGetValueAtTime)(p, t, &mut v as *mut f64);
-            v
-        }));
-        let (Some(src), Some(dst)) = (image(fx, kOfxImageEffectSimpleSourceClipName, t), image(fx, kOfxImageEffectOutputClipName, t)) else { return kOfxStatFailed };
+        let gain = gain.or_else(|| {
+            (which == 1).then(|| {
+                let (mut set, mut p, mut v) = (std::ptr::null_mut(), std::ptr::null_mut(), 1.0f64);
+                (effect().getParamSet)(fx, &mut set);
+                let ps = &*PARAMS.load(Ordering::Acquire);
+                (ps.paramGetHandle)(set, c"gain".as_ptr(), &mut p, std::ptr::null_mut());
+                (ps.paramGetValueAtTime)(p, t, &mut v as *mut f64);
+                v
+            })
+        });
+        let (Some(src), Some(dst)) = (image(fx, kOfxImageEffectSimpleSourceClipName, t), image(fx, kOfxImageEffectOutputClipName, t)) else {
+            return kOfxStatFailed;
+        };
         let ok = src.w == dst.w && src.h == dst.h && src.float == dst.float;
         if ok {
             let job = Job { src: &src, dst: &dst, gain };
@@ -544,7 +863,8 @@ unsafe fn dissolve(fx: OfxImageEffectHandle, t: f64) -> OfxStatus {
         if get_i(fx, c"swap") != 0 {
             p = 1.0 - p;
         }
-        let imgs = [kOfxImageEffectTransitionSourceFromClipName, kOfxImageEffectTransitionSourceToClipName, kOfxImageEffectOutputClipName].map(|n| image(fx, n, t));
+        let imgs = [kOfxImageEffectTransitionSourceFromClipName, kOfxImageEffectTransitionSourceToClipName, kOfxImageEffectOutputClipName]
+            .map(|n| image(fx, n, t));
         let ok = if let [Some(a), Some(b), Some(d)] = &imgs {
             let n = d.w * 4;
             for y in 0..d.h {
@@ -576,7 +896,14 @@ unsafe fn dissolve(fx: OfxImageEffectHandle, t: f64) -> OfxStatus {
 unsafe fn solid(fx: OfxImageEffectHandle, t: f64) -> OfxStatus {
     unsafe {
         let mut c = [0.0f64; 4];
-        (params().paramGetValueAtTime)(param(fx, c"color").0, t, &mut c[0] as *mut f64, &mut c[1] as *mut f64, &mut c[2] as *mut f64, &mut c[3] as *mut f64);
+        (params().paramGetValueAtTime)(
+            param(fx, c"color").0,
+            t,
+            &mut c[0] as *mut f64,
+            &mut c[1] as *mut f64,
+            &mut c[2] as *mut f64,
+            &mut c[3] as *mut f64,
+        );
         let Some(d) = image(fx, kOfxImageEffectOutputClipName, t) else { return kOfxStatFailed };
         let px = [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]].map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16);
         for y in 0..d.h {
@@ -634,15 +961,24 @@ entries!(
     entry7 = 7,
     entry8 = 8,
     entry9 = 9,
-    entry10 = 10
+    entry10 = 10,
+    entry11 = 11
 );
 
-struct Plugins([OfxPlugin; 11]);
+struct Plugins([OfxPlugin; 12]);
 // SAFETY: read-only after construction; the pointers are to static strings.
 unsafe impl Sync for Plugins {}
 
 const fn plugin(id: &'static CStr, entry: OfxPluginEntryPoint) -> OfxPlugin {
-    OfxPlugin { pluginApi: kOfxImageEffectPluginApi.as_ptr(), apiVersion: 1, pluginIdentifier: id.as_ptr(), pluginVersionMajor: 1, pluginVersionMinor: 0, setHost: Some(set_host), mainEntry: Some(entry) }
+    OfxPlugin {
+        pluginApi: kOfxImageEffectPluginApi.as_ptr(),
+        apiVersion: 1,
+        pluginIdentifier: id.as_ptr(),
+        pluginVersionMajor: 1,
+        pluginVersionMinor: 0,
+        setHost: Some(set_host),
+        mainEntry: Some(entry),
+    }
 }
 
 static PLUGINS: Plugins = Plugins([
@@ -657,6 +993,7 @@ static PLUGINS: Plugins = Plugins([
     plugin(c"com.meridiannle.test.average", entry8),
     plugin(c"com.meridiannle.test.gain_ahead", entry9),
     plugin(c"com.meridiannle.test.crosshair", entry10),
+    plugin(c"com.meridiannle.test.curves", entry11),
 ]);
 
 #[unsafe(no_mangle)]

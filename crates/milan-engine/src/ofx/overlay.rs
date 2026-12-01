@@ -4,6 +4,9 @@
 //! on a thread of their own, in order (the preview never waits for a plug-in): `post` queues one, `shown` gives the
 //! last drawing. What the plug-in sets while handling a pen or key event comes back through `take_edits` as the user's
 //! edit, one gesture (pen down to pen up) one undo step, keyed at the frame's time when the parameter animates.
+//!
+//! A parameter's own interact (`kOfxParamPropInteractV1`, or a parametric parameter's background) goes the same way,
+//! drawn in the FX window: `post_param` and `shown_param`, by the FX and the parameter's name.
 use super::*;
 use std::collections::VecDeque;
 use std::sync::Condvar;
@@ -30,6 +33,8 @@ pub struct Shown {
 
 struct Job {
     target: Target,
+    /// The parameter whose interact this is; "" for the overlay.
+    param: String,
     view: OverlayView,
     op: OverlayOp,
     key: u64,
@@ -39,7 +44,8 @@ struct Job {
 #[derive(Default)]
 struct Queue {
     jobs: VecDeque<Job>,
-    shown: HashMap<String, Arc<Shown>>,
+    /// By (FX id, parameter: "" for the overlay).
+    shown: HashMap<(String, String), Arc<Shown>>,
     running: bool,
     started: bool,
     wake: Option<crate::Repaint>,
@@ -52,6 +58,11 @@ static GESTURE: AtomicU64 = AtomicU64::new(0);
 /// Queue `op` for the overlay of `target.fx`, drawn in `view`; `key` names what the drawing will show (the preview
 /// asks again when it changes). A draw replaces a draw of the same instance still waiting.
 pub fn post(wake: Option<&crate::Repaint>, target: Target, view: OverlayView, op: OverlayOp, key: u64) {
+    post_param(wake, target, "", view, op, key);
+}
+
+/// `post` for the interact of parameter `param` of `target.fx` ("" its overlay).
+pub fn post_param(wake: Option<&crate::Repaint>, target: Target, param: &str, view: OverlayView, op: OverlayOp, key: u64) {
     let gesture = match op {
         OverlayOp::Pen { phase: PenPhase::Down, .. } => GESTURE.fetch_add(1, Ordering::Relaxed) + 1,
         _ => GESTURE.load(Ordering::Relaxed),
@@ -59,9 +70,9 @@ pub fn post(wake: Option<&crate::Repaint>, target: Target, view: OverlayView, op
     let (m, cv) = &*QUEUE;
     let mut q = lock(m);
     if op == OverlayOp::Draw {
-        q.jobs.retain(|j| !(j.op == OverlayOp::Draw && j.target.fx.id == target.fx.id));
+        q.jobs.retain(|j| !(j.op == OverlayOp::Draw && j.target.fx.id == target.fx.id && j.param == param));
     }
-    q.jobs.push_back(Job { target, view, op, key, gesture });
+    q.jobs.push_back(Job { target, param: param.to_string(), view, op, key, gesture });
     if let Some(w) = wake {
         q.wake = Some(w.clone());
     }
@@ -73,12 +84,17 @@ pub fn post(wake: Option<&crate::Repaint>, target: Target, view: OverlayView, op
 
 /// The last drawing of instance `fx_id`'s overlay.
 pub fn shown(fx_id: &str) -> Option<Arc<Shown>> {
-    lock(&QUEUE.0).shown.get(fx_id).cloned()
+    shown_param(fx_id, "")
 }
 
-/// Forget instance `fx_id`'s drawing (its FX went away, or the preview no longer shows it).
+/// The last drawing of the interact of parameter `param` of instance `fx_id` ("" its overlay).
+pub fn shown_param(fx_id: &str, param: &str) -> Option<Arc<Shown>> {
+    lock(&QUEUE.0).shown.get(&(fx_id.to_string(), param.to_string())).cloned()
+}
+
+/// Forget instance `fx_id`'s overlay drawing (its FX went away, or the preview no longer shows it).
 pub fn forget(fx_id: &str) {
-    lock(&QUEUE.0).shown.remove(fx_id);
+    lock(&QUEUE.0).shown.remove(&(fx_id.to_string(), String::new()));
 }
 
 /// A request is waiting or running (the screenshot harness waits for it).
@@ -115,7 +131,7 @@ fn worker() {
                 q = cv.wait(q).unwrap_or_else(|p| p.into_inner());
             }
         };
-        let id = job.target.fx.id.clone();
+        let id = (job.target.fx.id.clone(), job.param.clone());
         let shown = match run(&job) {
             Ok(drawing) => Shown { drawing, key: job.key, error: None },
             Err(why) => Shown { key: job.key, error: Some(why), ..Default::default() },
@@ -137,7 +153,15 @@ fn worker() {
 /// One request in the plug-in's host. A crash or hang bypasses the plug-in, as a frame's would.
 fn run(job: &Job) -> Result<Drawing, String> {
     let t = &job.target;
-    let p = find(&t.fx.plugin).filter(|p| p.desc.overlay > 0).ok_or("the plug-in has no overlay")?;
+    let p = find(&t.fx.plugin).ok_or("the plug-in does not run")?;
+    let has = if job.param.is_empty() {
+        p.desc.overlay > 0
+    } else {
+        p.desc.params.iter().any(|d| d.name == job.param && (d.interact.is_some() || d.parametric.as_ref().is_some_and(|c| c.background)))
+    };
+    if !has {
+        return Err(if job.param.is_empty() { "the plug-in has no overlay".into() } else { format!("\"{}\" has no interact", job.param) });
+    }
     if let Some(why) = failure(&t.fx.plugin) {
         return Err(why);
     }
@@ -146,7 +170,11 @@ fn run(job: &Job) -> Result<Drawing, String> {
     add_curves(&mut e, &t.fx);
     let r = request(&p, &e, [t.size.0.max(1) as usize, t.size.1.max(1) as usize]);
     let instance = r.instance.clone();
-    let req = Req::Overlay(r, job.view.clone(), job.op.clone());
+    let req = if job.param.is_empty() {
+        Req::Overlay(r, job.view.clone(), job.op.clone())
+    } else {
+        Req::ParamInteract(r, job.param.clone(), job.view.clone(), job.op.clone())
+    };
     match with_host(&p.binary, |conn| conn.request(&req, Some(client::render_timeout()))) {
         Ok(mut o) => {
             let drawing = o.overlay.take().unwrap_or_default();
@@ -213,6 +241,11 @@ pub fn apply_edits_keyed(fx: &mut Fx, edits: &[(String, PVal)], (at, fps): (f64,
             ("String" | "Custom", PVal::S(s)) if fx.text.get(name) != Some(s) => {
                 fx.text.insert(name.clone(), s.clone());
                 changed = true;
+            }
+            // Curves: a whole-curve key at `at` when they are keyed.
+            ("Parametric", PVal::S(s)) => {
+                let keyed = fx.text.get(name).is_some_and(|t| parametric::is_keyed(t));
+                changed |= set_curves(fx, name, proto::parse_curves(s, curve_dim(d)), keyed.then_some(at), fps);
             }
             _ => {}
         }

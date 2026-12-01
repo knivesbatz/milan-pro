@@ -6,11 +6,13 @@
 //!
 //! Instances are stored as `ofx:<identifier>@<major version>` with the OFX parameter names as keys: a Double is one key,
 //! an RGB/RGBA colour the usual `key.r`..`key.a`, a 2D/3D value `key.x`, `key.y`, `key.z`, a string in `Fx.text`.
+//! A parametric (curve) parameter is a text too (`parametric`: its curves, or its whole-curve keys).
 //! Every parameter that has a value is stored, hidden ones too: what the FX window shows (hidden, greyed, labels, choice
 //! options, groups) follows the plug-in at run time (`layout`). Values a plug-in sets itself come back with each
 //! reply (`take_edits`) and are written to the project by the app.
 pub mod client;
 pub mod overlay;
+pub mod parametric;
 pub mod proto;
 pub mod scan;
 
@@ -23,6 +25,7 @@ use crate::plugins::{FxEval, ParamKind, ParamSpec, PluginInfo, PluginKind, Prese
 use crate::project::{Curve, Fx, Keyframe, Keyframes};
 use client::{Conn, Shm, lock};
 pub use proto::Depth;
+pub use proto::{InteractSize, Parametric};
 use proto::{Outcome, PVal, ParamDesc, ParamState, PluginDesc, Render, Reply, Req};
 pub use scan::{OfxPrefs, ScanCache};
 
@@ -521,7 +524,7 @@ fn is_progress(d: &PluginDesc, p: &ParamDesc) -> bool {
 
 /// The controls of `d`, in the order it defined them: every parameter with a value (Milan stores them all, so what a
 /// plug-in sets or hides at run time is kept). Groups, pages and push buttons have no value: `layout` places them.
-/// A Custom parameter is kept as text and never shown.
+/// A Custom parameter is kept as text and never shown; a Parametric one is kept as text (its curves) and edited as curves.
 pub fn specs(d: &PluginDesc) -> Vec<ParamSpec> {
     let mut out: Vec<ParamSpec> = Vec::new();
     for p in d.params.iter().filter(|p| !is_progress(d, p)) {
@@ -555,6 +558,8 @@ pub fn specs(d: &PluginDesc) -> Vec<ParamSpec> {
                 add(p.name.clone(), p.label.clone(), ParamKind::Color { default: c });
             }
             "String" | "Custom" => add(p.name.clone(), p.label.clone(), ParamKind::Text { multiline: p.multiline, default: leak(&p.text) }),
+            // Its curves as text (`parametric`); the FX window shows a curve editor (`Row::Curve`).
+            "Parametric" => add(p.name.clone(), p.label.clone(), ParamKind::Text { multiline: false, default: leak(&p.text) }),
             _ => {}
         }
     }
@@ -582,11 +587,95 @@ pub fn values(d: &PluginDesc, e: &FxEval) -> Vec<(String, PVal)> {
             "RGB" if has(&p.name) => PVal::N(e.c(&p.name)[..3].iter().map(|&v| v as f64).collect()),
             "RGBA" if has(&p.name) => PVal::N(e.c(&p.name).iter().map(|&v| v as f64).collect()),
             "String" | "Custom" if has(&p.name) => PVal::S(e.t(&p.name).to_string()),
+            // The curves at the frame's time, as the host reads them back exactly.
+            "Parametric" if has(&p.name) => PVal::S(proto::curves_text(&parametric::at(e.t(&p.name), curve_dim(p), fx_time(e)))),
             _ => continue,
         };
         out.push((p.name.clone(), v));
     }
     out
+}
+
+/// A parametric parameter's curve count.
+pub fn curve_dim(p: &ParamDesc) -> usize {
+    p.parametric.as_ref().map_or(1, |c| c.dim.clamp(1, 64) as usize)
+}
+
+/// The FX time (seconds) of a frame's values (`add_frame_vals`); 0 without them.
+fn fx_time(e: &FxEval) -> f64 {
+    let fps = e.f("ofx.fps") as f64;
+    if fps > 0.0 { e.f("ofx.time") as f64 / fps } else { 0.0 }
+}
+
+/// The parametric parameters of `fx`'s plug-in (with their curve counts).
+fn curve_params(fx: &Fx) -> Vec<(String, usize, bool)> {
+    find(&fx.plugin).map_or_else(Vec::new, |p| {
+        p.desc.params.iter().filter(|d| d.kind == "Parametric").map(|d| (d.name.clone(), curve_dim(d), d.animates)).collect()
+    })
+}
+
+/// The key times of `fx`'s keyed curves (FX seconds), for its keyframe lane.
+pub fn curve_key_times(fx: &Fx) -> Vec<f64> {
+    curve_params(fx).iter().filter_map(|(n, ..)| fx.text.get(n)).flat_map(|t| parametric::key_times(t)).collect()
+}
+
+/// Some curve of `fx` is keyed over time.
+pub fn curves_animated(fx: &Fx) -> bool {
+    curve_params(fx).iter().filter_map(|(n, ..)| fx.text.get(n)).any(|t| parametric::is_keyed(t))
+}
+
+/// The keyframe controller on `fx`'s curves: a key of every animatable curve parameter at `at` (its curves there).
+pub fn key_curves(fx: &mut Fx, at: f64, fps: f64) {
+    for (name, dim, animates) in curve_params(fx) {
+        if !animates {
+            continue;
+        }
+        let text = fx.text.get(&name).cloned().unwrap_or_else(|| default_text(fx, &name));
+        let now = parametric::at(&text, dim, at);
+        fx.text.insert(name, parametric::set_at(&text, dim, at, now, fps, true));
+    }
+}
+
+/// The keyframe controller: `fx`'s curve keys within `tol` of `t` deleted, or (`to`) moved there.
+pub fn edit_curve_keys(fx: &mut Fx, t: f64, to: Option<f64>, tol: f64) {
+    for (name, dim, _) in curve_params(fx) {
+        if let Some(text) = fx.text.get_mut(&name).filter(|t| parametric::is_keyed(t)) {
+            *text = match to {
+                Some(to) => parametric::move_key(text, dim, t, to, tol),
+                None => parametric::delete_at(text, dim, t, tol),
+            };
+        }
+    }
+}
+
+/// Animate turned off: every keyed curve keeps its shape at `at`, unkeyed.
+pub fn flatten_curves(fx: &mut Fx, at: f64) {
+    for (name, dim, _) in curve_params(fx) {
+        if let Some(text) = fx.text.get_mut(&name).filter(|t| parametric::is_keyed(t)) {
+            *text = parametric::flatten(text, dim, at);
+        }
+    }
+}
+
+/// Parameter `name`'s default text (its default curves).
+fn default_text(fx: &Fx, name: &str) -> String {
+    find(&fx.plugin).and_then(|p| p.desc.params.iter().find(|d| d.name == name).map(|d| d.text.clone())).unwrap_or_default()
+}
+
+/// Write curves `curves` of parametric parameter `name` into `fx`: keyed at `key_at` (FX seconds, Animate) when the
+/// parameter animates, else as its one set of curves. True when `fx` changed.
+pub fn set_curves(fx: &mut Fx, name: &str, curves: proto::Curves, key_at: Option<f64>, fps: f64) -> bool {
+    let Some(d) = find(&fx.plugin).and_then(|p| p.desc.params.iter().find(|d| d.name == name && d.kind == "Parametric").cloned()) else {
+        return false;
+    };
+    let text = fx.text.get(name).cloned().unwrap_or_else(|| d.text.clone());
+    let keyed = d.animates && key_at.is_some();
+    let new = parametric::set_at(&text, curve_dim(&d), key_at.unwrap_or(0.0), curves, fps, keyed);
+    if fx.text.get(name) == Some(&new) {
+        return false;
+    }
+    fx.text.insert(name.to_string(), new);
+    true
 }
 
 /// Write values the plug-in set itself (`edits`, by OFX parameter name) into `fx`. `initial`: a new instance's
@@ -626,6 +715,15 @@ pub fn apply_edits(fx: &mut Fx, edits: &[(String, PVal)], initial: bool) -> bool
                 fx.text.insert(name.clone(), t.clone());
                 changed = true;
             }
+            // shortcut: keyed curves keep the user's keys (as keyed numbers do).
+            ("Parametric", PVal::S(t))
+                if !(initial && fx.text.contains_key(name))
+                    && !fx.text.get(name).is_some_and(|x| parametric::is_keyed(x))
+                    && fx.text.get(name) != Some(t) =>
+            {
+                fx.text.insert(name.clone(), t.clone());
+                changed = true;
+            }
             _ => {}
         }
     }
@@ -661,6 +759,28 @@ pub enum Row {
         depth: usize,
         enabled: bool,
         hint: String,
+    },
+    /// A parameter's own interact (`kOfxParamPropInteractV1`), drawn by the plug-in in place of Milan's control, at
+    /// the size it asks for (`size`).
+    Interact {
+        name: String,
+        label: String,
+        depth: usize,
+        enabled: bool,
+        hint: String,
+        size: InteractSize,
+    },
+    /// A parametric parameter: a curve editor over its curves (control `index` holds them as text), the plug-in's
+    /// background drawn behind them when it has one.
+    Curve {
+        index: usize,
+        name: String,
+        label: String,
+        depth: usize,
+        enabled: bool,
+        hint: String,
+        curves: Parametric,
+        animates: bool,
     },
 }
 
@@ -722,6 +842,29 @@ fn layout_of(p: &Plugin, st: Option<&HashMap<String, ParamState>>, open: &dyn Fn
                 }
             }
             "PushButton" => out.push(Row::Button { name: d.name.clone(), label, depth, enabled, hint: d.hint.clone() }),
+            // Its own interact replaces Milan's control.
+            _ if d.interact.is_some() => out.push(Row::Interact {
+                name: d.name.clone(),
+                label,
+                depth,
+                enabled,
+                hint: d.hint.clone(),
+                size: d.interact.clone().unwrap_or_default(),
+            }),
+            "Parametric" => {
+                if let Some(&index) = p.specs.get(&d.name).and_then(|i| i.first()) {
+                    out.push(Row::Curve {
+                        index,
+                        name: d.name.clone(),
+                        label,
+                        depth,
+                        enabled,
+                        hint: d.hint.clone(),
+                        curves: d.parametric.clone().unwrap_or_default(),
+                        animates: d.animates,
+                    });
+                }
+            }
             _ => {
                 let idx = p.specs.get(&d.name).map_or(&[][..], Vec::as_slice);
                 // A Custom parameter has a value and no control.
@@ -809,7 +952,8 @@ pub fn add_curves(e: &mut FxEval, fx: &Fx) {
         m.iter().filter(|(_, k)| k.keys.len() > 1).map(|(n, _)| n.clone()).collect()
     };
     let (params, auto) = (moving(&fx.params), moving(&fx.auto));
-    if params.is_empty() && auto.is_empty() {
+    let curves = curve_params(fx).iter().any(|(n, ..)| fx.text.get(n).is_some_and(|t| parametric::animates(t)));
+    if params.is_empty() && auto.is_empty() && !curves {
         return;
     }
     let keep = |m: &std::collections::BTreeMap<String, Keyframes<f32>>| {
@@ -843,7 +987,9 @@ fn curves(e: &FxEval) -> Option<Fx> {
 
 /// The OFX parameters of `d` that animate in `fx` (a 2D value or a colour when any component does).
 fn animated_names(d: &PluginDesc, fx: &Fx) -> Vec<String> {
-    let moving = |k: &str| [&fx.params, &fx.auto].iter().any(|m| m.get(k).is_some_and(|kf| kf.keys.len() > 1));
+    let moving = |k: &str| {
+        [&fx.params, &fx.auto].iter().any(|m| m.get(k).is_some_and(|kf| kf.keys.len() > 1)) || fx.text.get(k).is_some_and(|t| parametric::animates(t))
+    };
     d.params
         .iter()
         .filter(|p| !is_progress(d, p))
@@ -861,7 +1007,10 @@ fn animated_names(d: &PluginDesc, fx: &Fx) -> Vec<String> {
 pub fn values_at(p: &Plugin, e: &FxEval, time: f64) -> Option<Vec<(String, PVal)>> {
     let fx = curves(e)?;
     let fps = e.f("ofx.fps") as f64;
-    let at = crate::plugins::eval(&fx, if fps > 0.0 { time / fps } else { 0.0 })?;
+    let mut at = crate::plugins::eval(&fx, if fps > 0.0 { time / fps } else { 0.0 })?;
+    // Keyed curves are evaluated at that time too (`values` reads it from these).
+    at.vals.push(("ofx.time", Val::F(time as f32)));
+    at.vals.push(("ofx.fps", Val::F(fps as f32)));
     Some(values(&p.desc, &at))
 }
 
