@@ -1,5 +1,7 @@
 //! R34b: a plug-in's own editor in a top-level window the host owns, on a thread of its own that pumps its messages
-//! (VST3 views expect every call on the thread that made their window). Milan asks for it to open, close or report;
+//! (VST3 views and CLAP GUIs expect every call on the thread that made their window). 10.24: the thread is per-monitor
+//! DPI aware, so the plug-in is told the window's scale (VST3 IPlugViewContentScaleSupport, CLAP `gui.set_scale`)
+//! and draws sharp at it; keys pressed in the window go to the plug-in first (VST3 `onKeyDown` / `onKeyUp`). Milan asks for it to open, close or report;
 //! the window closes with the host, and the host with Milan (Job Object). In tests and the screenshot harness the window
 //! is made off every monitor, without activation or a taskbar button: nothing shows and no focus moves.
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,6 +22,17 @@ pub trait View: Send {
     fn removed(&mut self);
     /// A size the plug-in asked for since the last message (through its frame).
     fn wanted(&mut self) -> Option<(u32, u32)>;
+    /// 10.24: the window's content scale (1.0 at 96 DPI), before `attached` and when the window's DPI changes.
+    fn scale(&mut self, _scale: f64) {}
+    /// 10.24: a key went down (or up) in the window: `vk` the Windows virtual key, `ch` its character (0 for none),
+    /// `mods` VST3's KeyModifier bits. True when the plug-in took it (it is then not dispatched).
+    fn key(&mut self, _down: bool, _vk: u32, _ch: u16, _mods: i16) -> bool {
+        false
+    }
+    /// 10.24: the plug-in asked the host to close its GUI (CLAP `gui.closed`).
+    fn closed(&mut self) -> bool {
+        false
+    }
 }
 
 #[derive(Default)]
@@ -60,6 +73,25 @@ const CLASS: &[u16] = &[
 ];
 /// Asked to close from the host's request thread.
 const WM_HOST_CLOSE: u32 = WM_APP + 1;
+
+/// 10.24: `MILAN_EDITOR_SCALE=1.5` (tests and the harness) gives every editor this content scale instead of its
+/// window's DPI, so scaling can be checked on a 96 DPI machine.
+fn scale_of(hwnd: HWND) -> f64 {
+    if let Some(s) = std::env::var("MILAN_EDITOR_SCALE").ok().and_then(|v| v.parse::<f64>().ok()).filter(|s| (0.5..=4.0).contains(s)) {
+        return s;
+    }
+    // SAFETY: a live window handle.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) };
+    if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
+}
+
+/// VST3's KeyModifier bits for the modifiers held now (on Windows Ctrl is kCommandKey, as keycodes.h says).
+fn modifiers() -> i16 {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+    // SAFETY: plain state queries.
+    let down = |vk: u16| unsafe { GetKeyState(vk as i32) } < 0;
+    (if down(VK_SHIFT) { 1 } else { 0 }) | (if down(VK_MENU) { 2 } else { 0 }) | (if down(VK_CONTROL) { 4 } else { 0 })
+}
 
 impl Editor {
     /// Open the window (at `x`, `y`, or off-screen) and attach `view`; waits until the window is up (or failed).
@@ -127,6 +159,8 @@ fn run(
     // window is destroyed.
     unsafe {
         thread_id.store(GetCurrentThreadId(), Ordering::Release);
+        // 10.24: this thread's windows (ours and the plug-in's children) get the real DPI, not a stretched 96.
+        windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinst = GetModuleHandleW(std::ptr::null());
         let wc = WNDCLASSW {
             style: CS_DBLCLKS,
@@ -167,6 +201,8 @@ fn run(
             let _ = ready.send(Err(format!("cannot make the editor window: {}", std::io::Error::last_os_error())));
             return;
         }
+        let scale = scale_of(hwnd);
+        win.view.scale(scale);
         let (w, h) = match win.view.attached(hwnd) {
             Ok(s) => s,
             Err(e) => {
@@ -179,7 +215,7 @@ fn run(
         fit(hwnd, w, h);
         {
             let mut s = lock(&shared);
-            s.state = EditorState { open: true, w, h, hwnd: hwnd as usize as u64 };
+            s.state = EditorState { open: true, w, h, hwnd: hwnd as usize as u64, scale: (scale * 100.0).round() as u32 };
         }
         ShowWindow(hwnd, if offscreen { SW_SHOWNOACTIVATE } else { SW_SHOW });
         let _ = ready.send(Ok(()));
@@ -193,11 +229,25 @@ fn run(
                 DestroyWindow(hwnd);
                 continue;
             }
+            // 10.24: keys in the window or the plug-in's own child windows go to the plug-in first.
+            let key = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP);
+            if key && (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd) != 0) {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyW};
+                let vk = msg.wParam as u32;
+                let ch = (MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) & 0xffff) as u16;
+                let down = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
+                if win.view.key(down, vk, ch, modifiers()) {
+                    continue;
+                }
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
-            // A size the plug-in asked for (IPlugFrame::resizeView) while that message ran.
+            // A size the plug-in asked for (IPlugFrame::resizeView, CLAP request_resize) while that message ran.
             if let Some((w, h)) = win.view.wanted() {
                 fit(hwnd, w, h);
+            }
+            if win.view.closed() {
+                DestroyWindow(hwnd);
             }
         }
         lock(&shared).state.open = false;
@@ -233,6 +283,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_CLOSE => {
                 DestroyWindow(hwnd);
+                0
+            }
+            // 10.24: moved to a monitor of another DPI: the plug-in is told the new scale, the window takes the size
+            // Windows suggests.
+            WM_DPICHANGED if !win.is_null() => {
+                let s = (wp & 0xffff) as f64 / 96.0;
+                (*win).view.scale(s);
+                lock(&(*win).shared).state.scale = (s * 100.0).round() as u32;
+                let r = &*(lp as *const windows_sys::Win32::Foundation::RECT);
+                SetWindowPos(hwnd, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 0
             }
             WM_DESTROY => {

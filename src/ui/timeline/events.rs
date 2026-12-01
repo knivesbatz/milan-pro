@@ -39,19 +39,20 @@ pub(super) struct Ev<'a> {
     /// R45b: its media is offline (the file is missing, or never read): hatched with "Media Offline" on it.
     pub offline: bool,
     /// R18a: View › Event Media Markers: the media's markers as (timeline time, name), and Show Marker Labels.
-    pub marks: Vec<(f64, &'a str)>,
+    pub marks: Vec<(f64, String)>,
     pub labels: bool,
     /// View › Event Length: the event's length, shown in its lower right corner.
     pub length: Option<String>,
 }
 
-/// R18a: where media `m`'s markers (seconds into its file) show in event `c`, on each pass of a looping event.
+/// R18a: where media `m`'s markers (seconds into its file; 14.14: with its scene changes) show in event `c`, on each
+/// pass of a looping event.
 // shortcut: placed at the event's plain rate, so a Velocity envelope moves them off; integrate it if users ask.
-pub(super) fn media_marks<'a>(c: &Clip, m: &'a crate::project::MediaItem) -> Vec<(f64, &'a str)> {
+pub(super) fn media_marks(c: &Clip, m: &crate::project::MediaItem) -> Vec<(f64, String)> {
     let (rate, end) = (c.rate.max(1e-9), c.position + c.duration);
     let len = edit::loop_len(c, m);
     let mut out = Vec::new();
-    for (at, name) in &m.markers {
+    for (at, name) in m.media_markers() {
         let s = at - m.file_time(0.0);
         if s < 0.0 || (m.duration > 0.0 && s > m.duration) {
             continue;
@@ -61,7 +62,7 @@ pub(super) fn media_marks<'a>(c: &Clip, m: &'a crate::project::MediaItem) -> Vec
             let d = (s - c.in_point) / rate;
             let t = if c.reverse { end - d } else { c.position + d };
             if d >= 0.0 && t >= c.position && t <= end {
-                out.push((t, name.as_str()));
+                out.push((t, name.clone()));
             }
             if len.is_none() || d > c.duration || pass > 10_000 {
                 break;
@@ -168,7 +169,7 @@ pub(super) fn paint_event(
 fn paint_media_marks(p: &Painter, t: &Theme, ev: &Ev) {
     let r = ev.rect;
     let pm = p.with_clip_rect(r.intersect(p.clip_rect()));
-    for &(at, name) in &ev.marks {
+    for (at, name) in ev.marks.iter().map(|(t, n)| (*t, n.as_str())) {
         let x = (r.min.x as f64 + (at - ev.clip.position) * ev.pps).floor() as f32;
         pm.rect_filled(Rect::from_x_y_ranges(Rangef::new(x, x + 1.0), r.y_range()), 0.0, t.marker_flag);
         if ev.labels && !name.is_empty() {
@@ -564,18 +565,23 @@ mod tests {
             markers: vec![(1.0, "a".into()), (5.0, "b".into())],
             ..Default::default()
         };
+        // (Names as text, to compare.)
+        let s = |v: &[(f64, &str)]| -> Vec<(f64, String)> { v.iter().map(|(t, n)| (*t, n.to_string())).collect() };
         let mut c = Clip::new("c", 10.0, 6.0);
         c.looping = false;
-        assert_eq!(media_marks(&c, &m), [(11.0, "a"), (15.0, "b")]);
+        assert_eq!(media_marks(&c, &m), s(&[(11.0, "a"), (15.0, "b")]));
+        // 14.14: Detect Scenes' changes show among them as "Scene n".
+        let scened = crate::project::MediaItem { scenes: Some(crate::project::Scenes { threshold: 10.0, cuts: vec![2.5] }), ..m.clone() };
+        assert_eq!(media_marks(&c, &scened), s(&[(11.0, "a"), (12.5, "Scene 2"), (15.0, "b")]));
         c.in_point = 3.0;
         c.rate = 2.0;
-        assert_eq!(media_marks(&c, &m), [(11.0, "b")]);
+        assert_eq!(media_marks(&c, &m), s(&[(11.0, "b")]));
         (c.rate, c.looping, c.duration) = (1.0, true, 12.0); // 3..8, then 0..7 from 15
-        assert_eq!(media_marks(&c, &m), [(16.0, "a"), (12.0, "b"), (20.0, "b")]);
+        assert_eq!(media_marks(&c, &m), s(&[(16.0, "a"), (12.0, "b"), (20.0, "b")]));
         (c.looping, c.reverse, c.in_point, c.duration) = (false, true, 0.0, 8.0);
-        assert_eq!(media_marks(&c, &m), [(17.0, "a"), (13.0, "b")]);
+        assert_eq!(media_marks(&c, &m), s(&[(17.0, "a"), (13.0, "b")]));
         let sub = crate::project::MediaItem { duration: 3.0, subclip: Some(crate::project::Subclip { parent: "m".into(), start: 4.0 }), ..m.clone() };
         (c.reverse, c.duration) = (false, 3.0);
-        assert_eq!(media_marks(&c, &sub), [(11.0, "b")]);
+        assert_eq!(media_marks(&c, &sub), s(&[(11.0, "b")]));
     }
 }

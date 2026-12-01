@@ -390,7 +390,9 @@ fn editor_opens_off_screen_and_closes_with_the_host() {
     let [g, ..] = ids();
     let fx = fx_of(&g, &[]);
     let st = editor(&fx, EditorOp::Open { x: 100, y: 100, offscreen: true, title: "Milan Test Gain".into() }).unwrap();
-    assert!(st.open && st.w == 320 && st.h == 200 && st.hwnd != 0, "{st:?}");
+    // 10.24: 320 x 200 at the window's content scale (its DPI).
+    let at = |v: f64| (v * st.scale as f64 / 100.0).round() as u32;
+    assert!(st.open && st.scale >= 100 && st.w == at(320.0) && st.h == at(200.0) && st.hwnd != 0, "{st:?}");
     assert_eq!(editor_state(&fx.id).map(|e| e.open), Some(true));
     // The window exists in the host process and is not the foreground window.
     #[cfg(windows)]
@@ -417,6 +419,129 @@ fn editor_opens_off_screen_and_closes_with_the_host() {
     assert!(!closed.open);
     assert!(take_edits().iter().any(|e| e.instance == fx.id && e.state.is_some()));
     close_hosts();
+}
+
+/// Poll `fx`'s editor until an edit of `key` arrives (3 s at most); its value and the gestures seen.
+fn await_edit(fx: &Fx, key: &str) -> (Option<f32>, Vec<(String, bool)>) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut gestures = Vec::new();
+    while std::time::Instant::now() < until {
+        let _ = editor(fx, EditorOp::Poll);
+        for e in take_edits().into_iter().filter(|e| e.instance == fx.id) {
+            gestures.extend(e.gestures);
+            if let Some(v) = e.values.iter().find(|v| v.0 == key) {
+                return (Some(v.1), gestures);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    (None, gestures)
+}
+
+/// Run the next hosts with `MILAN_EDITOR_SCALE` set (or not): their editors take that content scale.
+fn editor_scale(scale: Option<&str>) {
+    close_hosts();
+    // SAFETY: the editor tests run alone (`--test-threads=1`); nothing else reads the environment meanwhile.
+    unsafe {
+        match scale {
+            Some(s) => std::env::set_var("MILAN_EDITOR_SCALE", s),
+            None => std::env::remove_var("MILAN_EDITOR_SCALE"),
+        }
+    }
+}
+
+/// 10.24: a VST3 editor is given the window's content scale (IPlugViewContentScaleSupport: the test view is 320 x 200
+/// times it) and the keys pressed in its window (onKeyDown: W sets Wet to 0.25, with its gesture); a key the plug-in
+/// does not take makes no edit.
+#[test]
+#[ignore]
+fn vst3_editor_scales_and_takes_keys() {
+    editor_scale(Some("1.5"));
+    registered();
+    let [g, ..] = ids();
+    let fx = fx_of(&g, &[]);
+    let st = editor(&fx, EditorOp::Open { x: 0, y: 0, offscreen: true, title: "scaled".into() }).unwrap();
+    assert_eq!((st.scale, st.w, st.h), (150, 480, 300), "{st:?}");
+    let _ = take_edits();
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN};
+        PostMessageW(st.hwnd as usize as _, WM_KEYDOWN, b'Q' as usize, 0);
+        assert_eq!(await_edit(&fx, "p1").0, None, "Q is not the plug-in's");
+        PostMessageW(st.hwnd as usize as _, WM_KEYDOWN, b'W' as usize, 0);
+    }
+    let (v, gestures) = await_edit(&fx, "p1");
+    assert_eq!(v, Some(0.25));
+    assert_eq!(gestures, [("p1".to_string(), true), ("p1".to_string(), false)]);
+    editor_scale(None);
+}
+
+/// 10.24 acceptance: a CLAP plug-in's GUI (`clap.gui`, embedded Win32) opens in a host-owned window, off-screen and
+/// inactive, at the content scale; it resizes with the window; a click in it (the test GUI sets Gain to 0.25) comes
+/// back as an edit with its gesture while nothing plays; it closes with Close and with the host.
+#[test]
+#[ignore]
+fn clap_editor_opens_resizes_and_reports_its_edits() {
+    editor_scale(Some("1.25"));
+    registered();
+    let [_, _, _, cl] = ids();
+    assert!(find(&cl).is_some_and(|p| p.desc.has_editor), "the CLAP GUI is offered");
+    let fx = fx_of(&cl, &[("p0", 1.0)]);
+    let st = editor(&fx, EditorOp::Open { x: 0, y: 0, offscreen: true, title: "Milan Test CLAP Gain".into() }).unwrap();
+    assert_eq!((st.open, st.scale, st.w, st.h), (true, 125, 375, 250), "{st:?}");
+    assert_eq!(editor_state(&fx.id).map(|e| e.open), Some(true));
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let top = st.hwnd as usize as _;
+        assert_ne!(IsWindow(top), 0);
+        assert_ne!(GetForegroundWindow() as usize as u64, st.hwnd, "never activated");
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(top, &mut r);
+        assert!(r.right < 0 && r.bottom < 0, "off every monitor: {:?}", (r.left, r.top, r.right, r.bottom));
+        // The plug-in's own child window, at the size it asked for.
+        let child = GetWindow(top, GW_CHILD);
+        assert!(!child.is_null());
+        let size = |h| {
+            let mut c: RECT = std::mem::zeroed();
+            GetClientRect(h, &mut c);
+            (c.right - c.left, c.bottom - c.top)
+        };
+        assert_eq!(size(child), (375, 250));
+        // Resized (as the user drags its border): the GUI follows; under its minimum it is held at 100 x 60.
+        SetWindowPos(top, std::ptr::null_mut(), 0, 0, 700, 500, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(size(child), size(top));
+        let polled = editor(&fx, EditorOp::Poll).unwrap();
+        assert_eq!((polled.w as i32, polled.h as i32), size(top));
+        SetWindowPos(top, std::ptr::null_mut(), 0, 0, 40, 40, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (w, h) = size(child);
+        assert!(w >= 100 && h >= 60, "{:?}", (w, h));
+        let _ = take_edits();
+        PostMessageW(child, WM_LBUTTONDOWN, 1, 0);
+    }
+    let (v, gestures) = await_edit(&fx, "p0");
+    assert_eq!(v, Some(0.25), "the click's gain");
+    assert_eq!(gestures, [("p0".to_string(), true), ("p0".to_string(), false)]);
+    // The state the GUI left is kept when it closes.
+    let closed = editor(&fx, EditorOp::Close).unwrap();
+    assert!(!closed.open && editor_state(&fx.id).is_none());
+    assert!(take_edits().iter().any(|e| e.instance == fx.id && e.state.is_some()));
+    #[cfg(windows)]
+    unsafe {
+        assert_eq!(windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(st.hwnd as usize as _), 0, "closed");
+    }
+    // Open again; the host going away takes the window with it.
+    let st = editor(&fx, EditorOp::Open { x: 0, y: 0, offscreen: true, title: "x".into() }).unwrap();
+    assert!(st.open);
+    editor_scale(None);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    #[cfg(windows)]
+    unsafe {
+        assert_eq!(windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(st.hwnd as usize as _), 0, "died with its host");
+    }
 }
 
 /// R33b/R34a acceptance, needs ffmpeg: a render runs VST3 effects as the preview does. A project with the VST3 gain

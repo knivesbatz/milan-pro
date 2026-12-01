@@ -289,6 +289,24 @@ pub fn draw_trimmer(
             p.vline(x, film.y_range(), Stroke::new(1.0_f32, Color32::from_rgb(0x20, 0x30, 0x90)));
         }
     }
+    // The media's markers (its chapters and, 14.14, the scene changes Detect Scenes found) across both strips, their
+    // names on hover; clicking one moves the cursor there.
+    let marks = m.media_markers();
+    for (at, name) in &marks {
+        let s = at - m.file_time(0.0);
+        if s < 0.0 || s > dur {
+            continue;
+        }
+        let x = to_x(s).floor();
+        p.rect_filled(Rect::from_x_y_ranges(Rangef::new(x, x + 1.0), Rangef::new(wave.min.y, film.max.y)), 0.0, t.marker_flag);
+        let tag = Rect::from_min_size(pos2(x, film.max.y - 6.0), vec2(5.0, 6.0));
+        p.rect_filled(tag, 0.0, t.marker_flag);
+        let r = ui.interact(tag.expand(2.0), ui.id().with(("trim_mark", x as i32)), Sense::click());
+        if r.clicked() {
+            (tr.cursor, tr.playing) = (s, false);
+        }
+        r.on_hover_text(format!("{name}  {}", format_timecode(s, fps)));
+    }
     let cx = to_x(tr.cursor).round();
     p.vline(cx + 0.5, Rangef::new(wave.min.y, film.max.y), Stroke::new(1.0_f32, t.text_bright));
 

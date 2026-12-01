@@ -89,6 +89,11 @@ pub enum WinAction {
     FileProps(String),
     /// R45b: Project Media › Find Missing Media.
     MissingMedia,
+    /// 14.14: Project Media › Detect Scenes... and VEGAS 23's Detect Scenes and Add to Timeline / Create Subclips, for
+    /// these media (ids).
+    DetectScenes(Vec<String>, crate::engine::analysis::Follow),
+    /// 14.14: Project Media › Measure Loudness: measure these media (ids) again.
+    MeasureLoudness(Vec<String>),
 }
 
 /// A Pan/Crop (event id), Track Motion (track id) or FX window asked for by a timeline button, a drop or a menu; the

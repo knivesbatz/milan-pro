@@ -213,10 +213,10 @@ pub(super) fn snapped(ui: &Ui, project: &Project, t: f64, g: &Geo, snapping: boo
     if !snapping || ui.input(|i| i.modifiers.shift) {
         return t;
     }
-    match g.snaps(edit::snap_targets(project, None)).nearest(t, SNAP_PX / g.pps) {
+    match g.snaps(edit::snap_points(project, None)).nearest_kind(t, SNAP_PX / g.pps) {
         Some(s) => {
             st.snap = Some(s);
-            s
+            s.0
         }
         None => t,
     }
@@ -287,10 +287,10 @@ pub(super) fn interact(ui: &Ui, g: &Geo, project: &mut Project, history: &mut Hi
             if k == i {
                 let raw = g.to_time(p.x - grab).max(0.0);
                 let own = project.timeline.markers[i].position;
-                let mut targets = edit::snap_targets(project, None);
-                targets.retain(|v| (v - own).abs() > 1e-9);
+                let mut targets = edit::snap_points(project, None);
+                targets.retain(|v| (v.0 - own).abs() > 1e-9);
                 let pos = if snapping && !ui.input(|i| i.modifiers.shift) {
-                    g.snaps(targets).nearest(raw, SNAP_PX / g.pps).inspect(|s| st.snap = Some(*s)).unwrap_or(raw)
+                    g.snaps(targets).nearest_kind(raw, SNAP_PX / g.pps).inspect(|s| st.snap = Some(*s)).map_or(raw, |s| s.0)
                 } else {
                     raw
                 };
@@ -328,10 +328,10 @@ pub(super) fn interact(ui: &Ui, g: &Geo, project: &mut Project, history: &mut Hi
         if let (Some((k, grab)), Some(p)) = (st.bar_drag, r.interact_pointer_pos().filter(|_| r.dragged())) {
             if k == b {
                 let raw = g.to_time(p.x - grab).max(0.0);
-                let mut targets = edit::snap_targets(project, None);
-                targets.retain(|v| (v - at).abs() > 1e-9);
+                let mut targets = edit::snap_points(project, None);
+                targets.retain(|v| (v.0 - at).abs() > 1e-9);
                 let pos = if snapping && !ui.input(|i| i.modifiers.shift) {
-                    g.snaps(targets).nearest(raw, SNAP_PX / g.pps).inspect(|s| st.snap = Some(*s)).unwrap_or(raw)
+                    g.snaps(targets).nearest_kind(raw, SNAP_PX / g.pps).inspect(|s| st.snap = Some(*s)).map_or(raw, |s| s.0)
                 } else {
                     raw
                 };

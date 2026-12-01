@@ -1,3 +1,4 @@
+mod analysis;
 mod audio_editor;
 mod commands;
 mod drop;
@@ -54,6 +55,9 @@ pub struct MeridianApp {
     pub waves: Waveforms,
     /// Switches › Normalize: the peak scans.
     normalizer: crate::audio::Normalizer,
+    /// 14.14: the background media analysis (loudness of imported media; Detect Scenes), and its dialog while open.
+    analyzer: crate::engine::analysis::Analyzer,
+    scenes_dlg: Option<crate::ui::dialogs::DetectScenes>,
     pub thumbs: Thumbs,
     /// Create Video Proxy jobs; they belong to files, so they carry on through New and Open.
     proxies: crate::proxy::ProxyJobs,
@@ -525,6 +529,8 @@ impl MeridianApp {
             audio: Player::new(launch.screenshot.is_none() && !headless, prefs.device()),
             waves: Waveforms::new(&crate::repaint(&cc.egui_ctx)),
             normalizer: crate::audio::Normalizer::new(),
+            analyzer: Default::default(),
+            scenes_dlg: None,
             thumbs: crate::decode::thumbs(&cc.egui_ctx),
             proxies: Default::default(),
             render: RenderDialog::default(),
@@ -1167,6 +1173,8 @@ impl eframe::App for MeridianApp {
                     WinAction::OpenNested(path) => self.open_nested(&path, 0.0),
                     WinAction::FileProps(id) => self.open_file_props(ctx, &id),
                     WinAction::MissingMedia => self.open_missing_media(false),
+                    WinAction::DetectScenes(ids, follow) => self.ask_scenes(ids, follow),
+                    WinAction::MeasureLoudness(ids) => self.measure_loudness(ids),
                 }
             }
             menu_action = menu_action.or(dock_action);
@@ -1256,9 +1264,14 @@ impl eframe::App for MeridianApp {
             // R45b: "Importing 3 of 40"; Cancel adds the files already read.
             let importing = self.import_progress();
             let progress = progress.or(importing.as_deref().map(|s| (s, "Stop importing (the files already read are added)")));
+            // 14.14: "Measuring loudness 2 of 5" / "Detecting scenes 43%"; Cancel stops it (not measured again by itself).
+            let analysing = self.analyzer.status();
+            let progress = progress.or(analysing.as_deref().map(|s| (s, "Stop analysing the media")));
             if ui::draw_status_bar(ui, a.status, &self.project, msg.as_deref(), progress) {
                 if rendering.is_none() && proxies.is_none() && self.syncing.is_none() && importing.is_some() {
                     self.cancel_import();
+                } else if rendering.is_none() && proxies.is_none() && self.syncing.is_none() && analysing.is_some() {
+                    self.analyzer.cancel();
                 } else if rendering.is_some() {
                     self.queue.cancel_running();
                 } else if proxies.is_some() {
@@ -1394,6 +1407,7 @@ impl eframe::App for MeridianApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.normalizer.tick(&crate::repaint(ctx), &mut self.project);
+        self.tick_analysis(ctx);
         self.tick_renders(ctx);
         self.render.quickfade = self.prefs.quickfade;
         if self.render.show(ctx, &self.project, &mut self.prefs, &mut self.queue) {

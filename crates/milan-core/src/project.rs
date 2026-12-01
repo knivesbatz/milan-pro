@@ -1367,10 +1367,62 @@ pub struct MediaItem {
     /// from another of the same name; None for media imported before R45b.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_size: Option<u64>,
+    /// 14.14: the loudness of each audio stream (BS.1770 / EBU R 128), measured in the background after import
+    /// (`engine::analysis`); empty until measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loudness: Vec<Loudness>,
+    /// 14.14: the scene changes Detect Scenes found (VEGAS 23), shown as media markers beside `markers`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenes: Option<Scenes>,
     /// R45b: the file was not found when the project was opened (or at the last Missing Media check): offline until
     /// relinked. Found again on every open, never stored.
     #[serde(skip)]
     pub missing: bool,
+}
+
+/// 14.14: one audio stream's loudness as ITU-R BS.1770-4 and EBU R 128 measure it. None: silence (nothing above the
+/// absolute gate, or no sample above zero).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Loudness {
+    /// Integrated loudness, LUFS.
+    #[serde(default)]
+    pub integrated: Option<f64>,
+    /// Loudness range (EBU Tech 3342), LU.
+    #[serde(default)]
+    pub range: f64,
+    /// Maximum true peak over every channel, dBTP.
+    #[serde(default)]
+    pub true_peak: Option<f64>,
+    /// Maximum sample peak over every channel, dBFS (what Switches › Normalize measures).
+    #[serde(default)]
+    pub peak: Option<f64>,
+}
+
+/// 14.14: Detect Scenes' result: the threshold it ran at (FFmpeg `scdet`, percent) and the scene changes, in seconds
+/// from the file's start (a subclip's are its parent file's).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Scenes {
+    pub threshold: f32,
+    #[serde(default)]
+    pub cuts: Vec<f64>,
+}
+
+impl MediaItem {
+    /// The media markers View › Event Media Markers and the Trimmer show: the file's own (chapters) and, after Detect
+    /// Scenes, "Scene n" at each scene change, in time order.
+    pub fn media_markers(&self) -> Vec<(f64, String)> {
+        let mut v = self.markers.clone();
+        if let Some(s) = &self.scenes {
+            v.extend(s.cuts.iter().enumerate().map(|(k, &t)| (t, format!("Scene {}", k + 2))));
+        }
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    }
+
+    /// 14.14: the loudness of the first audio stream, when measured.
+    pub fn first_loudness(&self) -> Option<&Loudness> {
+        self.loudness.first()
+    }
 }
 
 /// R38: a numbered still image sequence (`shot_0001.png`, `shot_0002.png`, ...) as ffmpeg's image2 demuxer reads it.
@@ -2597,6 +2649,25 @@ pub fn smpte(seconds: f64, rate: f64, nominal: u64, drop: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 14.14: loudness and scene changes are saved with the media and loaded back; older files load without them; the
+    /// scene changes show as "Scene n" media markers among the file's own, in time order.
+    #[test]
+    fn analysis_results_persist_and_show_as_media_markers() {
+        let mut p = Project::new("t");
+        let mut m = MediaItem { id: "m".into(), name: "a.mp4".into(), markers: vec![(3.0, "Chapter".into())], ..Default::default() };
+        m.loudness = vec![Loudness { integrated: Some(-23.5), range: 7.25, true_peak: Some(-1.0), peak: Some(-1.2) }, Loudness::default()];
+        m.scenes = Some(Scenes { threshold: 12.5, cuts: vec![2.0, 4.5] });
+        p.media_pool.push(m);
+        let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        let b = &back.media_pool[0];
+        assert_eq!((b.loudness.clone(), b.scenes.clone()), (p.media_pool[0].loudness.clone(), p.media_pool[0].scenes.clone()));
+        assert_eq!(b.media_markers(), [(2.0, "Scene 2".to_string()), (3.0, "Chapter".into()), (4.5, "Scene 3".into())]);
+        let old: MediaItem = serde_json::from_str(r#"{"id":"o","path":"a.wav","name":"a.wav","media_type":"Audio","duration":1.0,"width":null,"height":null,"frame_rate":null,"sample_rate":48000,"codec":null}"#).unwrap();
+        assert!(old.loudness.is_empty() && old.scenes.is_none() && old.media_markers().is_empty());
+        let plain = serde_json::to_string(&MediaItem::default()).unwrap();
+        assert!(!plain.contains("loudness") && !plain.contains("scenes"), "nothing written when not analysed");
+    }
 
     #[test]
     fn timecode_drop_frame_and_ndf() {

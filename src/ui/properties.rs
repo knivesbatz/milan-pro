@@ -50,6 +50,11 @@ pub fn draw_properties(ui: &mut Ui, project: &Project, selected_clip: &Option<Cl
                 if let Some(ref codec) = item.codec {
                     prop_row(ui, "Codec", codec);
                 }
+                // 14.14: each audio stream's loudness (EBU R 128), from the background analysis.
+                loudness_rows(ui, item);
+                if let Some(s) = &item.scenes {
+                    prop_row(ui, "Scene changes", &format!("{} (Detect Scenes at {:.0} %)", s.cuts.len(), s.threshold));
+                }
                 // R38: a still image sequence; R41: a spanned clip's parts.
                 if let Some(seq) = &item.sequence {
                     prop_row(ui, "Sequence", &seq.describe());
@@ -129,6 +134,26 @@ pub fn draw_properties(ui: &mut Ui, project: &Project, selected_clip: &Option<Cl
         prop_row(ui, "Sample Rate", &format!("{} Hz", project.settings.sample_rate));
         prop_row(ui, "Duration", &format_duration_short(project.timeline.duration()));
     });
+}
+
+/// 14.14: integrated loudness, loudness range, true peak and sample peak per audio stream ("(stream 2)" after the
+/// first), or why there are none yet.
+fn loudness_rows(ui: &mut Ui, item: &MediaItem) {
+    if !crate::engine::analysis::wants_loudness(item) {
+        return;
+    }
+    if item.loudness.is_empty() {
+        prop_row(ui, "Loudness", "Not measured yet (Preferences › Audio; Project Media › Measure Loudness)");
+        return;
+    }
+    let db = |x: Option<f64>, unit: &str| x.map_or_else(|| "-Inf (silence)".to_string(), |x| format!("{x:.1} {unit}"));
+    for (k, l) in item.loudness.iter().enumerate() {
+        let s = if k == 0 { String::new() } else { format!(" (stream {})", k + 1) };
+        prop_row(ui, &format!("Integrated loudness{s}"), &db(l.integrated, "LUFS"));
+        prop_row(ui, &format!("Loudness range{s}"), &format!("{:.1} LU", l.range));
+        prop_row(ui, &format!("True peak{s}"), &db(l.true_peak, "dBTP"));
+        prop_row(ui, &format!("Sample peak{s}"), &db(l.peak, "dBFS"));
+    }
 }
 
 fn prop_row(ui: &mut Ui, label: &str, value: &str) {

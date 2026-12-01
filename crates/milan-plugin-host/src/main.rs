@@ -124,7 +124,7 @@ fn main() {
             }),
             Req::AEditor(inst, op) => a_reply(match &mut audio {
                 Audio::Vst3(m) => m.editor(&inst, &op),
-                Audio::Clap(_) => Err("CLAP editors are not shown in this version of Milan Pro".into()),
+                Audio::Clap(m) => m.editor(&inst, &op),
                 Audio::None => Err("no VST3 or CLAP module is loaded".into()),
             }),
             Req::AClose(instance) => {

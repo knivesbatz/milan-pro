@@ -7,6 +7,7 @@
 //! Pictures are `Rgba8Image`s (`picture.rs`); the UI converts them into egui's types where it shows them.
 pub mod aex;
 pub mod afx;
+pub mod analysis;
 pub mod aplug;
 pub mod audio;
 #[cfg(test)]

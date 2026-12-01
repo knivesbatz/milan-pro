@@ -429,6 +429,22 @@ pub fn needs_normalize(c: &Clip) -> bool {
     (c.normalize || c.auto_normalize) && c.media_id.is_some() && c.normalized.as_ref().is_none_or(|n| c.auto_normalize && n.span != norm_span(c))
 }
 
+/// 14.14: the peak (linear) of the audio event `c` from its media's loudness analysis, when the event plays all of
+/// one analysed mono or stereo stream as it was decoded there: from its start, at its own speed and pitch, both
+/// channels (or swapped). Normalize then sets the gain at once instead of decoding the event again.
+pub fn analysed_peak(project: &Project, c: &Clip) -> Option<f32> {
+    let m = media_of(project, c)?;
+    let l = m.loudness.get(c.stream as usize)?;
+    let whole = c.in_point.abs() < 1e-6 && c.duration * c.rate >= m.duration - 1e-3;
+    let plain = c.rate == 1.0 && c.pitch_cents == 0.0 && c.pair.is_none() && matches!(c.channels, ChannelMap::Both | ChannelMap::Swap);
+    let channels = if c.stream == 0 { m.channels } else { 0 };
+    if !(whole && plain && (1..=2).contains(&channels)) {
+        return None;
+    }
+    // Silence: no gain, as a measured silent event gets.
+    Some(l.peak.map_or(0.0, |db| 10f64.powf(db / 20.0) as f32))
+}
+
 /// The Normalize gain the event plays with (dB), 0 when Normalize is off or not measured yet.
 pub fn normalize_gain(c: &Clip) -> f32 {
     c.normalized.as_ref().filter(|_| c.normalize || c.auto_normalize).map_or(0.0, |n| n.db)
@@ -447,15 +463,96 @@ pub fn snap(t: f64, targets: &[f64], threshold: f64) -> Option<f64> {
     targets.iter().copied().filter(|x| (x - t).abs() <= threshold).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
 }
 
-/// What a drag snaps to: `points`, and with Snap to Grid the grid lines `step` seconds apart through `phase`.
+/// What kind of point a drag snapped to: VEGAS's 12 types of Preferences › Display › Snap Colors, each drawn in its
+/// own colour (the snap line takes the colour of the target).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SnapKind {
+    Cursor,
+    EnvelopePoint,
+    Loop,
+    DragOrigin,
+    Marker,
+    Region,
+    CdIndex,
+    CdTrack,
+    CommandMarker,
+    #[default]
+    Event,
+    EventFade,
+    Grid,
+}
+
+impl SnapKind {
+    /// In Preferences › Display's order.
+    pub const ALL: [SnapKind; 12] = [
+        SnapKind::Cursor,
+        SnapKind::EnvelopePoint,
+        SnapKind::Loop,
+        SnapKind::DragOrigin,
+        SnapKind::Marker,
+        SnapKind::Region,
+        SnapKind::CdIndex,
+        SnapKind::CdTrack,
+        SnapKind::CommandMarker,
+        SnapKind::Event,
+        SnapKind::EventFade,
+        SnapKind::Grid,
+    ];
+
+    /// Its name in Preferences › Display › Snap Colors.
+    pub fn name(self) -> &'static str {
+        [
+            "Cursor",
+            "Envelope Point",
+            "Loop",
+            "Drag Origin",
+            "Marker",
+            "Region",
+            "CD Index",
+            "CD Track",
+            "Command Marker",
+            "Event",
+            "Event Fade",
+            "Grid",
+        ][self as usize]
+    }
+
+    /// The snap line runs across the target's track (an event's edge or fade), else the whole timeline.
+    pub fn on_track(self) -> bool {
+        matches!(self, SnapKind::Event | SnapKind::EventFade)
+    }
+}
+
+/// What a drag snaps to: `points` (each of the kind at the same index of `kinds`; an event edge when `kinds` is
+/// shorter), and with Snap to Grid the grid lines `step` seconds apart through `phase`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snaps {
     pub points: Vec<f64>,
+    pub kinds: Vec<SnapKind>,
     /// (step, phase)
     pub grid: Option<(f64, f64)>,
 }
 
 impl Snaps {
+    /// Snaps to these points of these kinds, and the grid.
+    pub fn of(points: Vec<(f64, SnapKind)>, grid: Option<(f64, f64)>) -> Snaps {
+        let (points, kinds) = points.into_iter().unzip();
+        Snaps { points, kinds, grid }
+    }
+
+    /// The kind of the target at `v` (the first listed of the points there, else a grid line), if `v` is one.
+    pub fn kind_at(&self, v: f64) -> Option<SnapKind> {
+        match self.points.iter().position(|x| (x - v).abs() < 1e-9) {
+            Some(i) => Some(self.kinds.get(i).copied().unwrap_or_default()),
+            None => self.line(v).filter(|l| (l - v).abs() < 1e-9).map(|_| SnapKind::Grid),
+        }
+    }
+
+    /// `nearest`, with the kind of what it snapped to.
+    pub fn nearest_kind(&self, t: f64, threshold: f64) -> Option<(f64, SnapKind)> {
+        self.nearest(t, threshold).and_then(|s| Some((s, self.kind_at(s)?)))
+    }
+
     /// The grid line nearest `t`.
     fn line(&self, t: f64) -> Option<f64> {
         self.grid.filter(|(step, _)| *step > 0.0).map(|(step, ph)| ((t - ph) / step).round() * step + ph).filter(|l| *l >= -1e-9)
@@ -499,19 +596,45 @@ pub fn snap_targets(project: &Project, exclude_id: Option<&str>) -> Vec<f64> {
 /// `snap_targets` without the edges of the events in `ids` (the ones being dragged); with `tracks` (Snap to All
 /// Events off), only the edges of events on those tracks (by id).
 pub fn snap_targets_except(project: &Project, ids: &[&str], tracks: Option<&[String]>) -> Vec<f64> {
+    snap_points_except(project, ids, tracks).into_iter().map(|p| p.0).collect()
+}
+
+/// `snap_targets`, each with its kind.
+pub fn snap_points(project: &Project, exclude_id: Option<&str>) -> Vec<(f64, SnapKind)> {
+    snap_points_except(project, exclude_id.as_slice(), None)
+}
+
+/// `snap_targets_except`, each point with its kind (`SnapKind`), in the order a tie is decided: the cursor, markers,
+/// the loop, regions, command markers, CD indexes and tracks, events' edges, event fades, track envelope points, and
+/// the timeline's start last (drawn as the grid).
+pub fn snap_points_except(project: &Project, ids: &[&str], tracks: Option<&[String]>) -> Vec<(f64, SnapKind)> {
+    use SnapKind as K;
     let tl = &project.timeline;
-    let mut v = vec![0.0, tl.cursor_position];
-    v.extend(tl.markers.iter().map(|m| m.position));
-    v.extend(tl.loop_region.iter().flat_map(|&(a, b)| [a, b]));
+    let mut v = vec![(tl.cursor_position, K::Cursor)];
+    v.extend(tl.markers.iter().map(|m| (m.position, K::Marker)));
+    v.extend(tl.loop_region.iter().flat_map(|&(a, b)| [(a, K::Loop), (b, K::Loop)]));
+    v.extend(tl.regions.iter().flat_map(|r| [(r.start, K::Region), (r.end, K::Region)]));
     // R18a: VEGAS snaps to command markers, CD indexes and CD track regions too.
-    v.extend(tl.commands.iter().map(|c| c.position).chain(tl.cd_indexes.iter().copied()).chain(tl.cd_tracks.iter().flat_map(|c| [c.start, c.end])));
+    v.extend(tl.commands.iter().map(|c| (c.position, K::CommandMarker)));
+    v.extend(tl.cd_indexes.iter().map(|&t| (t, K::CdIndex)));
+    v.extend(tl.cd_tracks.iter().flat_map(|c| [(c.start, K::CdTrack), (c.end, K::CdTrack)]));
     let on = |t: &Track| tracks.is_none_or(|ts| ts.contains(&t.id));
-    for c in tl.video_tracks.iter().chain(&tl.audio_tracks).filter(|t| on(t)).flat_map(|t| &t.clips) {
-        if !ids.contains(&c.id.as_str()) {
-            v.push(c.position);
-            v.push(c.position + c.duration);
+    let shown = || tl.video_tracks.iter().chain(&tl.audio_tracks).filter(|t| on(t));
+    let events = || shown().flat_map(|t| &t.clips).filter(|c| !ids.contains(&c.id.as_str()));
+    for c in events() {
+        v.push((c.position, K::Event));
+        v.push((c.position + c.duration, K::Event));
+    }
+    for c in events() {
+        if c.fade_in > 0.0 {
+            v.push((c.position + c.fade_in, K::EventFade));
+        }
+        if c.fade_out > 0.0 {
+            v.push((c.position + c.duration - c.fade_out, K::EventFade));
         }
     }
+    v.extend(shown().flat_map(|t| &t.envelopes).flat_map(|e| &e.points.keys).map(|k| (k.t, K::EnvelopePoint)));
+    v.push((0.0, K::Grid));
     v
 }
 
@@ -2553,6 +2676,85 @@ pub fn subclip_event(project: &mut Project, id: &str) -> Option<String> {
         sync_out(e);
     }
     Some(sub)
+}
+
+// ---- 14.14: Detect Scenes (VEGAS 23) ----
+
+/// The timeline times, strictly inside event `c`, where it shows media `m`'s scene changes (on each pass of a looping
+/// event), in order.
+// shortcut: placed at the event's plain rate, as media markers are, so a Velocity envelope moves them off.
+pub fn scene_times(c: &Clip, m: &MediaItem) -> Vec<f64> {
+    let Some(s) = &m.scenes else { return Vec::new() };
+    let (rate, end) = (c.rate.max(1e-9), c.position + c.duration);
+    let len = loop_len(c, m);
+    let mut out = Vec::new();
+    for &cut in &s.cuts {
+        let s = cut - m.file_time(0.0);
+        if s <= 0.0 || (m.duration > 0.0 && s >= m.duration) {
+            continue;
+        }
+        for pass in 0..10_000 {
+            let d = (s + pass as f64 * len.unwrap_or(0.0) - c.in_point) / rate;
+            if d > c.duration {
+                break;
+            }
+            let t = if c.reverse { end - d } else { c.position + d };
+            if d > 0.0 && t > c.position + 1e-6 && t < end - 1e-6 {
+                out.push(t);
+            }
+            if len.is_none() {
+                break;
+            }
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    out
+}
+
+/// Detect Scenes and Split: each event of `ids` is split where its media's scene changes show, together with the
+/// unlocked events grouped with it (its audio), so they stay in step. The number of cuts made.
+pub fn split_at_scenes(project: &mut Project, ids: &[String]) -> usize {
+    let mut cuts = 0;
+    for id in ids {
+        let Some(c) = project.clip(id).cloned() else { continue };
+        let Some(times) = media_of(project, &c).map(|m| scene_times(&c, m)) else { continue };
+        // From the last cut back: the piece keeping the id (and its group) is always the one still to split.
+        for t in times.into_iter().rev() {
+            let group = c.group.clone();
+            if split_where(project, t, |_, e| e.id == *id || (group.is_some() && e.group == group)) {
+                cuts += 1;
+            }
+        }
+    }
+    changed(project, cuts > 0);
+    cuts
+}
+
+/// Detect Scenes and Create Subclips: a subclip of media `id` for each of its scenes, named "<name> Scene n". Their
+/// ids (none when it has no scene change).
+pub fn subclips_at_scenes(project: &mut Project, id: &str) -> Vec<String> {
+    let Some(m) = project.media_pool.iter().find(|m| m.id == id) else { return Vec::new() };
+    let Some(s) = &m.scenes else { return Vec::new() };
+    let (name, dur, base) = (m.name.clone(), m.duration, m.file_time(0.0));
+    let mut bounds = vec![0.0];
+    bounds.extend(s.cuts.iter().map(|t| t - base).filter(|t| *t > 1e-6 && *t < dur - 1e-6));
+    bounds.push(dur);
+    if bounds.len() < 3 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (k, w) in bounds.windows(2).enumerate() {
+        if let Some(sub) = create_subclip(project, id, w[0], w[1] - w[0]) {
+            if let Some(m) = project.media_pool.iter_mut().find(|m| m.id == sub) {
+                m.name = format!("{name} Scene {}", k + 1);
+                // Its scene changes are its own edges.
+                m.scenes = None;
+            }
+            out.push(sub);
+        }
+    }
+    out
 }
 
 /// What Paste Event Attributes carries over (Selectively Paste Event Attributes picks).
@@ -4652,7 +4854,7 @@ mod tests {
         let t = [0.0, 5.0, 10.0];
         assert_eq!(snap(5.05, &t, 0.1), Some(5.0));
         assert_eq!(snap(5.5, &t, 0.1), None);
-        let s = Snaps { points: t.to_vec(), grid: None };
+        let s = Snaps { points: t.to_vec(), ..Default::default() };
         assert!((s.span(4.95, 2.0, 0.1) - 5.0).abs() < 1e-9); // start snaps
         assert!((s.span(2.98, 7.0, 0.1) - 3.0).abs() < 1e-9); // end snaps to 10
         assert_eq!(s.span(3.0, 1.0, 0.1), 3.0);
@@ -4661,7 +4863,7 @@ mod tests {
     /// R1: with Snap to Grid on a 1 s grid, times land on whole seconds; the nearer of a point and a line wins.
     #[test]
     fn snap_to_a_one_second_grid_lands_on_whole_seconds() {
-        let mut s = Snaps { points: vec![7.03], grid: Some((1.0, 0.0)) };
+        let mut s = Snaps { points: vec![7.03], grid: Some((1.0, 0.0)), ..Default::default() };
         for (t, want) in [(3.04, Some(3.0)), (11.97, Some(12.0)), (0.02, Some(0.0)), (5.5, None), (7.06, Some(7.03)), (6.98, Some(7.0))] {
             assert_eq!(s.nearest(t, 0.08), want, "{t}");
         }
@@ -4688,6 +4890,58 @@ mod tests {
         let all = snap_targets_except(&p, &[], None);
         let own = snap_targets_except(&p, &[], Some(&v1));
         assert!(all.contains(&7.0) && !own.contains(&7.0) && own.contains(&5.0) && own.contains(&0.0));
+    }
+
+    /// Every one of the 12 snap types of Preferences › Display is a kind of point a drag can snap to, and the snap
+    /// reports which one it hit (7 of them were never told apart before: the line took the event or grid colour).
+    #[test]
+    fn snaps_report_the_kind_of_point() {
+        use SnapKind as K;
+        let mut p = Project::new("t");
+        let tl = &mut p.timeline;
+        tl.cursor_position = 1.0;
+        tl.markers.push(Marker { position: 2.0, name: String::new(), color: [0; 3] });
+        tl.loop_region = Some((3.0, 30.0));
+        tl.regions.push(Region { start: 4.0, end: 31.0, name: String::new() });
+        tl.commands.push(CommandMarker { position: 5.0, ..Default::default() });
+        tl.cd_indexes.push(6.0);
+        tl.cd_tracks.push(CdTrack { start: 7.0, end: 32.0, ..Default::default() });
+        let mut c = Clip::new("e", 8.0, 4.0);
+        (c.fade_in, c.fade_out) = (1.0, 0.5); // fades end at 9.0 and start at 11.5
+        tl.video_tracks[0].clips.push(c);
+        tl.audio_tracks[0]
+            .envelopes
+            .push(Envelope { kind: EnvKind::Volume, points: Keyframes { keys: vec![Keyframe { t: 13.0, v: 0.0, curve: Curve::Linear }] } });
+        let mut pts = snap_points(&p, None);
+        pts.push((14.0, K::DragOrigin)); // the timeline adds where the dragged event started
+        let s = Snaps::of(pts, Some((100.0, 0.5)));
+        let want = [
+            (1.0, K::Cursor),
+            (2.0, K::Marker),
+            (3.0, K::Loop),
+            (4.0, K::Region),
+            (5.0, K::CommandMarker),
+            (6.0, K::CdIndex),
+            (7.0, K::CdTrack),
+            (8.0, K::Event),
+            (12.0, K::Event),
+            (9.0, K::EventFade),
+            (11.5, K::EventFade),
+            (13.0, K::EnvelopePoint),
+            (14.0, K::DragOrigin),
+            (100.5, K::Grid),
+        ];
+        for (t, k) in want {
+            assert_eq!(s.nearest_kind(t + 0.01, 0.05), Some((t, k)), "{t}");
+        }
+        let kinds: std::collections::HashSet<_> = want.iter().map(|w| w.1).chain([K::Grid]).collect();
+        assert_eq!(kinds.len(), K::ALL.len(), "every type can be hit");
+        assert_eq!(K::ALL.map(K::name)[3], "Drag Origin");
+        // Ties: the cursor over an event edge at the same time is the cursor; the timeline start is drawn as the grid.
+        p.timeline.cursor_position = 8.0;
+        let s = Snaps::of(snap_points(&p, None), None);
+        assert_eq!((s.kind_at(8.0), s.kind_at(0.0), s.kind_at(0.5)), (Some(K::Cursor), Some(K::Grid), None));
+        assert!(K::Event.on_track() && K::EventFade.on_track() && !K::Marker.on_track());
     }
 
     #[test]
@@ -6473,6 +6727,106 @@ mod tests {
         assert!(!set_stream(&mut p, &ids, false, 2) && set_stream(&mut p, &ids, false, 1));
         assert_eq!(p.timeline.audio_tracks[0].clips[0].stream, 1);
         assert!(!set_stream(&mut p, &ids, true, 1), "the video events have no media with a second stream");
+    }
+
+    /// 14.14: Detect Scenes and Split cuts an event (and its grouped audio) where its media's scene changes show,
+    /// following in point, rate and reverse; Create Subclips makes one subclip per scene.
+    #[test]
+    fn scenes_split_events_and_make_subclips() {
+        let mut p = Project::new("t");
+        p.timeline.add_video_track();
+        p.timeline.add_audio_track();
+        let scenes = Some(Scenes { threshold: 10.0, cuts: vec![2.0, 3.6, 9.0] });
+        p.media_pool.push(MediaItem {
+            id: "m".into(),
+            name: "cuts.mp4".into(),
+            duration: 6.0,
+            width: Some(320),
+            media_type: MediaType::Video,
+            scenes,
+            ..Default::default()
+        });
+        let mut v = Clip::new("v", 10.0, 5.0);
+        (v.id, v.media_id, v.in_point, v.group) = ("v".into(), Some("m".into()), 1.0, Some("g".into()));
+        let mut a = v.clone();
+        a.id = "a".into();
+        p.timeline.video_tracks[0].clips.push(v.clone());
+        p.timeline.audio_tracks[0].clips.push(a);
+        assert_eq!(scene_times(&v, &p.media_pool[0]), [11.0, 12.6]);
+        let mut fast = v.clone();
+        fast.rate = 2.0;
+        // Twice as fast it plays past the media's end and loops: the second pass shows the cuts again.
+        assert_eq!(scene_times(&fast, &p.media_pool[0]), [10.5, 11.3, 13.5, 14.3]);
+        let mut back = v.clone();
+        (back.reverse, back.in_point, back.duration) = (true, 0.0, 6.0);
+        let t = scene_times(&back, &p.media_pool[0]);
+        assert!((t[0] - 12.4).abs() < 1e-9 && (t[1] - 14.0).abs() < 1e-9, "{t:?}");
+        let before = p.clone();
+        assert_eq!(split_at_scenes(&mut p, &["v".to_string()]), 2);
+        let starts = |t: &Track| t.clips.iter().map(|c| (c.position, c.in_point)).collect::<Vec<_>>();
+        let close = |x: &[(f64, f64)], y: &[(f64, f64)]| {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9)
+        };
+        let want = [(10.0, 1.0), (11.0, 2.0), (12.6, 3.6)];
+        assert!(close(&starts(&p.timeline.video_tracks[0]), &want), "{:?}", starts(&p.timeline.video_tracks[0]));
+        assert!(close(&starts(&p.timeline.audio_tracks[0]), &want), "the grouped audio follows");
+        assert!(p.timeline.video_tracks[0].clips.iter().any(|c| c.id == "v"));
+        // Without scene changes nothing happens; a locked event stays whole.
+        let mut q = before.clone();
+        q.timeline.video_tracks[0].clips[0].locked = true;
+        q.timeline.audio_tracks[0].clips[0].locked = true;
+        assert_eq!(split_at_scenes(&mut q, &["v".to_string()]), 0);
+        // Subclips: one per scene, named after it, in file time.
+        let mut s = before;
+        let subs = subclips_at_scenes(&mut s, "m");
+        assert_eq!(subs.len(), 3);
+        let got: Vec<(String, f64, f64)> = subs
+            .iter()
+            .map(|id| s.media_pool.iter().find(|m| m.id == *id).unwrap())
+            .map(|m| (m.name.clone(), m.file_time(0.0), m.duration))
+            .collect();
+        assert_eq!(got[0].0, "cuts.mp4 Scene 1");
+        assert!(
+            (got[1].1 - 2.0).abs() < 1e-9 && (got[1].2 - 1.6).abs() < 1e-9 && (got[2].1 - 3.6).abs() < 1e-9 && (got[2].2 - 2.4).abs() < 1e-9,
+            "{got:?}"
+        );
+        s.media_pool[0].scenes = None;
+        assert!(subclips_at_scenes(&mut s, "m").is_empty());
+    }
+
+    /// 14.14: Normalize takes the peak from the media's loudness analysis only when the event plays the whole analysed
+    /// stream as it was decoded there.
+    #[test]
+    fn normalize_uses_the_analysed_peak_of_whole_media() {
+        let mut p = Project::new("t");
+        p.timeline.add_audio_track();
+        let l = Loudness { integrated: Some(-20.0), range: 1.0, true_peak: Some(-5.9), peak: Some(-6.0206) };
+        p.media_pool.push(MediaItem { id: "m".into(), duration: 4.0, channels: 2, audio_streams: 1, loudness: vec![l], ..Default::default() });
+        let mut c = Clip::new("a", 0.0, 4.0);
+        c.media_id = Some("m".into());
+        assert!((analysed_peak(&p, &c).unwrap() - 0.5).abs() < 1e-4);
+        c.duration = 9.0;
+        c.looping = true;
+        assert!(analysed_peak(&p, &c).is_some(), "looping over the whole media: the same peak");
+        for change in [
+            |c: &mut Clip| c.in_point = 0.5,
+            |c: &mut Clip| c.duration = 3.0,
+            |c: &mut Clip| c.rate = 2.0,
+            |c: &mut Clip| c.pitch_cents = 100.0,
+            |c: &mut Clip| c.channels = ChannelMap::LeftOnly,
+            |c: &mut Clip| c.stream = 1,
+        ] {
+            let mut d = c.clone();
+            change(&mut d);
+            assert_eq!(analysed_peak(&p, &d), None, "{:?}", (d.in_point, d.duration, d.rate, d.pitch_cents, d.channels, d.stream));
+        }
+        p.media_pool[0].channels = 6;
+        assert_eq!(analysed_peak(&p, &c), None, "a 5.1 stream is folded down for playback");
+        p.media_pool[0].channels = 1;
+        p.media_pool[0].loudness[0].peak = None;
+        assert_eq!(analysed_peak(&p, &c), Some(0.0), "silence: no gain");
+        p.media_pool[0].loudness.clear();
+        assert_eq!(analysed_peak(&p, &c), None, "not analysed");
     }
 
     /// R8a: the bus count adds Bus A, B... and removes the last ones, rerouting what went to them to the master; chains
