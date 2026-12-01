@@ -174,6 +174,8 @@ pub struct MeridianApp {
     surround: Option<ui::SurroundWin>,
     /// The FX window (event, track or output FX, generated media or a transition).
     fx_win: Option<ui::FxWindow>,
+    /// 10.24: the OFX overlay drag whose edits have their undo step already.
+    ofx_gesture: u64,
     /// User plug-in presets (%APPDATA%\MilanPro\presets.json), read at start and after the FX window saves or deletes one.
     user_presets: Vec<crate::engine::plugins::UserPreset>,
     grading: ui::ColorGrading,
@@ -295,9 +297,18 @@ impl MeridianApp {
             if ed.edits.is_empty() || self.project.fx_by_id_mut(&ed.instance).is_none_or(|f| f.plugin != ed.plugin) {
                 continue;
             }
-            let before = ed.by_user.then(|| self.project.clone());
+            // 10.24: an overlay's drag is one undo step, however many edits it sends.
+            let step = ed.by_user && (ed.gesture == 0 || ed.gesture != self.ofx_gesture);
+            let before = step.then(|| self.project.clone());
             let Some(fx) = self.project.fx_by_id_mut(&ed.instance) else { continue };
-            if crate::engine::ofx::apply_edits(fx, &ed.edits, ed.initial) {
+            let changed = match ed.at {
+                Some(at) => crate::engine::ofx::overlay::apply_edits_keyed(fx, &ed.edits, at),
+                None => crate::engine::ofx::apply_edits(fx, &ed.edits, ed.initial),
+            };
+            if changed {
+                if ed.gesture != 0 {
+                    self.ofx_gesture = ed.gesture;
+                }
                 if let Some(b) = before {
                     self.history.push(b);
                 }
@@ -598,6 +609,7 @@ impl MeridianApp {
             track_motion: None,
             surround: None,
             fx_win: None,
+            ofx_gesture: 0,
             // The demo harness never reads the user's files.
             user_presets: if launch.demo { Vec::new() } else { crate::engine::plugins::load_user_presets() },
             grading: Default::default(),
@@ -1064,7 +1076,17 @@ impl eframe::App for MeridianApp {
                         self.preview.visible = true;
                         preview_msg = ui::draw_preview_toolbar(bar, &mut self.preview, &mut self.preview_view, &mut dock_action);
                         let mut pb = Playback { playing: &mut self.playing, looping: &mut self.looping, play_start: self.play_start };
-                        ui::draw_preview(body, &mut self.project, &mut self.history, &mut self.preview, &mut self.preview_view, &mut pb);
+                        // 10.24: the on-screen controls of the OFX FX selected in the FX window.
+                        let overlay = self.fx_win.as_ref().and_then(|w| w.overlay_fx(&self.project));
+                        ui::draw_preview(
+                            body,
+                            &mut self.project,
+                            &mut self.history,
+                            &mut self.preview,
+                            &mut self.preview_view,
+                            &mut pb,
+                            overlay.as_ref(),
+                        );
                     }
                     Panel::ColorGrading => {
                         ui::color_grading_toolbar(bar, &mut self.grading, &self.project, &self.sel);
@@ -1510,6 +1532,8 @@ impl eframe::App for MeridianApp {
             let busy = busy || crate::engine::ram_status().building.is_some() || self.prerender.as_ref().is_some_and(|d| d.running());
             // OFX plug-ins' chooser tiles on their way from the plug-in host.
             let busy = busy || crate::engine::thumbs::hosted::pending() > 0;
+            // 10.24: an OFX overlay still being drawn.
+            let busy = busy || crate::engine::ofx::overlay::busy();
             shot.tick(ctx, busy || self.env_dialog || self.scrub > 0);
         }
     }
@@ -1626,6 +1650,92 @@ mod tests {
         let on = frame_texts(&mut app, &ctx);
         assert!(!off.contains(&len), "{len} shown with the option off: {off:?}");
         assert!(on.contains(&len), "{len} not shown: {on:?}");
+    }
+
+    /// The OFX test bundle (tools/ofx-test-plugin), built and placed in a folder of its own under the temp folder.
+    fn ofx_test_bundle() -> std::path::PathBuf {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
+        let target = repo.join("target").join("ofx-test-plugin");
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let mut cmd = std::process::Command::new(cargo);
+        cmd.args(["build", "--release", "--offline", "--quiet", "--manifest-path"])
+            .arg(repo.join("tools").join("ofx-test-plugin").join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target);
+        let st = crate::engine::proc::output(&mut cmd).expect("cargo runs");
+        assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
+        let dir = std::env::temp_dir().join("milan-agent").join("ofx-app").join(format!("bundles-{}", std::process::id()));
+        let win64 = dir.join("MilanTest.ofx.bundle").join("Contents").join("Win64");
+        std::fs::create_dir_all(&win64).unwrap();
+        std::fs::copy(target.join("release").join("milan_ofx_test.dll"), win64.join("MilanTest.ofx")).unwrap();
+        dir
+    }
+
+    /// 10.24 acceptance (after `cargo build --release`: the plug-in host and the test bundle): the OFX FX selected in the
+    /// FX window ("Test Crosshair" on the Video Output) draws its overlay over the Video Preview; a pen drag of its
+    /// crosshair there, made of synthetic input, moves its Center parameter to where the pen let go and is one undo
+    /// step, which Undo takes back.
+    #[test]
+    #[ignore]
+    fn ofx_overlay_drag_is_one_undo_step() {
+        use crate::engine::ofx;
+        use eframe::App;
+        let cache = ofx::scan::scan_all(&[ofx_test_bundle()], &[], &ofx::ScanCache::default(), false, &ofx::scan::describe_binary);
+        ofx::set_registry(&cache, &Default::default());
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let info = crate::engine::plugins::find("ofx:com.meridiannle.test.crosshair@1").expect("the test bundle's Test Crosshair");
+        let fx = crate::engine::plugins::new_fx(info, None);
+        let id = fx.id.clone();
+        app.project.timeline.master.video_fx.push(fx);
+        app.open_fx(crate::edit::FxTarget::VideoOutput);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut d = ui::input::Driver::with(ctx.clone());
+        let center = |app: &MeridianApp| {
+            let fx = app.project.timeline.master.video_fx.iter().find(|f| f.id == id).unwrap();
+            let e = crate::engine::plugins::eval(fx, 0.0).unwrap();
+            (e.f("center.x"), e.f("center.y"))
+        };
+        // The overlay is drawn in the plug-in host, then over the preview.
+        let mut drawn = None;
+        for _ in 0..500 {
+            d.frame(vec![], |c| app.update(c, &mut frame));
+            if let (Some(s), Some(last)) = (ofx::overlay::shown(&id), app.preview_view.ofx_overlay().last) {
+                assert!(s.error.is_none(), "{:?}", s.error);
+                if !s.drawing.cmds.is_empty() {
+                    drawn = Some(last);
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (rect, to_screen) = drawn.expect("the overlay is drawn over the Video Preview");
+        assert!(rect.width() > 100.0, "{rect:?}");
+        // Its starting values are in the project (no undo step for them).
+        let steps = app.history.lens().0;
+        assert_eq!(center(&app), (0.5, 0.5));
+        let s = &app.project.settings;
+        let (cw, ch) = (s.width as f64 * if s.par > 0.0 { s.par } else { 1.0 }, s.height as f64);
+        let (x, y) = to_screen.apply(cw / 2.0, ch / 2.0);
+        let (from, to) = (egui::pos2(x as f32, y as f32), egui::pos2(x as f32 + 60.0, y as f32 - 30.0));
+        d.drag(from, to, 5, |c| app.update(c, &mut frame));
+        assert!(ofx::overlay::settle(std::time::Duration::from_secs(20)));
+        for _ in 0..5 {
+            d.frame(vec![], |c| app.update(c, &mut frame));
+        }
+        let (cx, cy) = to_screen.inverse().unwrap().apply(to.x as f64, to.y as f64);
+        let (gx, gy) = center(&app);
+        assert!(
+            ((gx as f64) - cx / cw).abs() < 1e-3 && ((gy as f64) - cy / ch).abs() < 1e-3,
+            "Center {gx}, {gy}; the pen let go at {}, {}",
+            cx / cw,
+            cy / ch
+        );
+        assert!(gx > 0.5 && gy > 0.5, "right and up");
+        assert_eq!(app.history.lens().0, steps + 1, "the drag is one undo step");
+        app.exec(&ctx, Command::Undo);
+        assert_eq!(center(&app), (0.5, 0.5), "Undo takes the drag back");
+        ofx::close_hosts();
     }
 
     #[test]

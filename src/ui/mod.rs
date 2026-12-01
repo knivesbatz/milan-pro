@@ -19,6 +19,7 @@ mod media_panel;
 pub mod menus;
 mod mixer;
 pub mod monitors;
+pub mod ofx_overlay;
 mod overlays;
 pub mod palette;
 mod pancrop;
@@ -410,6 +411,23 @@ pub mod input {
     impl Driver {
         pub fn new() -> Self {
             Self { ctx: Context::default(), time: 0.0 }
+        }
+
+        /// Driving an existing context (the headless app's).
+        pub fn with(ctx: Context) -> Self {
+            Self { ctx, time: 0.0 }
+        }
+
+        /// A left-button drag from `from` to `to` in `steps` moves (a frame each), released at `to`.
+        pub fn drag(&mut self, from: Pos2, to: Pos2, steps: usize, mut ui: impl FnMut(&Context)) {
+            let button = |at, pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.frame(vec![Event::PointerMoved(from)], &mut ui);
+            self.frame(vec![button(from, true)], &mut ui);
+            for i in 1..=steps.max(1) {
+                self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / steps.max(1) as f32))], &mut ui);
+            }
+            self.frame(vec![button(to, false)], &mut ui);
+            self.frame(vec![], &mut ui);
         }
 
         /// One frame of a 1920x1080 screen, 20 ms after the last, with `events`, drawn by `ui`.
