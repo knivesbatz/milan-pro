@@ -19,6 +19,8 @@ mod media_panel;
 pub mod menus;
 mod mixer;
 pub mod monitors;
+// R59: Motion Tracking.
+mod motion_tracking;
 pub mod ofx_overlay;
 mod overlays;
 pub mod palette;
@@ -58,6 +60,7 @@ pub use mixer::{ConsolePrefs, ConsoleView, feed_levels, mixer_toolbar, mixing_co
 pub use media_panel::{MediaView, draw_media_browser, draw_media_toolbar};
 pub use overlays::{OverlaysView, draw_overlays, draw_overlays_toolbar, overlay_dialogs, place_in_layout};
 pub use menus::{MenuAction, add_marker, draw_menu_bar, pick_media};
+pub use motion_tracking::MotionTrackWin;
 pub use pancrop::PanCropWin;
 pub use plugin_manager::{PluginManager, plugin_manager, plugin_manager_toolbar};
 pub use preview::{MediaShown, PreviewView, draw_external, draw_preview, draw_preview_toolbar};

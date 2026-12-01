@@ -1247,6 +1247,54 @@ pub struct Clip {
     /// moves this one by as much; this one still moves on its own (VEGAS).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_parent: Option<String>,
+    /// R59 (video): Motion Tracking's region over the source picture and where the tracker followed it. None until a
+    /// region is drawn; a project saved before R59 has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_track: Option<MotionTrack>,
+}
+
+/// R59: Motion Tracking. `region` is the box drawn over the event's source picture (x0, y0, x1, y1, normalised to the
+/// picture) at event time `at`; the shape inside it is the region tracked. Each key of `keys` (event-relative, one
+/// per frame tracked) moves the region: its centre to (x, y), scaled by `scale` and turned `rot` degrees (clockwise
+/// on screen) about that centre, so the key at `at` is the box as drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MotionTrack {
+    #[serde(default, deserialize_with = "lenient")]
+    pub shape: TrackShape,
+    pub region: [f32; 4],
+    #[serde(default)]
+    pub at: f64,
+    /// Track scale and rotation as well as position (off: position only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub similarity: bool,
+    #[serde(default, skip_serializing_if = "Keyframes::is_empty")]
+    pub keys: Keyframes<TrackPoint>,
+}
+
+/// R59: the shape of a Motion Tracking region inside its box.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrackShape {
+    #[default]
+    Rectangle,
+    Ellipse,
+}
+
+/// R59: one frame of a motion track: the region's centre (normalised to the source picture), its scale and its
+/// rotation (degrees, clockwise on screen) against the region as drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TrackPoint {
+    pub x: f32,
+    pub y: f32,
+    #[serde(default = "one32")]
+    pub scale: f32,
+    #[serde(default)]
+    pub rot: f32,
+}
+
+impl Default for TrackPoint {
+    fn default() -> Self {
+        Self { x: 0.5, y: 0.5, scale: 1.0, rot: 0.0 }
+    }
 }
 
 /// One Pan/Crop mask path. Positive shows inside it, Negative hides inside it; the positive paths add together, the
@@ -2442,6 +2490,7 @@ impl Clip {
             fade_in_db: None,
             fade_out_db: None,
             sync_parent: None,
+            motion_track: None,
         }
     }
 

@@ -180,6 +180,8 @@ pub struct MeridianApp {
     /// The modeless Event Pan/Crop and Track Motion windows.
     pan_crop: Option<ui::PanCropWin>,
     track_motion: Option<ui::TrackMotionWin>,
+    /// R59: the Motion Tracking window (its run, and its region and path over the Video Preview).
+    motion_tracking: Option<ui::MotionTrackWin>,
     /// R10b: the Surround Panner.
     surround: Option<ui::SurroundWin>,
     /// The FX window (event, track or output FX, generated media or a transition).
@@ -635,6 +637,7 @@ impl MeridianApp {
             default_track: None,
             pan_crop: None,
             track_motion: None,
+            motion_tracking: None,
             surround: None,
             fx_win: None,
             ofx_gesture: 0,
@@ -1144,6 +1147,7 @@ impl eframe::App for MeridianApp {
                             &mut pb,
                             overlay.as_ref(),
                             media_shown.take(),
+                            self.motion_tracking.as_mut(),
                         );
                     }
                     Panel::ColorGrading => {
@@ -2107,6 +2111,91 @@ o such folder\clip.mp4"
             assert!(texts.iter().any(|t| t == text), "{text}: {texts:?}");
         }
         assert_eq!(app.history.lens().0, 2, "preferences and dialogs are no undo steps");
+    }
+
+    /// R59: Motion Tracking through the headless app. Tools › Video › Motion Tracking is greyed without a video event
+    /// and opens on the selected one; a region (as a drag over the Video Preview draws it) and Track Forward run on the
+    /// worker over a generated title moving across the frame while the app draws its frames; the run goes into the
+    /// event as one undo step and the status bar says how many frames; Apply onto the other track's Track Motion is
+    /// one more, with a key a frame.
+    #[test]
+    fn r59_motion_tracking() {
+        use crate::project::{Clip, Curve, Keyframe, Keyframes, MediaItem, MediaType, TrackShape};
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        assert!(!app.cmd_state().enabled(Command::MotionTracking));
+        let p = &mut app.project;
+        (p.settings.width, p.settings.height, p.settings.frame_rate) = (640, 360, 30.0);
+        while p.timeline.video_tracks.len() < 2 {
+            p.timeline.add_video_track();
+        }
+        let mut fx = crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.gen.text").unwrap(), None);
+        fx.text.insert("text".into(), "MILAN".into());
+        let key = |t: f64, v: f32| Keyframe { t, v, curve: Curve::Linear };
+        fx.params.insert("x".into(), Keyframes { keys: vec![key(0.0, 0.4), key(1.0, 0.55)] });
+        fx.params.insert("size".into(), Keyframes { keys: vec![key(0.0, 0.2)] });
+        let title = MediaItem {
+            id: "t".into(),
+            name: "Title".into(),
+            duration: 1.0,
+            media_type: MediaType::Video,
+            generator: Some(fx),
+            width: Some(640),
+            height: Some(360),
+            ..Default::default()
+        };
+        let solid = crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.gen.solid").unwrap(), None);
+        let pip = MediaItem {
+            id: "s".into(),
+            name: "Solid".into(),
+            duration: 1.0,
+            media_type: MediaType::Video,
+            generator: Some(solid),
+            width: Some(640),
+            height: Some(360),
+            ..Default::default()
+        };
+        p.media_pool.extend([title.clone(), pip.clone()]);
+        let c = Clip::from_media(&title, 0.0);
+        let id = c.id.clone();
+        p.timeline.video_tracks[0].clips.push(c);
+        p.timeline.video_tracks[1].clips.push(Clip::from_media(&pip, 0.0));
+        app.sel.clips = vec![id.clone()];
+        assert!(app.cmd_state().enabled(Command::MotionTracking));
+        app.exec(&ctx, Command::MotionTracking);
+        assert!(app.motion_tracking.as_ref().is_some_and(|w| w.clip == id));
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|t| t.contains("Drag a box in the Video Preview")), "{texts:?}");
+        // The region a drag over the picture draws (one undo step).
+        let r = [(256.0 - 60.0) / 640.0, 0.3, (256.0 + 60.0) / 640.0, 0.7];
+        assert!(app.edit(|p| crate::edit::set_motion_region(p, &id, TrackShape::Rectangle, r, 0.0)));
+        app.project.timeline.cursor_position = 0.0;
+        let w = app.motion_tracking.as_mut().unwrap();
+        assert_eq!(w.track(&ctx, &app.project, 1, i64::MAX), None);
+        let start = std::time::Instant::now();
+        while app.motion_tracking.as_ref().is_some_and(|w| w.busy()) && start.elapsed().as_secs() < 60 {
+            frame_texts(&mut app, &ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        frame_texts(&mut app, &ctx);
+        assert_eq!(app.message.as_deref(), Some("Motion Tracking: 29 frames tracked."));
+        let mt = app.project.clip(&id).unwrap().motion_track.clone().unwrap();
+        assert_eq!((mt.keys.keys.len(), app.history.lens().0), (30, 2));
+        assert!((mt.keys.at(29.0 / 30.0).x as f64 * 640.0 - (256.0 + 96.0 * 29.0 / 30.0)).abs() < 0.75, "{:?}", mt.keys.keys.last());
+        assert!((app.project.timeline.cursor_position - 29.0 / 30.0).abs() < 1e-9, "the cursor on the last frame tracked");
+        // Apply onto track 2's Track Motion at the cursor: one undo step, a key a frame.
+        let targets = crate::edit::motion_targets(&app.project, &id);
+        let (target, label) = targets.iter().find(|t| matches!(t.0, crate::edit::TrackTarget::TrackMotion(_))).cloned().unwrap();
+        let w = app.motion_tracking.as_ref().unwrap();
+        let said = w.apply(&mut app.project, &mut app.history, &target, &label);
+        assert!(said.contains("Track Motion of track 2"), "{said}");
+        let m = &app.project.timeline.video_tracks[1].motion;
+        assert_eq!((m.keys.len(), app.history.lens().0), (30, 3));
+        // Anchored at the cursor (the last frame): the picture there stays where it is, and moved with the title before.
+        assert!(m.at(29.0 / 30.0).x.abs() < 1e-6 && (m.at(0.0).x as f64 * 640.0 + 96.0 * 29.0 / 30.0).abs() < 1.5, "{:?}", m.at(0.0));
+        app.exec(&ctx, Command::Undo);
+        assert!(app.project.timeline.video_tracks[1].motion.keys.is_empty());
     }
 
     /// R58 acceptance (needs FFmpeg): Apply Non-Real-Time Event FX renders an audio event with its FX (a 0.1 s delay,

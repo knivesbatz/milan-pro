@@ -1,5 +1,5 @@
 //! Keyframe and envelope maths (pure): curve shapes, interpolation and key editing.
-use crate::project::{Curve, EnvKind, Envelope, Halo, Keyframe, Keyframes, Motion, PanCrop, smooth_fade};
+use crate::project::{Curve, EnvKind, Envelope, Halo, Keyframe, Keyframes, Motion, PanCrop, TrackPoint, smooth_fade};
 
 impl Curve {
     /// Progress 0..=1 through a segment, shaped: shape(0) = 0, shape(1) = 1, monotonic.
@@ -76,6 +76,14 @@ impl Lerp for Halo {
         let v = |h: &Halo| [h.x, h.y, h.blur, h.intensity, h.color[0], h.color[1], h.color[2]];
         let [x, y, blur, intensity, r, g, bl] = v(self).lerp(&v(b), s);
         Halo { x, y, blur, intensity, color: [r, g, bl] }
+    }
+}
+
+/// R59: a motion track key.
+impl Lerp for TrackPoint {
+    fn lerp(&self, b: &Self, s: f32) -> Self {
+        let [x, y, scale, rot] = [self.x, self.y, self.scale, self.rot].lerp(&[b.x, b.y, b.scale, b.rot], s);
+        TrackPoint { x, y, scale, rot }
     }
 }
 

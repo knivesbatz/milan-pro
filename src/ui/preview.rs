@@ -224,7 +224,9 @@ fn save_snapshot(preview: &Preview) -> Option<String> {
 
 /// Body: frame in the `preview_bg` surround, a 22 px transport row and the status block. A video FX tile dropped on
 /// the picture goes on the Video Output FX (one undo step). 10.24: `overlay`, the OFX FX selected in the FX window
-/// when it has on-screen controls: they are drawn over the frame and take the pen and keys there.
+/// when it has on-screen controls: they are drawn over the frame and take the pen and keys there. R59: `tracking`, the
+/// Motion Tracking window while it is open: its region and path over the frame, and a drag there draws the region.
+#[allow(clippy::too_many_arguments)] // the window's state, the project and what is drawn over the picture
 pub fn draw_preview(
     ui: &mut Ui,
     project: &mut Project,
@@ -234,6 +236,7 @@ pub fn draw_preview(
     pb: &mut Playback,
     overlay: Option<&Fx>,
     media: Option<MediaShown>,
+    tracking: Option<&mut super::MotionTrackWin>,
 ) {
     let t = theme::get();
     let rect = ui.max_rect();
@@ -357,6 +360,12 @@ pub fn draw_preview(
     if let Some(fx) = overlay.filter(|_| !preview.mute) {
         let input = !view.split && grid.is_none();
         super::ofx_overlay::show(ui, project, frame, fx, &mut view.ofx, input, t.preview_bg);
+    }
+    // R59: Motion Tracking's region and path (the project frame as it is, not turned by an output rotation).
+    // shortcut: nothing is drawn with an output rotation set; map through the rotation if tracking such projects matters.
+    let unturned = project.settings.rotation % 360 == 0;
+    if let Some(w) = tracking.filter(|_| unturned && !view.split && !preview.mute && media.is_none() && grid.is_none()) {
+        w.preview(ui, project, history, frame);
     }
 
     // The transport row and the status block sit on a chrome bar under the picture.

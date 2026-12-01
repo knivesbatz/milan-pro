@@ -12,6 +12,9 @@ pub use media_ops::*;
 // R59: the Audio CD layout.
 mod audio_cd;
 pub use audio_cd::*;
+// R59: Motion Tracking (the region, the track and Apply).
+mod motion_track;
+pub use motion_track::*;
 
 /// Source length a clip may not exceed; None = unlimited (images, generated, unknown or unprobed media). A looping
 /// event's is infinite: it may run on past its media's end (which repeats), while its in point stays at or after 0.
@@ -3692,6 +3695,11 @@ pub fn shift_clip_keys(clip: &mut Clip, dt: f64) {
     }
     for k in clip.fx.iter_mut().flat_map(|f| f.params.values_mut()) {
         shift_keys(k, dt);
+    }
+    // R59: the motion track, and where its region was drawn.
+    if let Some(m) = &mut clip.motion_track {
+        shift_keys(&mut m.keys, dt);
+        m.at += dt;
     }
 }
 

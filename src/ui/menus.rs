@@ -392,6 +392,7 @@ impl CmdState {
             LayOutAudioCd => self.audio_events,
             BurnAudioCd(_) => self.cd_layout,
             ExtractAudioCd | MidiTimecode | MidiClock | MidiTrigger | TimeDisplayShows(_) => true,
+            MotionTracking => self.video_clip,
             ExportSubtitles => self.subtitle_tracks,
             // R60.
             RunScript | RescanScripts => true,
@@ -543,7 +544,7 @@ pub fn unfinished(c: Command) -> Option<Why> {
     Some(match c {
         // Shift+F1 context help: every control already says what it does (and why it is greyed) when hovered.
         WhatsThis => Fixed("hover text does its job: every control says what it does, and why, when it is greyed"),
-        DeviceExplorer | Dashboard | MotionTracking | TextToSpeech => NotPlanned("R59"),
+        DeviceExplorer | Dashboard | TextToSpeech => NotPlanned("R59"),
         SnapMarkers | Waveforms | EventButtons | FadeLengths | EdgeFrames | TakeInfo | EventHeaders => ALWAYS_ON,
         _ => return None,
     })

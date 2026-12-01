@@ -58,6 +58,8 @@ pub mod surround;
 pub mod sync;
 pub mod tempo;
 pub mod thumbs;
+// R59: Motion Tracking (the KLT tracker and its job).
+pub mod track;
 pub mod transition;
 pub mod vdecode;
 pub mod vfx;

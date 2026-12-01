@@ -1499,6 +1499,10 @@ impl MeridianApp {
                 });
             }
             EventPanCrop => self.pan_crop = self.focus_clip(true).and_then(|id| ui::PanCropWin::open(&self.project, &id)),
+            // R59: Motion Tracking for the selected video event (a run going on keeps its window).
+            MotionTracking if !self.motion_tracking.as_ref().is_some_and(|w| w.busy()) => {
+                self.motion_tracking = self.focus_clip(true).and_then(|id| ui::MotionTrackWin::open(&self.project, &id));
+            }
             TrackMotion => {
                 let id = self.focus_of(true).map(|i| self.project.timeline.video_tracks[i].id.clone());
                 self.track_motion = id.and_then(|id| ui::TrackMotionWin::open(&self.project, &id));
@@ -2517,6 +2521,7 @@ impl MeridianApp {
         self.recorded = None;
         self.lib = Default::default();
         (self.pan_crop, self.track_motion, self.fx_win, self.surround) = (None, None, None, None);
+        self.motion_tracking = None;
         (self.paste_repeat, self.paste_attrs, self.cursor_preview, self.sel_history) = (None, None, None, Default::default());
         self.playing = false;
         self.message = None;
@@ -2731,6 +2736,17 @@ impl MeridianApp {
         }
         if self.track_motion.as_mut().is_some_and(|w| !w.show(ctx, &mut self.project, &mut self.history)) {
             self.track_motion = None;
+        }
+        // R59: Motion Tracking follows the selected video event while nothing tracks.
+        let focus = self.focus_clip(true);
+        if let Some(w) = &mut self.motion_tracking {
+            let (open, msg) = w.show(ctx, &mut self.project, &mut self.history, focus);
+            if msg.is_some() {
+                self.message = msg;
+            }
+            if !open {
+                self.motion_tracking = None;
+            }
         }
         if self.surround.as_mut().is_some_and(|w| !w.show(ctx, &mut self.project, &mut self.history)) {
             self.surround = None;
