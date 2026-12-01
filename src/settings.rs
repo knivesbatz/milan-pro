@@ -147,7 +147,8 @@ pub struct Prefs {
     pub toolbars: BTreeMap<String, Vec<String>>,
     /// R16b: the Video Scopes window's scopes, their settings and Update Scopes while Playing.
     pub scopes: crate::ui::ScopePrefs,
-    /// R16c: Options › Loudness Meters, and Preferences › Audio › "Open editor when new loudness log is generated".
+    /// R16c: Options › Loudness Meters, and Preferences › Audio › "Open editor when Tools › Generate Loudness Log makes a
+    /// new log".
     pub loudness: crate::ui::LoudPrefs,
     /// R17b: Tools › Multicamera › Edit Multicamera Audio with Video (a take choice also switches the multicamera audio)
     /// and Show Full Frame in External Monitor; both off, as in VEGAS.

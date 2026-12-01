@@ -834,8 +834,8 @@ impl MeridianApp {
         self.message = Some("Generating the loudness log...".into());
     }
 
-    /// Each frame: a finished loudness log is reported and, with Preferences › Audio › "Open editor when new loudness log
-    /// is generated", opened in the text editor.
+    /// Each frame: a finished loudness log is reported and, with Preferences › Audio › "Open editor when Tools › Generate
+    /// Loudness Log makes a new log", opened in the text editor (a render's log never is).
     pub(super) fn tick_loudness_log(&mut self) {
         use crate::render::Status;
         let Some(job) = &self.loud_log else { return };
