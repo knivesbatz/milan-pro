@@ -278,6 +278,10 @@ pub struct AudioDesc {
     /// a scan before it (stereo).
     #[serde(default)]
     pub layouts: Vec<u32>,
+    /// Side-chain: the channels of its first auxiliary audio input (a VST3 `kAux` input bus, a CLAP input port that is
+    /// not main), which Milan feeds from a track or bus; 0 without one (or from a scan before it).
+    #[serde(default)]
+    pub sidechain: u32,
 }
 
 /// One parameter of an audio effect. VST3 values are normalized 0..=1 (as the API has them); CLAP values are plain.
@@ -336,6 +340,10 @@ pub struct AInstance {
     /// channels. 0: as the instance is (stereo when it is made).
     #[serde(default)]
     pub channels: u32,
+    /// Side-chain: its auxiliary input is fed (VST3: the bus is activated); `AProcess` blocks carry the side-chain
+    /// (interleaved stereo) after the output.
+    #[serde(default)]
+    pub side: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -347,6 +355,10 @@ pub struct AProcess {
     pub playing: bool,
     pub shm: String,
     pub shm_size: u64,
+    /// Ramps: parameter values within the block as (parameter id, frame, value), in frame order: sample-accurate
+    /// automation (VST3 queue points, CLAP events at their frames).
+    #[serde(default)]
+    pub ramps: Vec<(u32, u32, f64)>,
 }
 
 /// A plug-in's state: its processor's (component) and its controller's bytes, base64.

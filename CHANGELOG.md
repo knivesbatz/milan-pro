@@ -8,6 +8,13 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **Side-chain inputs for VST3 and CLAP effects:** an effect with a side-chain input (a VST3 aux bus, a CLAP input
+  port that is not main) shows Side-chain: None / Track 2 / Bus A... in the audio FX window on a track, bus or the
+  master; it hears that track or bus after its FX and before its fader, rendered first and lined up sample-exactly by
+  plug-in delay compensation. A loop is refused with the reason. Kept in the project.
+- **Sample-accurate automation for VST3 and CLAP effects:** keyframes and FX automation envelopes move a plug-in's
+  parameters within a block (a point every 32 samples and at every key: VST3 parameter-change queue points, CLAP value
+  events at their sample), no longer once per 1024-sample block.
 - **External Control (R59):** a Mackie Control surface over MIDI (Preferences › External Control & Automation: the
   device type and its MIDI input and output; Options › External Control turns it on). Play, Stop, Record, Rewind,
   Fast Forward and Cycle (Loop Playback); the jog wheel moves the cursor a frame a click (a second with Scrub lit);

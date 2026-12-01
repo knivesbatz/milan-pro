@@ -5,8 +5,10 @@
 //! "Milan Test Crash" (a single-component effect whose process writes to a null pointer) and "Milan Test Hang"
 //! (a single-component effect whose process never returns).
 //! Buses: "Milan Test Surround" (mono, stereo, 5.1, 7.1) and "Milan Test Mono" (mono only), a gain per speaker
-//! (`surround.rs`).
+//! (`surround.rs`). Side-chain and ramps: "Milan Test Ducker", with a side-chain input bus and a Level parameter
+//! followed sample by sample (`sidechain.rs`).
 #![allow(non_snake_case, clippy::missing_safety_doc)]
+mod sidechain;
 mod surround;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
@@ -902,13 +904,14 @@ impl Class for Factory {
 }
 
 /// (cid, category, name, sub categories)
-const CLASSES: [(TUID, &str, &str, &str); 6] = [
+const CLASSES: [(TUID, &str, &str, &str); 7] = [
     (GainProcessor::CID, "Audio Module Class", "Milan Test Gain", "Fx|Tools"),
     (GainController::CID, "Component Controller Class", "Milan Test Gain Controller", ""),
     (Bad::CRASH, "Audio Module Class", "Milan Test Crash", "Fx"),
     (Bad::HANG, "Audio Module Class", "Milan Test Hang", "Fx"),
     (surround::Multi::SURROUND, "Audio Module Class", "Milan Test Surround", "Fx|Surround"),
     (surround::Multi::MONO, "Audio Module Class", "Milan Test Mono", "Fx|Mono"),
+    (sidechain::Ducker::CID, "Audio Module Class", "Milan Test Ducker", "Fx|Dynamics"),
 ];
 
 impl IPluginFactoryTrait for Factory {
@@ -949,6 +952,8 @@ impl IPluginFactoryTrait for Factory {
             ComWrapper::new(surround::Multi::surround()).to_com_ptr::<FUnknown>()
         } else if cid == surround::Multi::MONO {
             ComWrapper::new(surround::Multi::mono()).to_com_ptr::<FUnknown>()
+        } else if cid == sidechain::Ducker::CID {
+            ComWrapper::new(sidechain::Ducker::new()).to_com_ptr::<FUnknown>()
         } else {
             None
         };

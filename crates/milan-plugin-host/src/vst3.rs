@@ -6,7 +6,11 @@
 //! Buses: the main buses are set to the node's speaker arrangement (`setBusArrangements`: mono, stereo, 5.1, 7.1,
 //! `layout::vst3_arrangement`) when the plug-in takes it, else to the fallback `layout::fit` picks (the front pair,
 //! one instance per channel, stereo on a mono node); its channels are mapped to Milan's order by speaker
-//! (`layout::vst3_order`). Other buses (side chains) keep their arrangement and get no audio.
+//! (`layout::vst3_order`). Other buses keep their arrangement and stay inactive, but side-chain: the first `kAux` input
+//! bus (`aux_bus`) is activated while Milan feeds it (`AInstance::side`, set with the instance inactive) and gets the
+//! side-chain from shared memory as `ProcessData.inputs[1]` (a mono aux bus the mean of its two channels).
+//! Ramps: a parameter that moves within a block reaches the processor as the points of its `IParameterChanges` queue
+//! (`AProcess::ramps`), after the values set at frame 0.
 #![allow(clippy::missing_safety_doc)]
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -386,10 +390,15 @@ struct Changes {
 
 impl Changes {
     fn add(&self, id: u32, value: f64) {
+        self.point(id, 0, value);
+    }
+
+    /// Ramps: a point of parameter `id` at frame `offset` (added in frame order).
+    fn point(&self, id: u32, offset: i32, value: f64) {
         let mut q = lock(&self.queues);
         match q.iter().find(|q| q.id == id) {
-            Some(q) => lock(&q.points).push((0, value)),
-            None => q.push(ComWrapper::new(Queue { id, points: Mutex::new(vec![(0, value)]) })),
+            Some(q) => lock(&q.points).push((offset, value)),
+            None => q.push(ComWrapper::new(Queue { id, points: Mutex::new(vec![(offset, value)]) })),
         }
     }
 
@@ -626,6 +635,22 @@ fn arrange(component: &ComPtr<IComponent>, processor: &ComPtr<IAudioProcessor>, 
     }
 }
 
+/// Side-chain: the first auxiliary (`kAux`) audio input bus, as (index, channels); None without one.
+fn aux_bus(component: &ComPtr<IComponent>, processor: &ComPtr<IAudioProcessor>) -> Option<(i32, u32)> {
+    let din = BusDirections_::kInput as BusDirection;
+    unsafe {
+        (1..component.getBusCount(MediaTypes_::kAudio as MediaType, din)).find_map(|k| {
+            let mut info: BusInfo = std::mem::zeroed();
+            if !ok(component.getBusInfo(MediaTypes_::kAudio as MediaType, din, k, &mut info)) || info.busType != BusTypes_::kAux as BusType {
+                return None;
+            }
+            let mut a = 0u64;
+            let ch = if ok(processor.getBusArrangement(din, k, &mut a)) && a != 0 { a.count_ones() } else { info.channelCount.max(0) as u32 };
+            (ch > 0).then_some((k, ch))
+        })
+    }
+}
+
 struct Instance {
     component: ComPtr<IComponent>,
     processor: ComPtr<IAudioProcessor>,
@@ -655,6 +680,11 @@ struct Instance {
     twins: Vec<Instance>,
     /// The channels it does not process, delayed by its latency.
     through: Through,
+    /// Side-chain: its first aux input bus (index, channels), whether it is active and fed, and the channels of the
+    /// input buses after the main one up to it (the ones before it silent).
+    aux: Option<(i32, u32)>,
+    side: bool,
+    aux_bufs: Vec<Vec<f32>>,
 }
 
 pub struct Module {
@@ -732,6 +762,7 @@ impl Module {
                         d.params = inst.params.clone();
                         d.latency = inst.latency;
                         d.tail = inst.tail;
+                        d.sidechain = inst.aux.map_or(0, |a| a.1);
                         // Buses: the layouts its main bus takes (set while inactive, as the API wants).
                         inst.activate(false);
                         d.layouts = layout::WIDTHS.into_iter().filter(|&w| arrange(&inst.component, &inst.processor, w).is_some()).collect();
@@ -861,8 +892,12 @@ impl Module {
             }
             component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection, 0, 1);
             component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kOutput as BusDirection, 0, 1);
+            // Side-chain: its aux bus is on while Milan feeds it.
+            let aux = aux_bus(&component, &processor);
+            let side = inst.side && aux.is_some();
             for k in 1..ins {
-                component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection, k, 0);
+                let on = side && aux.is_some_and(|a| a.0 == k);
+                component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection, k, on as TBool);
             }
             for k in 1..outs {
                 component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kOutput as BusDirection, k, 0);
@@ -897,6 +932,9 @@ impl Module {
                 order,
                 twins: Vec::new(),
                 through: Through::default(),
+                aux,
+                side,
+                aux_bufs: Vec::new(),
             };
             me.params = me.read_params();
             // The controller learns the component's starting state (the SDK's way of syncing the two).
@@ -1068,6 +1106,26 @@ impl Instance {
                 self.processing = false;
             }
         }
+    }
+
+    /// Side-chain: its aux bus active (fed) or not; switched with the processor inactive, as the API wants.
+    fn set_side(&mut self, on: bool) {
+        for t in &mut self.twins {
+            t.set_side(on);
+        }
+        let Some((k, _)) = self.aux else { return };
+        if self.side == on {
+            return;
+        }
+        unsafe {
+            let was = self.processing;
+            self.activate(false);
+            self.component.activateBus(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection, k, on as TBool);
+            if was {
+                self.activate(true);
+            }
+        }
+        self.side = on;
     }
 
     /// Every parameter with its names and (program lists) options.
@@ -1265,15 +1323,19 @@ impl Instance {
     fn process(&mut self, p: &AProcess, shm: &mut [u8]) -> Result<AOut, String> {
         let n = p.frames as usize;
         let w = self.node as usize;
-        if shm.len() < n * w * 8 {
+        let side_len = if p.inst.side { n * 8 } else { 0 };
+        if shm.len() < n * w * 8 + side_len {
             return Err("the audio memory is too small for the block".into());
         }
-        let (input, output) = shm[..n * w * 8].split_at_mut(n * w * 4);
+        self.set_side(p.inst.side);
+        let (io, rest) = shm.split_at_mut(n * w * 8);
+        let (input, output) = io.split_at_mut(n * w * 4);
         let input: &[f32] = bytemuck::cast_slice(input);
+        let side: Option<&[f32]> = p.inst.side.then(|| bytemuck::cast_slice(&rest[..side_len]));
         let mut sc = Scatter::new(n, w);
-        let changed = self.block(p, input, &mut sc)?;
+        let changed = self.block(p, input, side, &mut sc)?;
         for t in &mut self.twins {
-            t.block(p, input, &mut sc)?;
+            t.block(p, input, side, &mut sc)?;
         }
         sc.finish(input, bytemuck::cast_slice_mut(output), &mut self.through, self.latency as usize);
         let mut out = self.out();
@@ -1291,9 +1353,9 @@ impl Instance {
         Ok(out)
     }
 
-    /// Its main bus's channels of node frames `input` through the processor, added into `sc`; the values the
-    /// processor changed itself.
-    fn block(&mut self, p: &AProcess, input: &[f32], sc: &mut Scatter) -> Result<Vec<(u32, f64)>, String> {
+    /// Its main bus's channels of node frames `input` (side-chain: and `side`, interleaved stereo, on its aux bus)
+    /// through the processor, added into `sc`; the values the processor changed itself.
+    fn block(&mut self, p: &AProcess, input: &[f32], side: Option<&[f32]>, sc: &mut Scatter) -> Result<Vec<(u32, f64)>, String> {
         let n = p.frames as usize;
         let nb = self.bufs.len() / 2;
         layout::gather(input, self.node as usize, &self.order, &mut self.bufs[..nb]);
@@ -1301,9 +1363,51 @@ impl Instance {
             b.clear();
             b.resize(n, 0.0);
         }
+        // Side-chain: the input buses after the main one up to the aux bus (the others silent), the aux one fed.
+        let aux = self.aux.filter(|_| self.side);
+        let extra: Vec<u32> = match aux {
+            Some((k, ch)) => (1..=k)
+                .map(|b| {
+                    let mut a = 0u64;
+                    let got = unsafe { self.processor.getBusArrangement(BusDirections_::kInput as BusDirection, b, &mut a) };
+                    if b == k {
+                        ch
+                    } else if ok(got) {
+                        a.count_ones()
+                    } else {
+                        0
+                    }
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let total: usize = extra.iter().map(|&c| c as usize).sum();
+        self.aux_bufs.resize_with(total, Vec::new);
+        for b in &mut self.aux_bufs {
+            b.clear();
+            b.resize(n, 0.0);
+        }
+        if let (Some((_, ch)), Some(side)) = (aux, side) {
+            let first = total - ch as usize;
+            for (k, f) in side.chunks_exact(2).take(n).enumerate() {
+                if ch == 1 {
+                    self.aux_bufs[first][k] = (f[0] + f[1]) * 0.5;
+                } else {
+                    self.aux_bufs[first][k] = f[0];
+                    self.aux_bufs[first + 1][k] = f[1];
+                }
+            }
+        }
         let changes = ComWrapper::new(Changes::default());
         for (id, v) in self.pending.drain(..) {
-            changes.add(id, v);
+            // A ramped parameter starts with its first point.
+            if !p.ramps.iter().any(|r| r.0 == id) {
+                changes.add(id, v);
+            }
+        }
+        // Ramps: the points within the block, after the values set at its start.
+        for &(id, frame, v) in &p.ramps {
+            changes.point(id, frame.min(n.saturating_sub(1) as u32) as i32, v.clamp(0.0, 1.0));
         }
         let out_changes = ComWrapper::new(Changes::default());
         let mut ctx: ProcessContext = unsafe { std::mem::zeroed() };
@@ -1322,8 +1426,18 @@ impl Instance {
         }
         let mut ptrs: Vec<*mut f32> = self.bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
         let (in_ch, out_ch) = ptrs.split_at_mut(nb);
-        let mut inputs =
-            AudioBusBuffers { numChannels: nb as i32, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: in_ch.as_mut_ptr() } };
+        let mut aux_ptrs: Vec<*mut f32> = self.aux_bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
+        let mut inputs = vec![AudioBusBuffers {
+            numChannels: nb as i32,
+            silenceFlags: 0,
+            __field0: AudioBusBuffers__type0 { channelBuffers32: in_ch.as_mut_ptr() },
+        }];
+        let mut at = 0;
+        for &c in &extra {
+            let ptr = if c == 0 { std::ptr::null_mut() } else { aux_ptrs[at..].as_mut_ptr() };
+            inputs.push(AudioBusBuffers { numChannels: c as i32, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: ptr } });
+            at += c as usize;
+        }
         let mut outputs =
             AudioBusBuffers { numChannels: nb as i32, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: out_ch.as_mut_ptr() } };
         let events = self.events.as_com_ref::<IEventList>().expect("events").as_ptr();
@@ -1331,9 +1445,9 @@ impl Instance {
             processMode: ProcessModes_::kRealtime,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32,
             numSamples: n as i32,
-            numInputs: 1,
+            numInputs: inputs.len() as i32,
             numOutputs: 1,
-            inputs: &mut inputs,
+            inputs: inputs.as_mut_ptr(),
             outputs: &mut outputs,
             inputParameterChanges: changes.as_com_ref::<IParameterChanges>().expect("changes").as_ptr(),
             outputParameterChanges: out_changes.as_com_ref::<IParameterChanges>().expect("changes").as_ptr(),
@@ -1346,6 +1460,12 @@ impl Instance {
             return Err(format!("process returned {r}"));
         }
         sc.add(&self.order, &self.bufs[nb..]);
+        // Ramps: a ramped parameter holds its last point now, the controller too (as with Milan's other values).
+        let last: HashMap<u32, f64> = p.ramps.iter().map(|&(id, _, v)| (id, v.clamp(0.0, 1.0))).collect();
+        for (id, v) in last {
+            self.sent.insert(id, v);
+            unsafe { self.controller.setParamNormalized(id, v) };
+        }
         Ok(out_changes.values())
     }
 }

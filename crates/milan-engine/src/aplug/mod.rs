@@ -12,6 +12,14 @@
 //! Latency is reported per plug-in (`latency`) and the mixer compensates it (`mix::Lat`), sample-exact.
 //! Buses: a node runs on a mono, stereo, 5.1 or 7.1 node in that layout when the plug-in takes it, else in a
 //! fallback (`layout`); `run_line` says which for the FX window, `layouts` lists what it takes for the Plug-In Manager.
+//! Side-chain: an effect with an auxiliary input (`AudioDesc::sidechain`) hears the track or bus the project routes to
+//! it (`AudioSettings::sidechains`), taken after that source's FX and before its fader, lined up by the mixer's delay
+//! compensation (`mix::Lat`), as interleaved stereo after its block in shared memory; the host activates the
+//! plug-in's aux bus (VST3) or passes its aux port (CLAP) while it is fed.
+//! Ramps: a parameter with keyframes or an automation envelope that moves within a block reaches the plug-in as points
+//! within it (`ramp_points`): every `RAMP` frames, at each key (and the frame before it, so a Hold key steps on its
+//! frame) and on the block's last frame; VST3 plug-ins get them as `IParameterChanges` queue points (which they
+//! interpolate linearly between), CLAP plug-ins as `CLAP_EVENT_PARAM_VALUE` events at those frames.
 pub mod layout;
 pub mod preset;
 
@@ -26,12 +34,14 @@ use crate::ofx::client::{self, Conn, Shm, lock};
 use crate::ofx::proto::{AInstance, AOut, AParam, AProcess, AState, AudioDesc, EditorState, Reply, Req, b64, unb64};
 use crate::ofx::{Entry, OfxPrefs, ScanCache, Status};
 use crate::plugins::{FxEval, ParamKind, ParamSpec, PluginInfo, PluginKind, Preset};
-use crate::project::Fx;
+use crate::project::{Fx, Keyframes};
 
 pub const VST3: &str = "vst3:";
 pub const CLAP: &str = "clap:";
 /// The block the host is set up for; longer buffers go through in pieces.
 pub const BLOCK: usize = 1024;
+/// Ramps: the finest step (frames) between the points of a parameter that moves within a block (the keys add theirs).
+pub const RAMP: usize = 32;
 /// `Fx.text` keys of the plug-in's own state.
 pub const STATE_KEY: &str = "state";
 pub const CSTATE_KEY: &str = "cstate";
@@ -82,6 +92,39 @@ impl Plugin {
             .filter_map(|(id, v)| self.specs.iter().find(|(p, _)| p.id == *id).map(|(p, i)| (self.info.params[*i].key.to_string(), to_milan(p, *v))))
             .collect()
     }
+}
+
+/// A number of control `kind` as the FX's values hold it (`plugins::eval`: clamped, a choice rounded, a switch 0 or 1).
+fn resolved(kind: ParamKind, v: f32) -> f32 {
+    match kind {
+        ParamKind::Float { min, max, .. } => v.clamp(min, max),
+        ParamKind::Choice { options, .. } => v.round().clamp(0.0, options.len() as f32 - 1.0),
+        ParamKind::Bool { .. } => (v >= 0.5) as u8 as f32,
+        _ => v,
+    }
+}
+
+/// Ramps: the points of curve `kf` over a block of `n` frames from `t0` (the FX's time, seconds) as (frame, value):
+/// every `RAMP` frames, at each key inside the block and the frame before it, and on the last frame; None when it does
+/// not move over the block (the block's first value is all it needs).
+pub fn ramp_points(kf: &Keyframes<f32>, t0: f64, n: usize, value: impl Fn(f32) -> f32) -> Option<Vec<(u32, f32)>> {
+    if n < 2 || kf.keys.len() < 2 {
+        return None;
+    }
+    let rate = crate::audio::RATE as f64;
+    // (frame, its time): a key's own frame (the first at or after it) is read at the key, whatever the rounding.
+    let mut frames: Vec<(usize, f64)> = (0..n).step_by(RAMP).chain([n - 1]).map(|f| (f, t0 + f as f64 / rate)).collect();
+    for k in &kf.keys {
+        let f = ((k.t - t0) * rate - 1e-6).ceil();
+        if f >= 1.0 && f < n as f64 {
+            let f = f as usize;
+            frames.extend([(f - 1, t0 + (f - 1) as f64 / rate), (f, (t0 + f as f64 / rate).max(k.t))]);
+        }
+    }
+    frames.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+    frames.dedup_by_key(|f| f.0);
+    let pts: Vec<(u32, f32)> = frames.into_iter().map(|(f, t)| (f as u32, value(kf.at(t)))).collect();
+    pts.iter().any(|p| p.1 != pts[0].1).then_some(pts)
 }
 
 /// A plug-in value as Milan stores it.
@@ -472,6 +515,7 @@ fn instance_of(p: &Plugin, fx_id: &str, state: Option<AState>, params: Vec<(u32,
         params,
         reset,
         channels: 0,
+        side: false,
     }
 }
 
@@ -530,6 +574,11 @@ pub struct Node {
     mono: bool,
     /// The mono channel sent.
     one: Vec<f32>,
+    /// Side-chain: this block's side-chain input (interleaved stereo), when something feeds it.
+    sc: Option<Vec<f32>>,
+    /// Ramps: the curves of the parameters with more than one key (their index in `Plugin::specs`): keyframes, or the
+    /// automation envelope playing over them.
+    curves: Vec<(usize, Keyframes<f32>)>,
 }
 
 /// The mixer node for `fx` when it is a VST3 or CLAP effect Milan Pro can run; None otherwise.
@@ -548,12 +597,30 @@ pub fn node(fx: &Fx) -> Option<Box<dyn AudioFx>> {
         ch: 2,
         mono: false,
         one: Vec::new(),
+        sc: None,
+        curves: Vec::new(),
     }))
 }
 
 impl Node {
-    /// One block of `buf` (`self.ch` interleaved channels) through the host, sent as a node of `node_w` channels.
-    fn block(&mut self, vals: &[(u32, f64)], buf: &mut [f32]) -> Result<(), String> {
+    /// Ramps: the points within the `n` frames from now of every parameter that moves over them, as (id, frame, plug-in
+    /// value) in frame order.
+    fn ramps(&self, n: usize) -> Vec<(u32, u32, f64)> {
+        let mut out = Vec::new();
+        for (k, kf) in &self.curves {
+            let (ap, i) = &self.p.specs[*k];
+            let kind = self.p.info.params[*i].kind;
+            if let Some(pts) = ramp_points(kf, self.time, n, |v| resolved(kind, v)) {
+                out.extend(pts.into_iter().map(|(f, v)| (ap.id, f, to_plug(ap, v))));
+            }
+        }
+        out.sort_by_key(|r| r.1);
+        out
+    }
+
+    /// One block of `buf` (`self.ch` interleaved channels, frame `at` of the buffer `process` was given) through the
+    /// host, sent as a node of `node_w` channels, with its side-chain input and its parameters' ramps.
+    fn block(&mut self, vals: &[(u32, f64)], buf: &mut [f32], at: usize) -> Result<(), String> {
         let n = buf.len() / self.ch;
         let mono = self.mono && self.ch == 2;
         let w = if mono { 1 } else { self.ch };
@@ -562,17 +629,35 @@ impl Node {
             self.one.extend(buf.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5));
         }
         let p = self.p.clone();
+        let ramps = self.ramps(n);
+        let ramped = |id: u32| ramps.iter().any(|r| r.0 == id);
+        let sc = self.sc.as_deref().filter(|_| p.desc.sidechain > 0).map(|sc| &sc[(at * 2).min(sc.len())..((at + n) * 2).min(sc.len())]);
         let one = &mut self.one;
         let o = with_host(&p.binary, |conn, generation| {
             let fresh = self.made_in != generation;
-            let params = if fresh { self.stored.clone() } else { vals.iter().filter(|v| !self.sent.contains(v)).copied().collect() };
+            let params = if fresh { self.stored.clone() } else { vals.iter().filter(|v| !self.sent.contains(v) && !ramped(v.0)).copied().collect() };
             let mut inst = instance_of(&p, &self.instance, if fresh { self.state.clone() } else { None }, params, self.reset || fresh);
             inst.channels = w as u32;
+            inst.side = sc.is_some();
             let shm = conn.shm.as_mut().expect("made with the host");
             let bytes: &mut [u8] = shm.bytes();
             let src: &[f32] = if mono { one } else { &buf[..n * w] };
             bytes[..n * w * 4].copy_from_slice(bytemuck::cast_slice(src));
-            let req = Req::AProcess(AProcess { inst, frames: n as u32, time: self.time, playing: true, shm: shm.name.clone(), shm_size: shm.size });
+            if let Some(sc) = sc {
+                // After the output: interleaved stereo, silence where the source has none.
+                let side: &mut [f32] = bytemuck::cast_slice_mut(&mut bytes[n * w * 8..n * w * 8 + n * 8]);
+                side.fill(0.0);
+                side[..sc.len()].copy_from_slice(sc);
+            }
+            let req = Req::AProcess(AProcess {
+                inst,
+                frames: n as u32,
+                time: self.time,
+                playing: true,
+                shm: shm.name.clone(),
+                shm_size: shm.size,
+                ramps: ramps.clone(),
+            });
             let reply = conn.request(&req, Some(client::render_timeout()))?;
             if let Reply::AOut(_) = &reply {
                 let shm = conn.shm.as_mut().expect("made");
@@ -590,6 +675,12 @@ impl Node {
         let (o, generation) = o;
         (self.made_in, self.reset) = (generation, false);
         self.sent = vals.to_vec();
+        // A ramped parameter holds its last point's value now.
+        for r in &ramps {
+            if let Some(s) = self.sent.iter_mut().find(|s| s.0 == r.0) {
+                s.1 = r.2;
+            }
+        }
         // Values the plug-in changed itself are what it holds now: Milan's next ones only count when they differ.
         for (id, v) in &o.edits {
             if let Some(s) = self.sent.iter_mut().find(|s| s.0 == *id) {
@@ -608,8 +699,8 @@ impl AudioFx for Node {
             return;
         }
         let vals = self.p.values(e);
-        for chunk in buf.chunks_mut(self.ch * BLOCK) {
-            if let Err(why) = self.block(&vals, chunk) {
+        for (k, chunk) in buf.chunks_mut(self.ch * BLOCK).enumerate() {
+            if let Err(why) = self.block(&vals, chunk, k * BLOCK) {
                 fail(&self.p, why);
                 return;
             }
@@ -634,6 +725,34 @@ impl AudioFx for Node {
 
     fn layout(&mut self, ch: usize, mono: bool) {
         (self.ch, self.mono) = (ch.max(1), mono);
+    }
+
+    fn side(&mut self, sc: Option<&[f32]>) {
+        match (sc, &mut self.sc) {
+            (Some(sc), Some(v)) => {
+                v.clear();
+                v.extend_from_slice(sc);
+            }
+            (Some(sc), None) => self.sc = Some(sc.to_vec()),
+            (None, _) => self.sc = None,
+        }
+    }
+
+    fn automate(&mut self, fx: &Fx) {
+        let mut at = 0;
+        for (k, (_, i)) in self.p.specs.iter().enumerate() {
+            let key = self.p.info.params[*i].key;
+            // As `plugins::eval` reads it: the automation envelope over the parameter's own keys.
+            let kf = fx.auto.get(key).filter(|a| !a.keys.is_empty()).or_else(|| fx.params.get(key));
+            let Some(kf) = kf.filter(|kf| kf.keys.len() > 1) else { continue };
+            match self.curves.get_mut(at) {
+                Some(c) if c.0 == k && c.1 == *kf => {}
+                Some(c) => *c = (k, kf.clone()),
+                None => self.curves.push((k, kf.clone())),
+            }
+            at += 1;
+        }
+        self.curves.truncate(at);
     }
 }
 

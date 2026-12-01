@@ -3327,6 +3327,26 @@ impl MeridianApp {
                     self.open_fx(target);
                 }
             }
+            // Side-chain review: the FX window on the first audio track with the test module's "Milan Test Ducker"
+            // ("fx-sidechain-clap": "Milan Test CLAP Ducker"), its side-chain fed by the second audio track.
+            "fx-sidechain" | "fx-sidechain-clap" => {
+                let tracks: Vec<String> = self.project.timeline.audio_tracks.iter().map(|t| t.id.clone()).collect();
+                if let Some(id) = tracks.first() {
+                    let target = edit::FxTarget::Track(id.clone());
+                    let want = if what.ends_with("clap") { "Milan Test CLAP Ducker" } else { "Milan Test Ducker" };
+                    let info = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::AudioFx).find(|i| i.name == want);
+                    if let Some(info) = info {
+                        let fx = crate::engine::plugins::new_fx(info, None);
+                        let fx_id = fx.id.clone();
+                        edit::add_fx(&mut self.project, &target, fx);
+                        if let Some(src) = tracks.get(1) {
+                            let _ = edit::set_sidechain(&mut self.project, &fx_id, Some(src));
+                        }
+                    }
+                    self.project.modified = false;
+                    self.open_fx(target);
+                }
+            }
             // R34a review: the FX window on the first audio track with the first VST3 effect of MILAN_AUDIO_PLUGIN_DIR
             // (the test module's "Milan Test Gain") after the default chain; "fx-vst3-ui" also opens its editor
             // (off-screen in the harness).

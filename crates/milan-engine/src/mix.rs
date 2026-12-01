@@ -17,7 +17,7 @@ use crate::audio::RATE;
 use crate::afx::Chain;
 use crate::keyframes::{db_to_gain, ramp};
 use crate::nested::NestedMix;
-use crate::plan::{ASrc, AudioPlan, Varispeed, fade};
+use crate::plan::{ASide, ASrc, AudioPlan, PNode, Varispeed, fade};
 use crate::resample::Resampler;
 use crate::surround::{self, MAX};
 use crate::project::{ChannelMap, Curve, Envelope, SurroundPan};
@@ -684,6 +684,12 @@ pub struct Mixer {
 /// through it, which is the mix position less the latency gathered before that point: a track's event stage is
 /// `ev_max` (its longest event FX latency) behind, its output after the track FX and delay `total - into(out)`, a bus's
 /// input `total - own - down`, the master's FX input `total - master_own`.
+///
+/// Side-chain: a side-chain input must hear its source (taken after the source's FX) at the timeline time of the sound
+/// at the FX that listens, so it is delayed by the difference (`side`). When the source is later than that FX (a
+/// latent source), the paths are lengthened until it is not: the consumer's track is delayed before its FX (its
+/// events' delay, `ev_max`), a bus source is delayed after its FX (`bus_post`, before its envelopes and output), or
+/// the whole mix runs later (`total`); `Lat::with` repeats this until every side-chain lines up.
 #[derive(Debug, Default, PartialEq)]
 pub struct Lat {
     pub total: usize,
@@ -698,17 +704,86 @@ pub struct Lat {
     bus_own: HashMap<String, usize>,
     bus_down: HashMap<String, usize>,
     master_own: usize,
+    /// Side-chain: per bus, the delay after its FX (counted in `bus_own`); per side-chain FX, its input's delay.
+    bus_post: HashMap<String, usize>,
+    side: HashMap<String, usize>,
 }
 
 impl Lat {
     pub fn of(plan: &AudioPlan, fx_on: bool) -> Lat {
-        let mut lat = Lat::default();
+        Lat::with(plan, fx_on, &|fx| crate::afx::latency(fx))
+    }
+
+    /// `of` with the chains' latencies from `l`; side-chains lined up (`Lat` above).
+    pub(crate) fn with(plan: &AudioPlan, fx_on: bool, l: &dyn Fn(&[crate::project::Fx]) -> usize) -> Lat {
         if !fx_on {
-            return lat;
+            return Lat::default();
         }
-        let l = |fx: &[crate::project::Fx]| crate::afx::latency(fx);
+        let (mut pre, mut post, mut floor) = (vec![0; plan.tracks.len()], vec![0; plan.buses.len()], 0);
+        // The deficit each side-chain had last round: a track that cannot be delayed into line (it is the longest
+        // path) leaves its bus source to be delayed instead.
+        let mut last: HashMap<usize, usize> = HashMap::new();
+        for _ in 0..64 {
+            let mut lat = Lat::paths(plan, l, &pre, &post, floor);
+            let mut lined = true;
+            for (i, s) in plan.side.iter().enumerate() {
+                let d = lat.lag_in(plan, l, s) as i64 - lat.lag_tap(plan, l, s.from) as i64;
+                if d >= 0 {
+                    if d > 0 {
+                        lat.side.insert(s.fx.clone(), d as usize);
+                    }
+                    continue;
+                }
+                lined = false;
+                let x = (-d) as usize;
+                match (s.owner, s.from) {
+                    (Some(PNode::Track(_)), PNode::Bus(b)) if last.get(&i) == Some(&x) => post[b] += x,
+                    (Some(PNode::Track(t)), _) => pre[t] += x,
+                    (_, PNode::Bus(b)) => post[b] += x,
+                    (_, PNode::Track(_)) => floor = lat.total + x,
+                }
+                last.insert(i, x);
+            }
+            if lined {
+                return lat;
+            }
+        }
+        log::warn!("mix: the side-chains could not be lined up with the plug-in latencies; some hear their source early");
+        let mut lat = Lat::paths(plan, l, &pre, &post, floor);
+        for s in &plan.side {
+            let d = lat.lag_in(plan, l, s).saturating_sub(lat.lag_tap(plan, l, s.from));
+            lat.side.insert(s.fx.clone(), d);
+        }
+        lat
+    }
+
+    /// Side-chain: how far behind the mix position the sound is where `node` is tapped (after its FX).
+    fn lag_tap(&self, plan: &AudioPlan, l: &dyn Fn(&[crate::project::Fx]) -> usize, node: PNode) -> usize {
+        match node {
+            PNode::Track(i) => {
+                let id = &plan.tracks[i].id;
+                self.ev_shift(id) + self.tr_own.get(id).copied().unwrap_or(0)
+            }
+            PNode::Bus(k) => self.bus_in(&plan.buses[k].id) + l(&plan.buses[k].fx),
+        }
+    }
+
+    /// Side-chain: how far behind the mix position the sound is at the input of side-chain `s`'s FX.
+    fn lag_in(&self, plan: &AudioPlan, l: &dyn Fn(&[crate::project::Fx]) -> usize, s: &ASide) -> usize {
+        let before = |chain: &[crate::project::Fx]| l(&chain[..chain.iter().position(|f| f.id == s.fx).unwrap_or(0)]);
+        match s.owner {
+            Some(PNode::Track(i)) => self.ev_shift(&plan.tracks[i].id) + before(&plan.tracks[i].fx),
+            Some(PNode::Bus(k)) => self.bus_in(&plan.buses[k].id) + before(&plan.buses[k].fx),
+            None => self.master_in() + before(&plan.master_fx),
+        }
+    }
+
+    /// The paths' compensation with tracks delayed `pre` before their FX, busses `post` after theirs, and a total of at
+    /// least `floor`.
+    fn paths(plan: &AudioPlan, l: &dyn Fn(&[crate::project::Fx]) -> usize, pre: &[usize], post: &[usize], floor: usize) -> Lat {
+        let mut lat = Lat::default();
         let master = l(&plan.master_fx);
-        let own: Vec<usize> = plan.buses.iter().map(|b| l(&b.fx)).collect();
+        let own: Vec<usize> = plan.buses.iter().zip(post).map(|(b, p)| l(&b.fx) + p).collect();
         // Downstream of bus k's output: a later bus (its own latency and its downstream) or the master.
         let mut down = vec![master; own.len()];
         for k in (0..own.len()).rev() {
@@ -719,12 +794,13 @@ impl Lat {
         }
         // From a signal entering bus `b` (or the master) to the output.
         let into = |b: Option<usize>| b.map_or(master, |b| own[b] + down[b]);
-        let mut total = master;
+        let mut total = master.max(floor);
         let paths: Vec<(usize, usize)> = plan
             .tracks
             .iter()
-            .map(|tr| {
-                let max_e = tr.events.iter().map(|e| l(&e.fx)).max().unwrap_or(0);
+            .zip(pre)
+            .map(|(tr, pre)| {
+                let max_e = tr.events.iter().map(|e| l(&e.fx)).max().unwrap_or(0).max(*pre);
                 let own = l(&tr.fx);
                 total = total.max(max_e + own + into(tr.out));
                 for s in &tr.sends {
@@ -741,6 +817,9 @@ impl Lat {
         for (k, b) in plan.buses.iter().enumerate() {
             lat.bus_own.insert(b.id.clone(), own[k]);
             lat.bus_down.insert(b.id.clone(), down[k]);
+            if post[k] > 0 {
+                lat.bus_post.insert(b.id.clone(), post[k]);
+            }
         }
         for (tr, (max_e, own)) in plan.tracks.iter().zip(paths) {
             lat.ev_max.insert(tr.id.clone(), max_e);
@@ -806,6 +885,51 @@ impl Lat {
     fn master_in(&self) -> usize {
         self.total.saturating_sub(self.master_own)
     }
+
+    /// Side-chain: bus `id`'s delay after its FX.
+    fn bus_post(&self, id: &str) -> usize {
+        self.bus_post.get(id).copied().unwrap_or(0)
+    }
+
+    /// Side-chain: the delay of FX `fx`'s side-chain input.
+    fn side(&self, fx: &str) -> usize {
+        self.side.get(fx).copied().unwrap_or(0)
+    }
+}
+
+/// Side-chain: the side-chain inputs of the FX of `owner`'s chain (None: the master's) for this block, by FX id: each
+/// source's tap (`taps`, interleaved stereo) delayed to line up with the FX (`Lat::side`).
+#[allow(clippy::too_many_arguments)]
+fn side_inputs(
+    plan: &AudioPlan,
+    lat: &Lat,
+    taps: &HashMap<PNode, Vec<f32>>,
+    owner: Option<PNode>,
+    lines: &mut HashMap<String, Line>,
+    round: u64,
+    scratch: &mut Vec<f32>,
+) -> HashMap<String, Vec<f32>> {
+    let mut m = HashMap::new();
+    for s in plan.side.iter().filter(|s| s.owner == owner) {
+        if let Some(tap) = taps.get(&s.from) {
+            m.insert(s.fx.clone(), delayed(lines, &format!("sc>{}", s.fx), lat.side(&s.fx), round, tap, scratch, 2).to_vec());
+        }
+    }
+    m
+}
+
+/// Side-chain: node `node`'s sound (`src`, `w` channels wide) as its tap, when it is a side-chain source: stereo (a
+/// surround node folded down, `surround::convert`).
+fn tap(taps: &mut HashMap<PNode, Vec<f32>>, node: PNode, src: &[f32], w: usize, conv: &mut Vec<f32>) {
+    if let Some(t) = taps.get_mut(&node) {
+        let len = t.len();
+        if w == 2 {
+            t.copy_from_slice(&src[..len]);
+        } else {
+            surround::convert(src, w, 2, conv);
+            t.copy_from_slice(&conv[..len]);
+        }
+    }
 }
 
 /// A delay line of a fixed length (interleaved frames, R10a: of any width); it starts silent and again when its
@@ -856,7 +980,7 @@ fn delayed<'a>(
 
 /// R10a: `fx` over `buf` (frames `ch` wide; `mono`: a mono node) through the chain keyed `id` (taken from `old`, put
 /// in `new`). Buses: external (VST3 / CLAP) plug-ins take the node in its layout (`aplug::layout`), built-ins each
-/// stereo pair (`Chain::run_node`); a stereo buffer runs as before.
+/// stereo pair (`Chain::run_node`); a stereo buffer runs as before. Side-chain: the FX of `side` hear theirs.
 #[allow(clippy::too_many_arguments)]
 fn run_wide(
     old: &mut HashMap<String, Chain>,
@@ -868,9 +992,13 @@ fn run_wide(
     ch: usize,
     mono: bool,
     scratch: &mut Vec<f32>,
+    side: Option<&HashMap<String, Vec<f32>>>,
 ) {
     let mut chain = old.remove(id).unwrap_or_default();
-    chain.run_on(fx, t, buf, ch, mono, scratch);
+    match side {
+        Some(sc) => chain.run_side(fx, t, buf, ch, mono, scratch, sc),
+        None => chain.run_on(fx, t, buf, ch, mono, scratch),
+    }
     new.insert(id.to_string(), chain);
 }
 
@@ -1285,7 +1413,88 @@ impl Mixer {
         }
         let mut bus_heard = vec![false; plan.buses.len()];
         let mut conv = Vec::new();
-        for tr in &plan.tracks {
+        // Side-chain: the tracks and busses in the order that renders a side-chain's source before its FX (without
+        // side-chains, every track and then every bus); each source's sound after its FX, stereo, for this block.
+        let all: Vec<PNode>;
+        let order: &[PNode] = if plan.order.is_empty() {
+            all = (0..plan.tracks.len()).map(PNode::Track).chain((0..plan.buses.len()).map(PNode::Bus)).collect();
+            &all
+        } else {
+            &plan.order
+        };
+        let mut taps: HashMap<PNode, Vec<f32>> = plan.side.iter().map(|s| (s.from, vec![0.0; n * 2])).collect();
+        // R34a: this block's span in timeline seconds `s` frames back (the latency gathered before a stage).
+        let back = |s: usize| ((f0 - s as i64) as f64 / r, (f1 - s as i64) as f64 / r);
+        for &node in order {
+            let tr = match node {
+                PNode::Track(i) => &plan.tracks[i],
+                // R8a: a bus, after every bus that feeds it (`AudioPlan::buses` order), into a later bus or the master.
+                PNode::Bus(k) => {
+                    let b = &plan.buses[k];
+                    let (head, tail) = bus_buf.split_at_mut(k + 1);
+                    let input = &mut head[k];
+                    // R10a: the bus's width, and its destination's.
+                    let bw = b.ch.max(2);
+                    if fx_on && !b.fx.is_empty() {
+                        // R10a: a 5.1 / 7.1 bus runs built-in FX per stereo pair; Buses: external ones in its layout.
+                        let sc = side_inputs(plan, lat, &taps, Some(node), &mut lines, self.round, &mut scratch);
+                        let t = back(lat.bus_in(&b.id)).0;
+                        run_wide(&mut bus_old, &mut self.bus_fx, &b.id, &b.fx, t, input, bw, b.mono, &mut self.fxbuf, Some(&sc));
+                    } else if !bus_heard[k] && !tail_pending(&lines, &b.id) {
+                        continue;
+                    }
+                    if b.mono {
+                        map_channels(input, ChannelMap::Combine, false);
+                    }
+                    // Side-chain: its sound after its FX feeds the side-chains it is the source of; then it is delayed
+                    // as long as they need (`Lat::bus_post`).
+                    tap(&mut taps, node, input, bw, &mut conv);
+                    let post = lat.bus_post(&b.id);
+                    if post > 0 {
+                        delayed(&mut lines, &format!("{}>post", b.id), post, self.round, input, &mut scratch, bw);
+                        std::mem::swap(input, &mut scratch);
+                    }
+                    let dch = b.out.map_or(ch, |o| plan.buses[o].ch.max(2));
+                    let (vol0, pan0) = tr_last.remove(&b.id).unwrap_or((b.volume, b.pan));
+                    self.tr_last.insert(b.id.clone(), (b.volume, b.pan));
+                    // R34a: its envelopes at the time of the sound leaving its FX.
+                    let (t0, t1) = back(lat.bus_out(&b.id));
+                    let (v0, v1) = env_gain(&b.vol_env, t0, t1);
+                    let (m0, m1) = b.mute_env.as_ref().map_or((1.0, 1.0), |e| ramp(e, t0, t1));
+                    let (p0, p1) = b.pan_env.as_ref().map_or((0.0, 0.0), |e| ramp(e, t0, t1));
+                    let dest: &mut [f32] = match b.out {
+                        Some(o) => {
+                            bus_heard[o] = true;
+                            &mut tail[o - k - 1]
+                        }
+                        // R10a: a stem of its own instead of the master when multichannel mapping asks.
+                        None if stems => &mut self.stems[k],
+                        None => &mut *out,
+                    };
+                    let mut lv = Level::default();
+                    if bw == 2 && dch == 2 {
+                        for (i, (o, x)) in dest.chunks_exact_mut(2).zip(input.chunks_exact(2)).enumerate() {
+                            let s = i as f32 / n as f32;
+                            let lerp = |a: f32, b: f32| a + (b - a) * s;
+                            let g = lerp(vol0, b.volume) * lerp(v0, v1) * lerp(m0, m1).clamp(0.0, 1.0);
+                            let p = (lerp(pan0, b.pan) + lerp(p0, p1)).clamp(-1.0, 1.0);
+                            let (l, r) = (x[0] * g * (1.0 - p).min(1.0), x[1] * g * (1.0 + p).min(1.0));
+                            o[0] += l;
+                            o[1] += r;
+                            lv.add(l, r);
+                        }
+                    } else {
+                        // R10a: the bus's Pan is a left-right balance over the room (Balance 0 dB); the centre and LFE keep
+                        // their level. Another layout is converted on the way (`surround::convert`).
+                        let lerp = |i: usize, a: f32, b: f32| a + (b - a) * (i as f32 / n as f32);
+                        let g = |i: usize| lerp(i, vol0, b.volume) * lerp(i, v0, v1) * lerp(i, m0, m1).clamp(0.0, 1.0);
+                        let p = |i: usize| lerp(i, pan0, b.pan) + lerp(i, p0, p1);
+                        route(input, bw, dest, dch, &mut conv, g, p, &mut lv);
+                    }
+                    self.meter(plan, &b.id, n, lv, dch);
+                    continue;
+                }
+            };
             // R10a: the track's width (2, or a 5.1 / 7.1 track's 6 / 8).
             let tw = tr.ch.max(2);
             track.clear();
@@ -1340,7 +1549,7 @@ impl Mixer {
                     pcm.iter_mut().for_each(|v| *v = -*v);
                 }
                 if fx_on && !e.fx.is_empty() {
-                    run_wide(&mut ev_old, &mut self.ev_fx, &e.id, &e.fx, (a - ps) as f64 / r, &mut pcm, tw, tr.mono, &mut self.fxbuf);
+                    run_wide(&mut ev_old, &mut self.ev_fx, &e.id, &e.fx, (a - ps) as f64 / r, &mut pcm, tw, tr.mono, &mut self.fxbuf, None);
                 }
                 // R34a: this event's FX are shorter than another's on the track: delayed to meet them.
                 let d = lat.event(&e.id);
@@ -1414,13 +1623,14 @@ impl Mixer {
                     }
                 }
             }
-            // R34a: this block's span in timeline seconds `s` frames back (the latency gathered before a stage).
-            let back = |s: usize| ((f0 - s as i64) as f64 / r, (f1 - s as i64) as f64 / r);
             if fx_on && !tr.fx.is_empty() {
-                run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, back(es as usize).0, &mut track, tw, tr.mono, &mut self.fxbuf);
+                let sc = side_inputs(plan, lat, &taps, Some(node), &mut lines, self.round, &mut scratch);
+                run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, back(es as usize).0, &mut track, tw, tr.mono, &mut self.fxbuf, Some(&sc));
             } else if !heard && !tail_pending(&lines, &tr.id) {
                 continue;
             }
+            // Side-chain: its sound after its FX, before its fader, feeds the side-chains it is the source of.
+            tap(&mut taps, node, &track, tw, &mut conv);
             // The volume and mute envelopes over the block, read `s` frames back.
             let gain_env = |s: usize| {
                 let (t0, t1) = back(s);
@@ -1544,61 +1754,6 @@ impl Mixer {
                 }
             }
         }
-        // R8a: the busses, each after every bus that feeds it (`AudioPlan::buses` order), into a later bus or the master.
-        let back = |s: usize| ((f0 - s as i64) as f64 / r, (f1 - s as i64) as f64 / r);
-        for (k, b) in plan.buses.iter().enumerate() {
-            let (head, tail) = bus_buf.split_at_mut(k + 1);
-            let input = &mut head[k];
-            // R10a: the bus's width, and its destination's.
-            let bw = b.ch.max(2);
-            if fx_on && !b.fx.is_empty() {
-                // R10a: a 5.1 / 7.1 bus runs built-in FX per stereo pair; Buses: external ones in its layout.
-                run_wide(&mut bus_old, &mut self.bus_fx, &b.id, &b.fx, back(lat.bus_in(&b.id)).0, input, bw, b.mono, &mut self.fxbuf);
-            } else if !bus_heard[k] {
-                continue;
-            }
-            if b.mono {
-                map_channels(input, ChannelMap::Combine, false);
-            }
-            let dch = b.out.map_or(ch, |o| plan.buses[o].ch.max(2));
-            let (vol0, pan0) = tr_last.remove(&b.id).unwrap_or((b.volume, b.pan));
-            self.tr_last.insert(b.id.clone(), (b.volume, b.pan));
-            // R34a: its envelopes at the time of the sound leaving its FX.
-            let (t0, t1) = back(lat.bus_out(&b.id));
-            let (v0, v1) = env_gain(&b.vol_env, t0, t1);
-            let (m0, m1) = b.mute_env.as_ref().map_or((1.0, 1.0), |e| ramp(e, t0, t1));
-            let (p0, p1) = b.pan_env.as_ref().map_or((0.0, 0.0), |e| ramp(e, t0, t1));
-            let dest: &mut [f32] = match b.out {
-                Some(o) => {
-                    bus_heard[o] = true;
-                    &mut tail[o - k - 1]
-                }
-                // R10a: a stem of its own instead of the master when multichannel mapping asks.
-                None if stems => &mut self.stems[k],
-                None => &mut *out,
-            };
-            let mut lv = Level::default();
-            if bw == 2 && dch == 2 {
-                for (i, (o, x)) in dest.chunks_exact_mut(2).zip(input.chunks_exact(2)).enumerate() {
-                    let s = i as f32 / n as f32;
-                    let lerp = |a: f32, b: f32| a + (b - a) * s;
-                    let g = lerp(vol0, b.volume) * lerp(v0, v1) * lerp(m0, m1).clamp(0.0, 1.0);
-                    let p = (lerp(pan0, b.pan) + lerp(p0, p1)).clamp(-1.0, 1.0);
-                    let (l, r) = (x[0] * g * (1.0 - p).min(1.0), x[1] * g * (1.0 + p).min(1.0));
-                    o[0] += l;
-                    o[1] += r;
-                    lv.add(l, r);
-                }
-            } else {
-                // R10a: the bus's Pan is a left-right balance over the room (Balance 0 dB); the centre and LFE keep
-                // their level. Another layout is converted on the way (`surround::convert`).
-                let lerp = |i: usize, a: f32, b: f32| a + (b - a) * (i as f32 / n as f32);
-                let g = |i: usize| lerp(i, vol0, b.volume) * lerp(i, v0, v1) * lerp(i, m0, m1).clamp(0.0, 1.0);
-                let p = |i: usize| lerp(i, pan0, b.pan) + lerp(i, p0, p1);
-                route(input, bw, dest, dch, &mut conv, g, p, &mut lv);
-            }
-            self.meter(plan, &b.id, n, lv, dch);
-        }
         // A meter nothing fed this block falls to silence.
         let round = self.round;
         if let Some(m) = &plan.meters {
@@ -1617,7 +1772,8 @@ impl Mixer {
             // R34a: the master FX's automation at the time of the sound reaching them.
             let t = (f0 - lat.master_in() as i64) as f64 / r;
             // R10a: built-in master FX per stereo pair; Buses: external ones in the master's layout.
-            self.master_fx.run_on(&plan.master_fx, t, out, ch, false, &mut self.fxbuf);
+            let sc = side_inputs(plan, lat, &taps, None, &mut lines, self.round, &mut scratch);
+            self.master_fx.run_side(&plan.master_fx, t, out, ch, false, &mut self.fxbuf, &sc);
         }
         // R10c: the master's Volume and Mute envelopes, ramped across the block as a track's are, after the master FX
         // and the plug-in delays, so at the timeline time the block is heard at (the master fader follows, in the
@@ -1967,7 +2123,154 @@ pub(crate) mod tests {
         }))
     }
 
-    /// Buses (for `aplug::tests`): `frames` frames of `plan` from `f0` at the master's width.
+    /// Side-chain (for `aplug::tests`): a mixer whose events play `value(path, k, c)`: each media file a sound of its
+    /// own (sample k of the event, channel c).
+    pub fn fake_by_path(value: fn(&str, i64, usize) -> f32) -> Mixer {
+        Mixer::new(Box::new(move |src: &ASrc, at| {
+            let total = frame(src.pos + src.dur) - frame(src.pos);
+            let (tx, rx) = mpsc::sync_channel(1 << 16);
+            let w = src.ch.max(2) as usize;
+            let path = src.path.to_string_lossy().into_owned();
+            let pcm: Vec<f32> = (at..total).flat_map(|k| (0..w).map(|c| value(&path, k, c)).collect::<Vec<_>>()).collect();
+            for c in pcm.chunks(600 * w) {
+                tx.send(c.to_vec()).unwrap();
+            }
+            Ok(Stream::from_rx(rx))
+        }))
+    }
+
+    /// Side-chain: a project of three tracks (track 2 muted) with a second media file "b.wav" (for `aplug::tests`).
+    pub fn two_media() -> Project {
+        let mut p = project();
+        let mut b = p.media_pool[0].clone();
+        (b.id, b.path, b.name) = ("b".into(), "b.wav".into(), "b".into());
+        p.media_pool.push(b);
+        p
+    }
+
+    /// Side-chain: the plan's side-chains lined up with latencies from `l` by FX id (`Lat::with`): each one's input
+    /// delay, and whether its FX hears its source at the timeline time of its own input (as (fx, delay, lined up)).
+    fn side_lags(plan: &AudioPlan, l: &dyn Fn(&[crate::project::Fx]) -> usize) -> (Lat, Vec<(String, usize, bool)>) {
+        let lat = Lat::with(plan, true, l);
+        let v = plan
+            .side
+            .iter()
+            .map(|s| (s.fx.clone(), lat.side(&s.fx), lat.lag_in(plan, l, s) == lat.lag_tap(plan, l, s.from) + lat.side(&s.fx)))
+            .collect();
+        (lat, v)
+    }
+
+    /// Side-chain: the render order puts each source before the chain that hears it (after what feeds the source),
+    /// keeps the plan order otherwise, and finds a loop; a project's side-chains reach the plan (a muted source track
+    /// kept, as the side-chain is taken before its fader; one whose FX is gone left out).
+    #[test]
+    fn sidechains_render_their_source_first() {
+        use crate::plan::{ASide, PNode, render_order};
+        let t = |out: Option<usize>| (out, Vec::new());
+        assert_eq!(render_order(&[t(Some(0)), t(None)], &[None], &[]), Some(vec![PNode::Track(0), PNode::Track(1), PNode::Bus(0)]));
+        let side = |from, owner| ASide { fx: "d".into(), from, owner };
+        // Bus 0 (fed by track 0) keys track 1: track 1 waits for it.
+        let s = [side(PNode::Bus(0), Some(PNode::Track(1)))];
+        assert_eq!(render_order(&[t(Some(0)), t(None)], &[None], &s), Some(vec![PNode::Track(0), PNode::Bus(0), PNode::Track(1)]));
+        // Bus 1 keys bus 0, which comes first in plan order.
+        let s = [side(PNode::Bus(1), Some(PNode::Bus(0)))];
+        assert_eq!(render_order(&[t(Some(1))], &[None, None], &s), Some(vec![PNode::Track(0), PNode::Bus(1), PNode::Bus(0)]));
+        // Bus 0 keys track 0, which feeds it: a loop.
+        assert_eq!(render_order(&[t(Some(0))], &[None], &[side(PNode::Bus(0), Some(PNode::Track(0)))]), None);
+        // The master hears anything: no constraint.
+        assert!(render_order(&[t(Some(0))], &[None], &[side(PNode::Bus(0), None)]).is_some());
+        // From a project: track 3 (muted) keys track 1's FX.
+        let mut p = project();
+        p.timeline.audio_tracks[0].fx = vec![afx_with_id("milan.afx.eq", "duck")];
+        let (t0, t2) = (p.timeline.audio_tracks[0].id.clone(), p.timeline.audio_tracks[2].id.clone());
+        assert_eq!(compile_audio(&p).tracks.len(), 2, "the muted track is left out without a side-chain");
+        crate::edit::set_sidechain(&mut p, "duck", Some(&t2)).unwrap();
+        let plan = compile_audio(&p);
+        assert_eq!(plan.tracks.len(), 3, "the muted source is kept");
+        assert!(plan.tracks[2].muted);
+        assert_eq!(plan.side, [ASide { fx: "duck".into(), from: PNode::Track(2), owner: Some(PNode::Track(0)) }]);
+        assert_eq!(plan.order, [PNode::Track(1), PNode::Track(2), PNode::Track(0)]);
+        // Without latencies the side-chain is not delayed, and the mix is the plain one.
+        assert_eq!(Lat::of(&plan, true), Lat::default());
+        p.timeline.audio_tracks[0].fx.clear();
+        assert!(compile_audio(&p).side.is_empty(), "its FX is gone");
+        let _ = t0;
+    }
+
+    fn afx_with_id(plugin: &str, id: &str) -> crate::project::Fx {
+        crate::project::Fx { id: id.into(), ..crate::afx::test_fx(plugin, &[]) }
+    }
+
+    /// Side-chain: delay compensation lines every side-chain up with the FX that hears it, whatever is latent: the
+    /// source (the consumer's track is delayed before its FX), FX before the consumer in its chain (the side-chain is
+    /// delayed), a latent bus source (the consumer's track is delayed), a consumer on a bus or the master.
+    #[test]
+    fn pdc_lines_side_chains_up() {
+        // Latencies by FX id.
+        let lat_of = |fx: &[crate::project::Fx]| -> usize {
+            fx.iter().filter(|f| f.enabled).map(|f| f.id.strip_prefix("lat").and_then(|n| n.split('_').next()?.parse().ok()).unwrap_or(0)).sum()
+        };
+        let base = || {
+            let mut p = project();
+            p.timeline.audio_tracks[2].muted = false;
+            p
+        };
+        let ids = |p: &Project| (p.timeline.audio_tracks[0].id.clone(), p.timeline.audio_tracks[1].id.clone());
+        // (a) A 64-sample source keys a dry track: the dry track is delayed 64 before its FX; the side-chain not at all.
+        let mut p = base();
+        let (_, t1) = ids(&p);
+        p.timeline.audio_tracks[0].fx = vec![afx_with_id("milan.afx.eq", "duck")];
+        p.timeline.audio_tracks[1].fx = vec![afx_with_id("milan.afx.eq", "lat64_g")];
+        crate::edit::set_sidechain(&mut p, "duck", Some(&t1)).unwrap();
+        let plan = compile_audio(&p);
+        let (lat, v) = side_lags(&plan, &lat_of);
+        assert_eq!((lat.total, v.clone()), (64, vec![("duck".to_string(), 0, true)]));
+        assert_eq!(lat.ev_shift(&plan.tracks[0].id), 64);
+        // (b) 32 samples of FX before the ducker on its track: delayed 32 more before them... the side-chain lines up.
+        p.timeline.audio_tracks[0].fx.insert(0, afx_with_id("milan.afx.eq", "lat32_c"));
+        let (lat, v) = side_lags(&compile_audio(&p), &lat_of);
+        assert_eq!((lat.total, v), (64, vec![("duck".to_string(), 0, true)]));
+        // (c) The source has no latency and the ducker sits after 32 samples: the side-chain is delayed 32.
+        p.timeline.audio_tracks[1].fx.clear();
+        let (lat, v) = side_lags(&compile_audio(&p), &lat_of);
+        assert_eq!((lat.total, v), (32, vec![("duck".to_string(), 32, true)]));
+        // (d) A latent bus (64) fed by track 2 keys track 1: track 1 is delayed before its FX.
+        let mut p = base();
+        p.timeline.audio.buses.push(crate::project::Bus::new("Bus A".into(), vec![afx_with_id("milan.afx.eq", "lat64_b")]));
+        let a = p.timeline.audio.buses[0].id.clone();
+        p.timeline.audio_tracks[1].out = crate::project::Out::Bus(a.clone());
+        p.timeline.audio_tracks[0].fx = vec![afx_with_id("milan.afx.eq", "duck")];
+        crate::edit::set_sidechain(&mut p, "duck", Some(&a)).unwrap();
+        let (lat, v) = side_lags(&compile_audio(&p), &lat_of);
+        assert_eq!((lat.total, v), (64, vec![("duck".to_string(), 0, true)]));
+        // (e) A 64-sample track keys a ducker on Bus A's FX (fed by a dry track) and one on the master.
+        let mut p = base();
+        let (t0, t1) = ids(&p);
+        p.timeline.audio.buses.push(crate::project::Bus::new("Bus A".into(), vec![afx_with_id("milan.afx.eq", "duckbus")]));
+        let a = p.timeline.audio.buses[0].id.clone();
+        p.timeline.audio_tracks[0].out = crate::project::Out::Bus(a);
+        p.timeline.audio_tracks[1].fx = vec![afx_with_id("milan.afx.eq", "lat64_g")];
+        p.timeline.master.audio_fx = vec![afx_with_id("milan.afx.eq", "duckmaster")];
+        crate::edit::set_sidechain(&mut p, "duckbus", Some(&t1)).unwrap();
+        crate::edit::set_sidechain(&mut p, "duckmaster", Some(&t0)).unwrap();
+        let (lat, v) = side_lags(&compile_audio(&p), &lat_of);
+        assert!(v.iter().all(|s| s.2), "{v:?}");
+        assert_eq!(lat.total, 64);
+        // (f) The ducker before 16 samples of the bus's FX, keyed by the 64-sample track that sets the total: the bus's
+        // input would hear it 16 samples early, so the whole mix runs 16 samples later.
+        let mut p = base();
+        let (_, t1) = ids(&p);
+        let chain = vec![afx_with_id("milan.afx.eq", "duckbus"), afx_with_id("milan.afx.eq", "lat16_x")];
+        p.timeline.audio.buses.push(crate::project::Bus::new("Bus A".into(), chain));
+        let a = p.timeline.audio.buses[0].id.clone();
+        p.timeline.audio_tracks[0].out = crate::project::Out::Bus(a);
+        p.timeline.audio_tracks[1].fx = vec![afx_with_id("milan.afx.eq", "lat64_g")];
+        crate::edit::set_sidechain(&mut p, "duckbus", Some(&t1)).unwrap();
+        let (lat, v) = side_lags(&compile_audio(&p), &lat_of);
+        assert!(v.iter().all(|s| s.2), "{v:?}");
+        assert_eq!((lat.total, v[0].1), (80, 0), "the bus's input must be 64 late, and 16 more to the output");
+    }
+
     pub fn mix_frames_wide(plan: &AudioPlan, m: &mut Mixer, f0: i64, frames: usize) -> Vec<f32> {
         let mut out = vec![0.0; frames * plan.layout.channels()];
         m.block(plan, f0, &mut out);

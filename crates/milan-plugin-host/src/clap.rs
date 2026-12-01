@@ -8,7 +8,11 @@
 //! Buses: the main ports are set to the node's layout (mono, stereo, 5.1, 7.1) through `clap.configurable-audio-ports`
 //! or, without it, a matching `clap.audio-ports-config`; a surround port's channels are mapped to Milan's order by
 //! the `clap.surround` channel map (FFmpeg's order assumed without it, `layout::clap_order`). A plug-in that takes no
-//! fitting layout runs in the fallback `layout::fit` picks. Other ports (side chains) get no audio.
+//! fitting layout runs in the fallback `layout::fit` picks. Side-chain: the first input port that is not main (no
+//! `CLAP_AUDIO_PORT_IS_MAIN`, `aux_port`) gets the side-chain from shared memory while Milan feeds it (every input
+//! port is passed then, the others silent); without it only the main port is passed, as before.
+//! Ramps: a parameter that moves within a block reaches the plug-in as `CLAP_EVENT_PARAM_VALUE` events at their frames
+//! (`AProcess::ramps`), after the values set at frame 0.
 #![allow(clippy::missing_safety_doc)]
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -295,10 +299,15 @@ unsafe extern "C" fn out_push(l: *const clap_output_events, e: *const clap_event
 }
 
 fn param_event(id: u32, value: f64) -> clap_event_param_value {
+    param_event_at(id, 0, value)
+}
+
+/// Ramps: a value event at frame `time` of the block.
+fn param_event_at(id: u32, time: u32, value: f64) -> clap_event_param_value {
     clap_event_param_value {
         header: clap_event_header {
             size: std::mem::size_of::<clap_event_param_value>() as u32,
-            time: 0,
+            time,
             space_id: CLAP_CORE_EVENT_SPACE_ID,
             type_: CLAP_EVENT_PARAM_VALUE,
             flags: 0,
@@ -481,6 +490,11 @@ struct Instance {
     twins: Vec<Instance>,
     /// The channels it does not process, delayed by its latency.
     through: Through,
+    /// Side-chain: its first input port that is not main (index, channels), the channels of every input port after the
+    /// main one, and their buffers.
+    aux: Option<(u32, u32)>,
+    extra: Vec<u32>,
+    aux_bufs: Vec<Vec<f32>>,
 }
 
 pub struct Module {
@@ -564,6 +578,7 @@ impl Module {
                     desc.params = inst.params.clone();
                     desc.latency = inst.latency;
                     desc.tail = inst.tail;
+                    desc.sidechain = inst.aux.map_or(0, |a| a.1);
                     // Buses: the layouts its main ports take (set while inactive, as the API wants).
                     let _ = inst.activate(false);
                     desc.layouts = layout::WIDTHS.into_iter().filter(|&w| inst.arrange(w).is_some()).collect();
@@ -637,6 +652,9 @@ impl Module {
                 order: (Vec::new(), Vec::new()),
                 twins: Vec::new(),
                 through: Through::default(),
+                aux: None,
+                extra: Vec::new(),
+                aux_bufs: Vec::new(),
             };
             if !(*plugin).init.ok_or("no init")?(plugin) {
                 if let Some(d) = (*plugin).destroy {
@@ -687,6 +705,7 @@ impl Module {
                 Fit::StereoOnMono => (vec![0, 0], vec![0, 0]),
             };
             me.bufs = vec![Vec::new(); 2 * bus as usize];
+            me.aux_port();
             me.params = me.read_params();
             if let Some(st) = &inst.state {
                 me.load_state(st);
@@ -1069,18 +1088,21 @@ impl Instance {
     fn process(&mut self, p: &AProcess, shm: &mut [u8]) -> Result<AOut, String> {
         let n = p.frames as usize;
         let w = self.node as usize;
-        if shm.len() < n * w * 8 {
+        let side_len = if p.inst.side { n * 8 } else { 0 };
+        if shm.len() < n * w * 8 + side_len {
             return Err("the audio memory is too small for the block".into());
         }
         if n as u32 > self.block {
             return Err(format!("a block of {n} frames exceeds the {} the plug-in was set up for", self.block));
         }
-        let (input, output) = shm[..n * w * 8].split_at_mut(n * w * 4);
+        let (io, rest) = shm.split_at_mut(n * w * 8);
+        let (input, output) = io.split_at_mut(n * w * 4);
         let input: &[f32] = bytemuck::cast_slice(input);
+        let side: Option<&[f32]> = p.inst.side.then(|| bytemuck::cast_slice(&rest[..side_len]));
         let mut sc = Scatter::new(n, w);
-        self.block(p, input, &mut sc)?;
+        self.block(p, input, side, &mut sc)?;
         for t in &mut self.twins {
-            t.block(p, input, &mut sc)?;
+            t.block(p, input, side, &mut sc)?;
             // A twin's own output events (its values follow this instance's) are not reported.
             t.held.clear();
         }
@@ -1090,8 +1112,9 @@ impl Instance {
         Ok(out)
     }
 
-    /// Its main ports' channels of node frames `input` through the plug-in, added into `sc`.
-    fn block(&mut self, p: &AProcess, input: &[f32], sc: &mut Scatter) -> Result<(), String> {
+    /// Its main ports' channels of node frames `input` (side-chain: and `side`, interleaved stereo, on its aux port)
+    /// through the plug-in, added into `sc`.
+    fn block(&mut self, p: &AProcess, input: &[f32], side: Option<&[f32]>, sc: &mut Scatter) -> Result<(), String> {
         let n = p.frames as usize;
         let nb = self.bufs.len() / 2;
         layout::gather(input, self.node as usize, &self.order.0, &mut self.bufs[..nb]);
@@ -1099,15 +1122,55 @@ impl Instance {
             b.clear();
             b.resize(n, 0.0);
         }
-        let events: Vec<clap_event_param_value> = self.pending.drain(..).map(|(id, v)| param_event(id, v)).collect();
+        // Side-chain: every input port after the main one (silent), the aux one fed.
+        let aux = self.aux.filter(|_| side.is_some());
+        let extra: &[u32] = if aux.is_some() { &self.extra } else { &[] };
+        let total: usize = extra.iter().map(|&c| c as usize).sum();
+        self.aux_bufs.resize_with(total, Vec::new);
+        for b in &mut self.aux_bufs {
+            b.clear();
+            b.resize(n, 0.0);
+        }
+        if let (Some((port, ch)), Some(side)) = (aux, side) {
+            let first: usize = extra[..port as usize - 1].iter().map(|&c| c as usize).sum();
+            for (k, f) in side.chunks_exact(2).take(n).enumerate() {
+                if ch == 1 {
+                    self.aux_bufs[first][k] = (f[0] + f[1]) * 0.5;
+                } else {
+                    self.aux_bufs[first][k] = f[0];
+                    self.aux_bufs[first + 1][k] = f[1];
+                }
+            }
+        }
+        // A ramped parameter starts with its first event.
+        let mut events: Vec<clap_event_param_value> =
+            self.pending.drain(..).filter(|(id, _)| !p.ramps.iter().any(|r| r.0 == *id)).map(|(id, v)| param_event(id, v)).collect();
+        // Ramps: the events within the block, after the values set at its start (in frame order, as CLAP wants).
+        let last = n.saturating_sub(1) as u32;
+        events.extend(p.ramps.iter().map(|&(id, frame, v)| param_event_at(id, frame.min(last), v)));
+        for &(id, _, v) in &p.ramps {
+            self.sent.insert(id, v);
+        }
         let in_events =
             clap_input_events { ctx: &events as *const Vec<clap_event_param_value> as *mut c_void, size: Some(in_size), get: Some(in_get) };
         let mut got: Vec<(u16, u32, f64)> = Vec::new();
         let out_events = clap_output_events { ctx: &mut got as *mut Vec<(u16, u32, f64)> as *mut c_void, try_push: Some(out_push) };
         let mut ptrs: Vec<*mut f32> = self.bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
         let (in_ch, out_ch) = ptrs.split_at_mut(nb);
-        let inputs =
-            clap_audio_buffer { data32: in_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: nb as u32, latency: 0, constant_mask: 0 };
+        let mut aux_ptrs: Vec<*mut f32> = self.aux_bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
+        let mut inputs = vec![clap_audio_buffer {
+            data32: in_ch.as_mut_ptr(),
+            data64: std::ptr::null_mut(),
+            channel_count: nb as u32,
+            latency: 0,
+            constant_mask: 0,
+        }];
+        let mut at = 0;
+        for &c in extra {
+            let data32 = if c == 0 { std::ptr::null_mut() } else { aux_ptrs[at..].as_mut_ptr() };
+            inputs.push(clap_audio_buffer { data32, data64: std::ptr::null_mut(), channel_count: c, latency: 0, constant_mask: 0 });
+            at += c as usize;
+        }
         let mut outputs =
             clap_audio_buffer { data32: out_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: nb as u32, latency: 0, constant_mask: 0 };
         let mut transport: clap_event_transport = unsafe { std::mem::zeroed() };
@@ -1125,9 +1188,9 @@ impl Instance {
             steady_time: self.steady,
             frames_count: n as u32,
             transport: &transport,
-            audio_inputs: &inputs,
+            audio_inputs: inputs.as_ptr(),
             audio_outputs: &mut outputs,
-            audio_inputs_count: 1,
+            audio_inputs_count: inputs.len() as u32,
             audio_outputs_count: 1,
             in_events: &in_events,
             out_events: &out_events,
@@ -1140,6 +1203,23 @@ impl Instance {
         sc.add(&self.order.1, &self.bufs[nb..]);
         self.held.extend(got);
         Ok(())
+    }
+
+    /// Side-chain: find its first input port that is not main, and every input port's channels after the main one.
+    fn aux_port(&mut self) {
+        let Some(ports) = (unsafe { self.extension::<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS) }) else { return };
+        let count = ports.count.map_or(0, |c| unsafe { c(self.plugin, true) });
+        (self.aux, self.extra) = (None, Vec::new());
+        for i in 1..count {
+            let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+            if !unsafe { ports.get.is_some_and(|g| g(self.plugin, i, true, &mut info)) } {
+                break;
+            }
+            self.extra.push(info.channel_count);
+            if self.aux.is_none() && info.flags & CLAP_AUDIO_PORT_IS_MAIN == 0 && info.channel_count > 0 {
+                self.aux = Some((i, info.channel_count));
+            }
+        }
     }
 
     /// Buses: the main input or output port's info.
