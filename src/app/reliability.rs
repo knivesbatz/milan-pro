@@ -18,8 +18,12 @@ pub struct Rel {
     pub open_notes: Option<(String, Vec<String>)>,
     /// R43: autosave and session markers are on (off in the harness unless MILAN_APPDATA points at a test folder).
     pub autosave: bool,
-    /// R43: the Recover Projects dialog, open.
+    /// R43: the Recover Projects dialog, open; a recovered project waiting on the save prompt to replace the one shown;
+    /// the recovered project shown (with `project_serial` then), whose autosave is offered again until it is saved or
+    /// discarded.
     pub recover: Option<dialogs::Recover>,
+    pub pending: Option<(crate::project::Project, crate::autosave::Recoverable)>,
+    pub recovered: Option<(u64, crate::autosave::Recoverable)>,
     /// R44: the newest crash report not offered yet, and Help › Create Diagnostic Report, open.
     pub crash_offer: Option<PathBuf>,
     pub diagnostics: Option<dialogs::Diagnostics>,
@@ -107,30 +111,10 @@ impl MeridianApp {
             }
             self.rel.diagnostics = None;
         }
-        if let Some(choice) = self.rel.recover.as_mut().and_then(|r| r.show(ctx)) {
-            let r = self.rel.recover.as_mut().expect("the dialog is open");
-            match choice {
-                RecoverChoice::Open(n) => {
-                    let it = r.items[n].clone();
-                    match it.open_copy() {
-                        Ok(p) => {
-                            log::info!("recovered {} from {}", it.name, it.autosave.display());
-                            r.settled(n);
-                            self.switch_project(p);
-                            self.message = Some(format!("Recovered {} from its autosave as an unsaved copy; Save asks where to put it.", it.name));
-                        }
-                        Err(e) => self.message = Some(format!("Could not open {}: {e}", it.autosave.display())),
-                    }
-                }
-                RecoverChoice::Discard(n) => {
-                    r.items[n].delete_files();
-                    r.settled(n);
-                }
-                RecoverChoice::KeepForLater => self.rel.recover = None,
-            }
-        }
-        if self.rel.recover.as_ref().is_some_and(|r| r.items.is_empty()) {
-            self.rel.recover = None;
+        // Waits behind the save prompt its Open asked for.
+        let asking = self.confirm.is_some();
+        if let Some(choice) = self.rel.recover.as_mut().filter(|_| !asking).and_then(|r| r.show(ctx)) {
+            self.recover_choice(ctx, choice);
         }
         if let Some(d) = &mut self.rel.save_version {
             match d.show(ctx) {
@@ -172,5 +156,124 @@ impl MeridianApp {
         if self.rel.open_notes.as_ref().is_some_and(|(intro, lines)| dialogs::report(ctx, "Open Project", intro, lines)) {
             self.rel.open_notes = None;
         }
+    }
+
+    /// R43: what the Recover Projects dialog's buttons do. Open replaces the project shown through the save prompt, as
+    /// File › Open does; Discard deletes the autosave, which is then offered no more.
+    pub(super) fn recover_choice(&mut self, ctx: &egui::Context, choice: RecoverChoice) {
+        let Some(r) = self.rel.recover.as_mut() else { return };
+        match choice {
+            RecoverChoice::Open(n) => {
+                let it = r.items[n].clone();
+                match it.open_copy() {
+                    Ok(p) => {
+                        self.rel.pending = Some((p, it));
+                        self.request(ctx, MenuAction::OpenCopy);
+                    }
+                    Err(e) => self.message = Some(format!("Could not open {}: {e}", it.autosave.display())),
+                }
+            }
+            RecoverChoice::Discard(n) => {
+                let it = r.items.remove(n);
+                it.delete_files();
+                it.forget();
+            }
+            RecoverChoice::KeepForLater => self.rel.recover = None,
+        }
+        if self.rel.recover.as_ref().is_some_and(|r| r.items.is_empty()) {
+            self.rel.recover = None;
+        }
+    }
+
+    /// R43: `project`, recovered from `it`, is now shown (the save prompt answered): it leaves the dialog, and its
+    /// autosave stays offered until it is saved or discarded.
+    pub(super) fn recovered(&mut self, it: crate::autosave::Recoverable) {
+        log::info!("recovered {} from {}", it.name, it.autosave.display());
+        if let Some(r) = &mut self.rel.recover {
+            r.take(&it.autosave);
+            if r.items.is_empty() {
+                self.rel.recover = None;
+            }
+        }
+        self.message = Some(format!("Recovered {} from its autosave as an unsaved copy; Save asks where to put it.", it.name));
+        self.rel.recovered = Some((self.project_serial, it));
+    }
+
+    /// R43: the project shown was saved, or discarded at the save prompt: when it is a recovered one, its autosave is
+    /// not offered again.
+    pub(super) fn settle_recovered(&mut self) {
+        if let Some((serial, it)) = self.rel.recovered.take() {
+            if serial == self.project_serial {
+                it.delete_files();
+                it.forget();
+            } else {
+                self.rel.recovered = Some((serial, it));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::autosave::{self, SessionMarker, SessionProject};
+    use crate::project::Project;
+
+    /// A crashed session (a pid no longer running) that left autosaves of two never-saved projects, A and B, in `dir`.
+    fn crashed_session(dir: &std::path::Path) -> std::path::PathBuf {
+        let _ = std::fs::remove_dir_all(dir);
+        let sessions = dir.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let mut projects = Vec::new();
+        for name in ["A", "B"] {
+            let autosave = dir.join(format!("{name}-4120-autosave.mnle"));
+            std::fs::write(&autosave, serde_json::to_string(&Project::new(name)).unwrap()).unwrap();
+            projects.push(SessionProject { name: name.into(), path: None, autosave });
+        }
+        let marker = SessionMarker { pid: 0x7FFF_FFF1, start: 0, version: "0".into(), projects };
+        marker.write(&sessions).unwrap();
+        sessions
+    }
+
+    /// What the next start would offer.
+    fn offered(sessions: &std::path::Path) -> Vec<String> {
+        autosave::recoverable(autosave::stale_sessions(sessions, |_| false)).into_iter().map(|r| r.name).collect()
+    }
+
+    /// Recover Projects: opening a second recovered project while the first (an unsaved copy) is shown asks to save
+    /// the first, as every other way of replacing the project does, and a recovered project's autosave is offered
+    /// again at the next start until it is saved or discarded.
+    #[test]
+    fn a_second_recovered_project_asks_to_save_the_first_and_both_stay_offered() {
+        let dir = std::env::temp_dir().join("milan-agent").join("bugs2").join(format!("recover-{}", std::process::id()));
+        let sessions = crashed_session(&dir);
+        let (mut app, ctx) = MeridianApp::headless();
+        app.rel.recover = Some(dialogs::Recover::new(autosave::recoverable(autosave::stale_sessions(&sessions, |_| false))));
+        app.recover_choice(&ctx, RecoverChoice::Open(0));
+        assert_eq!((app.project.name.as_str(), app.project.modified), ("A", true));
+        assert_eq!(offered(&sessions), ["A", "B"], "A is open, not saved: still offered");
+        // B while A is unsaved: the save prompt first, and A stays.
+        app.recover_choice(&ctx, RecoverChoice::Open(0));
+        assert!(app.confirm.is_some(), "no save prompt before replacing the unsaved recovered A");
+        assert_eq!(app.project.name, "A");
+        // Cancel: A stays, and B is still in the dialog.
+        let action = app.confirm.expect("asked");
+        app.answer_save_prompt(&ctx, action, Some(2), false);
+        assert_eq!(app.project.name, "A");
+        assert_eq!(app.rel.recover.as_ref().map(|r| r.items.len()), Some(1));
+        // Again, and No: A is discarded (its autosave goes), B opens and is still offered until it is saved.
+        app.recover_choice(&ctx, RecoverChoice::Open(0));
+        let action = app.confirm.expect("asked");
+        app.answer_save_prompt(&ctx, action, Some(1), false);
+        assert_eq!((app.project.name.as_str(), app.project.modified), ("B", true));
+        assert_eq!(offered(&sessions), ["B"]);
+        assert!(app.rel.recover.is_none(), "nothing left to recover in the dialog");
+        // Saved: B is no longer offered, and the crashed session's marker is gone with its last project.
+        let file = dir.join("B.mnle");
+        app.project.save(&file).unwrap();
+        assert!(app.save_result(Ok(true)));
+        assert!(offered(&sessions).is_empty());
+        assert!(!SessionMarker::file(&sessions, 0x7FFF_FFF1).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -30,6 +30,8 @@ pub enum MenuAction {
     ImportVegas,
     /// R6b: Open Parent Timeline: back to the project the nested timeline was opened from (after the save prompt).
     OpenParent,
+    /// R43: a project opened as an unsaved copy (Recover Projects) replaces the one shown (after the save prompt).
+    OpenCopy,
 }
 
 impl From<MenuAction> for Command {
@@ -37,7 +39,7 @@ impl From<MenuAction> for Command {
         match a {
             MenuAction::Properties => Properties,
             MenuAction::New => NewEmpty,
-            MenuAction::Open => Open,
+            MenuAction::Open | MenuAction::OpenCopy => Open,
             MenuAction::Exit => Exit,
             MenuAction::ImportVegas => ImportVegas,
             MenuAction::OpenParent => NestedParent,

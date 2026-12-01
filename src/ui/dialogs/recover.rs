@@ -104,11 +104,10 @@ impl Recover {
         }
     }
 
-    /// `items[n]` is dealt with: it goes, and its marker too once nothing else refers to it.
-    pub fn settled(&mut self, n: usize) {
-        let it = self.items.remove(n);
-        if !self.items.iter().any(|o| o.marker == it.marker) {
-            let _ = std::fs::remove_file(&it.marker);
-        }
+    /// The item recovering `autosave` leaves the list (opened, or discarded); its session marker is left to
+    /// `Recoverable::forget`, so an opened project is offered again until it is saved or discarded.
+    pub fn take(&mut self, autosave: &std::path::Path) -> Option<Recoverable> {
+        let k = self.items.iter().position(|i| i.autosave == autosave)?;
+        Some(self.items.remove(k))
     }
 }

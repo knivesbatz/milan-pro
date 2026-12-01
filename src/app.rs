@@ -366,8 +366,10 @@ impl MeridianApp {
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
         ui::fonts::install(&cc.egui_ctx);
         ui::keymap::install(&cc.egui_ctx);
+        // Tests: the app without a window; the process-wide settings below are left as they are.
+        let headless = launch.headless;
         // The demo harness never reads or writes the user's preferences.
-        let mut prefs = if launch.demo { Prefs::default() } else { Prefs::load() };
+        let mut prefs = if launch.demo || headless { Prefs::default() } else { Prefs::load() };
         // Once: the Overlays window joins the saved last layout, beside Media Generators (user slots stay).
         let mut overlays_into = Vec::new();
         if !prefs.overlays_placed {
@@ -382,21 +384,25 @@ impl MeridianApp {
             (true, _) => ui::OverlaysView::new(crate::demo::media_dir().join("overlay-packs"), None),
             (false, dir) => ui::OverlaysView::new(dir.clone().unwrap_or_else(crate::overlays::default_library), crate::overlays::Index::file()),
         };
-        // Before the first project: its audio track starts with this chain.
-        crate::project::set_default_track_fx(prefs.default_track_fx.clone());
-        crate::project::set_default_video_track(prefs.default_video_track.clone());
-        ui::keymap::set_overrides(&prefs.keys);
-        crate::logger::set_privacy(prefs.crash_privacy);
-        // R49: Normalize peak level, and the Display page's envelope, snap and icon colours.
-        crate::edit::set_normalize_peak(prefs.normalize_peak_db);
-        theme::set_user_colors(&cc.egui_ctx, prefs.user_colors());
+        if !headless {
+            // Before the first project: its audio track starts with this chain.
+            crate::project::set_default_track_fx(prefs.default_track_fx.clone());
+            crate::project::set_default_video_track(prefs.default_video_track.clone());
+            ui::keymap::set_overrides(&prefs.keys);
+            crate::logger::set_privacy(prefs.crash_privacy);
+            // R49: Normalize peak level, and the Display page's envelope, snap and icon colours.
+            crate::edit::set_normalize_peak(prefs.normalize_peak_db);
+            theme::set_user_colors(&cc.egui_ctx, prefs.user_colors());
+        }
         // Options › Preferences › Display › Theme; the harness's MILAN_THEME=dark (or silver) overrides it.
         let kind = match std::env::var("MILAN_THEME").ok().as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("dark") => theme::ThemeKind::Dark,
             Some("silver") => theme::ThemeKind::Silver,
             _ => prefs.theme,
         };
-        theme::set_kind(&cc.egui_ctx, kind);
+        if !headless {
+            theme::set_kind(&cc.egui_ctx, kind);
+        }
         prefs.theme = kind;
         // R21a: the compositor runs on the UI's own wgpu device when it is a Vulkan one (R21c: zero-copy preview), or
         // opens the chosen adapter on a background thread; without one the CPU composes.
@@ -404,23 +410,27 @@ impl MeridianApp {
         if let Some(rs) = &cc.wgpu_render_state {
             crate::gpu::attach(rs);
         }
-        crate::engine::gpu::choose(&prefs.gpu);
-        // R22: the hardware acceleration table, from its cache or measured on a background thread (the harness reads
-        // the cache but never writes it); R23: the caches' sizes.
-        crate::engine::hw::set_prefs(&prefs.hw_decode, &prefs.hw_encode);
-        crate::engine::hw::start(!launch.demo, false);
-        crate::engine::caches::configure(prefs.ram_preview_mb, prefs.disk_cache_mb);
-        theme::set_palette(&cc.egui_ctx, prefs.palette());
+        if !headless {
+            crate::engine::gpu::choose(&prefs.gpu);
+            // R22: the hardware acceleration table, from its cache or measured on a background thread (the harness
+            // reads the cache but never writes it); R23: the caches' sizes.
+            crate::engine::hw::set_prefs(&prefs.hw_decode, &prefs.hw_encode);
+            crate::engine::hw::start(!launch.demo, false);
+            crate::engine::caches::configure(prefs.ram_preview_mb, prefs.disk_cache_mb);
+            theme::set_palette(&cc.egui_ctx, prefs.palette());
+        }
         // R49: "Automatically open last project on startup" (the demo harness reads no preferences); the Start dialog
         // is not shown then.
         let startup = (!launch.demo).then(|| prefs.startup_project(std::path::Path::is_file)).flatten();
         let welcome = (prefs.show_welcome && launch.screenshot.is_none() && startup.is_none()).then(Welcome::default);
-        std::thread::spawn(|| {
-            crate::updater::clean_downloads(&crate::updater::update_dir(), crate::updater::CURRENT);
-            crate::engine::render::clean_temp(&std::env::temp_dir());
-        });
+        if !headless {
+            std::thread::spawn(|| {
+                crate::updater::clean_downloads(&crate::updater::update_dir(), crate::updater::CURRENT);
+                crate::engine::render::clean_temp(&std::env::temp_dir());
+            });
+        }
         let mut updater = crate::updater::Updater::from_env();
-        if updater.auto || (prefs.auto_update && !launch.demo && launch.screenshot.is_none()) {
+        if !headless && (updater.auto || (prefs.auto_update && !launch.demo && launch.screenshot.is_none())) {
             // Off the startup path: the check waits a few seconds on its own thread.
             updater.check(
                 &crate::repaint(&cc.egui_ctx),
@@ -434,7 +444,7 @@ impl MeridianApp {
         if let Some(s) = prefs.new_project.clone().filter(|_| !launch.demo) {
             project.settings = s;
         }
-        if launch.demo {
+        if launch.demo && !headless {
             match crate::demo::project(&theme::get()) {
                 Ok((p, cr)) => {
                     sel.clips = p
@@ -477,25 +487,26 @@ impl MeridianApp {
         // R31: the OFX plug-ins of the last scan at once, then the folders searched again in the background (unchanged
         // binaries keep their entries, new ones are described in a plug-in host). The harness never reads or writes the
         // user's plug-in list: it searches only MILAN_OFX_DIR (and, R34a, MILAN_AUDIO_PLUGIN_DIR), before its screenshot.
-        let harness = launch.demo || launch.screenshot.is_some();
+        // Headless (tests): no folder at all.
+        let harness = launch.demo || launch.screenshot.is_some() || headless;
         let mut plugin_mgr = if harness {
+            let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty() && !headless).map(std::path::PathBuf::from);
             // A1: MILAN_AEX_DIR is the only AE-format folder the harness searches, and turns that feature on for the run.
-            let aex_dir = std::env::var_os("MILAN_AEX_DIR").filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
+            let aex_dir = env("MILAN_AEX_DIR");
             prefs.ofx.aex.enabled |= aex_dir.is_some();
-            ui::PluginManager::new(
-                None,
-                Some(["MILAN_OFX_DIR", "MILAN_AUDIO_PLUGIN_DIR"].iter().filter_map(|k| std::env::var_os(k).map(std::path::PathBuf::from)).collect()),
-            )
-            .with_aex(Some(aex_dir.into_iter().collect()))
+            ui::PluginManager::new(None, Some(["MILAN_OFX_DIR", "MILAN_AUDIO_PLUGIN_DIR"].into_iter().filter_map(env).collect()))
+                .with_aex(Some(aex_dir.into_iter().collect()))
         } else {
             ui::PluginManager::new(crate::engine::ofx::scan::cache_path(), None)
         };
-        if launch.screenshot.is_some() {
+        if launch.screenshot.is_some() || headless {
             plugin_mgr.rescan_now(&prefs.ofx);
         } else {
             plugin_mgr.rescan(Some(&cc.egui_ctx), &prefs.ofx, false);
         }
-        crate::engine::ofx::set_registry(&plugin_mgr.cache, &prefs.ofx);
+        if !headless {
+            crate::engine::ofx::set_registry(&plugin_mgr.cache, &prefs.ofx);
+        }
         let mut app = Self {
             project,
             history: History::default(),
@@ -511,7 +522,7 @@ impl MeridianApp {
             env_drag: None,
             timeline_scroll_y: 0.0,
             preview: Preview::timeline(crate::decode::Screen::new(&cc.egui_ctx)),
-            audio: Player::new(launch.screenshot.is_none(), prefs.device()),
+            audio: Player::new(launch.screenshot.is_none() && !headless, prefs.device()),
             waves: Waveforms::new(&crate::repaint(&cc.egui_ctx)),
             normalizer: crate::audio::Normalizer::new(),
             thumbs: crate::decode::thumbs(&cc.egui_ctx),
@@ -550,7 +561,7 @@ impl MeridianApp {
             customize_bar: None,
             layouts_changed: Default::default(),
             demo: launch.demo,
-            devices: launch.screenshot.is_none(),
+            devices: launch.screenshot.is_none() && !headless,
             env_dialog: launch.screenshot.is_some(),
             scrub: launch.screenshot.as_ref().and_then(|_| std::env::var("MILAN_SCRUB").ok()).and_then(|v| v.parse().ok()).unwrap_or(0),
             shot: launch.screenshot.map(Shot::new),
@@ -644,7 +655,9 @@ impl MeridianApp {
         // OFX plug-ins' chooser tiles are kept in %LOCALAPPDATA%\MilanPro\thumbs; the harness keeps them in memory only,
         // unless MILAN_APPDATA points at a test folder.
         let own_files = !(launch.demo || app.shot.is_some()) || std::env::var_os("MILAN_APPDATA").is_some_and(|d| !d.is_empty());
-        crate::engine::thumbs::hosted::set_disk(own_files.then(milan_core::local_root).flatten().map(|d| d.join("thumbs")));
+        if !headless {
+            crate::engine::thumbs::hosted::set_disk(own_files.then(milan_core::local_root).flatten().map(|d| d.join("thumbs")));
+        }
         if app.rel.autosave {
             app.offer_recovery();
             app.offer_crash_report();
@@ -665,7 +678,7 @@ impl MeridianApp {
             app.pending_open = Some(p);
             app.request(&cc.egui_ctx, crate::ui::MenuAction::Open);
         }
-        if !app.env_dialog {
+        if !app.env_dialog && !headless {
             app.open_from_env(&cc.egui_ctx);
         }
         app
@@ -1546,9 +1559,30 @@ fn set_master_gain(project: &mut Project, history: &mut History, gesture: &mut b
     *gesture = pointer_down && (*gesture || changed);
 }
 
+/// Tests: the app without a window, to drive its state and dialogs' answers directly.
+#[cfg(test)]
+impl MeridianApp {
+    /// The app as it starts (`Launch::headless`: an empty project, default preferences, no device, no plug-in folder,
+    /// nothing written to AppData), and the egui context it was made with.
+    pub(crate) fn headless() -> (Self, egui::Context) {
+        let ctx = egui::Context::default();
+        let launch = Launch { demo: true, screenshot: None, panels: Vec::new(), drop_at: None, rollback_offer: false, headless: true };
+        let app = Self::new(&eframe::CreationContext::_new_kittest(ctx.clone()), launch);
+        (app, ctx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The headless app starts on an empty project and writes nothing of its own.
+    #[test]
+    fn headless_app_starts_empty() {
+        let (app, _ctx) = MeridianApp::headless();
+        assert_eq!(app.project.name, "Untitled");
+        assert!(!app.project.modified && !app.devices && !app.rel.autosave && app.confirm.is_none());
+    }
 
     #[test]
     fn master_fader_gesture_is_one_undo_step() {

@@ -219,6 +219,22 @@ impl Recoverable {
             let _ = std::fs::remove_file(f);
         }
     }
+
+    /// Saved or discarded: its crashed session's marker no longer names it (and goes once it names nothing), so it is
+    /// not offered again; the session's other projects still are.
+    pub fn forget(&self) {
+        let Ok(text) = std::fs::read_to_string(&self.marker) else { return };
+        let Ok(mut m) = serde_json::from_str::<SessionMarker>(&text) else { return };
+        m.projects.retain(|p| p.autosave != self.autosave);
+        if m.projects.is_empty() {
+            let _ = std::fs::remove_file(&self.marker);
+        } else if let Ok(s) = serde_json::to_string_pretty(&m) {
+            let tmp = self.marker.with_extension("json.tmp");
+            if std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, &self.marker)).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
 }
 
 /// The screenshot harness (`MILAN_DIALOG=recover`): two made-up crashed sessions beside the demo media, one of a saved

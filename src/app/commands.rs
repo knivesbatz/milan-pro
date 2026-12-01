@@ -800,6 +800,8 @@ impl MeridianApp {
             Ok(saved) => {
                 if saved {
                     self.remember();
+                    // R43: a recovered project once saved is not offered again.
+                    self.settle_recovered();
                 }
                 saved
             }
@@ -2294,6 +2296,13 @@ impl MeridianApp {
                 p
             }
             MenuAction::OpenParent => return self.back_to_parent(ctx),
+            MenuAction::OpenCopy => {
+                let Some((p, it)) = self.rel.pending.take() else { return };
+                self.vegas = Default::default(); // as Open: the newer choice wins over an import still running
+                self.switch_project(p);
+                self.recovered(it);
+                return;
+            }
             _ => {
                 if let Some((exe, sha)) = self.install_on_exit.take() {
                     if let Err(e) = crate::updater::launch_installer(&exe, &sha, self.updater.auto) {
@@ -2401,6 +2410,34 @@ impl MeridianApp {
         }
     }
 
+    /// The "Do you want to save the changes?" prompt in front of `action` answered: `hit` Yes (0), No (1) or Cancel
+    /// (2), or `close`d; neither while it is still up.
+    pub(super) fn answer_save_prompt(&mut self, ctx: &egui::Context, action: MenuAction, hit: Option<usize>, close: bool) {
+        let (save, discard) = (hit == Some(0), hit == Some(1));
+        if hit.is_some() || close {
+            self.confirm = None;
+        }
+        let saved = save && {
+            let r = menus::save(&mut self.project);
+            self.save_result(r)
+        };
+        if discard {
+            // R43: a recovered project's changes thrown away: its autosave is not offered again.
+            self.settle_recovered();
+        }
+        // A cancelled or failed save aborts the New/Open/Exit, so nothing is discarded.
+        if discard || saved {
+            self.run(ctx, action);
+        } else if hit.is_some() || close {
+            // Forget what the New/Open/Exit was going to use, so a later one doesn't pick it up.
+            (self.pending_open, self.new_settings, self.props_after_new, self.pending_import) = (None, None, false, None);
+            self.rel.pending = None;
+            self.install_on_exit = None; // the update waits for the next "Install and restart"
+            self.exit_choice = None; // the renders carry on
+            self.unwind = None; // R6b: stays in this nested timeline
+        }
+    }
+
     /// Save prompt, About, Preferences, Welcome and Keyboard Shortcuts.
     pub(super) fn show_dialogs(&mut self, ctx: &egui::Context) {
         self.show_expand(ctx);
@@ -2429,24 +2466,7 @@ impl MeridianApp {
                 ui.add_space(18.0);
                 dialogs::button_row(ui, &[("Yes", true), ("No", true), ("Cancel", true)])
             });
-            let (save, discard) = (hit == Some(0), hit == Some(1));
-            if hit.is_some() || close {
-                self.confirm = None;
-            }
-            let saved = save && {
-                let r = menus::save(&mut self.project);
-                self.save_result(r)
-            };
-            // A cancelled or failed save aborts the New/Open/Exit, so nothing is discarded.
-            if discard || saved {
-                self.run(ctx, action);
-            } else if hit.is_some() || close {
-                // Forget what the New/Open/Exit was going to use, so a later one doesn't pick it up.
-                (self.pending_open, self.new_settings, self.props_after_new, self.pending_import) = (None, None, false, None);
-                self.install_on_exit = None; // the update waits for the next "Install and restart"
-                self.exit_choice = None; // the renders carry on
-                self.unwind = None; // R6b: stays in this nested timeline
-            }
+            self.answer_save_prompt(ctx, action, hit, close);
         }
         self.show_update(ctx);
         self.show_reliability(ctx);

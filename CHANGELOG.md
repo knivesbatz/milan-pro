@@ -76,6 +76,9 @@ the minor number for feature releases, the patch number for fixes.
 - Missing Media: Leave Offline (or Relink) stops a Search Folder still running instead of letting it walk the drive in
   the background.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
+- Recover Projects: opening a recovered project asks to save the project shown first (a second recovered project
+  replaced the first, unsaved one without asking), and a recovered project's autosave is offered again at the next start
+  until it is saved or discarded.
 
 ## 0.14.0
 

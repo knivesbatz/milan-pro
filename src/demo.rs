@@ -42,6 +42,9 @@ pub struct Launch {
     pub drop_at: Option<egui::Pos2>,
     /// R46: this version failed to start twice since the update (`updater::start_marker`): offer a roll back.
     pub rollback_offer: bool,
+    /// Tests (`MeridianApp::headless`): no window, no devices, no demo media and none of the process-wide settings
+    /// (theme, keymap, logger, plug-in registry, caches) touched, so tests running beside it see their own.
+    pub headless: bool,
 }
 
 impl Launch {
@@ -56,6 +59,7 @@ impl Launch {
                 Some(egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
             }),
             rollback_offer: false,
+            headless: false,
         }
     }
 }
