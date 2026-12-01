@@ -322,7 +322,7 @@ mod tests {
     fn the_section_hash_is_the_same_in_every_build() {
         let p = sectioned(Path::new(r"Z:\no such folder\v.mp4"));
         let h = plan::range_hash(&canonical(&p), 60, 120);
-        assert_eq!(h, 0x2939_cb99_d55a_9633, "{h:#018x}");
+        assert_eq!(h, 0xe017_6803_9875_4bae, "{h:#018x}");
     }
 
     /// A prerendered section is made from its source files as they were: a file changed on disk (another length, or

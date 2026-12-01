@@ -977,7 +977,7 @@ impl Hasher for Fnv {
 
 /// The version of what a prerendered section's hash is made of (`range_hash`): bumped when that changes, so sections
 /// made under another scheme are inactive instead of matching by chance.
-pub const SECTION_HASH_VERSION: u32 = 3;
+pub const SECTION_HASH_VERSION: u32 = 4;
 
 /// Nanoseconds since 1970 of `p`'s modification time (0 when it cannot be read).
 fn mtime_ns(md: &std::fs::Metadata) -> u64 {
