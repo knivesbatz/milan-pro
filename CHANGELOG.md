@@ -108,6 +108,8 @@ the minor number for feature releases, the patch number for fixes.
   instead of Rust's DefaultHasher), so sections made by this version stay active after later updates. Sections made by
   earlier versions show as inactive once.
 - View › Event Length shows each event's length in its lower right corner; it only checked the menu item.
+- Project Media: Replace... is greyed for generated media (it did nothing there), and Explore Containing Folder for
+  items without a file (it opened Explorer on an empty path).
 
 ## 0.14.0
 

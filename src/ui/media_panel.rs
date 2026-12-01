@@ -386,7 +386,8 @@ pub fn draw_media_browser(
             let (video, nested) = (crate::proxy::is_video(&project.media_pool[i]), project.media_pool[i].nested);
             let timecode = || targets(view, &items, i).iter().any(|&k| project.media_pool[k].timecode.is_some());
             let file = !project.media_pool[i].path.as_os_str().is_empty() && project.media_pool[i].generator.is_none();
-            let caps = Caps { selected: view.sel.contains(&i), video, nested, in_bin, file };
+            let generated = project.media_pool[i].generator.is_some();
+            let caps = Caps { selected: view.sel.contains(&i), video, nested, in_bin, file, generated };
             item_interaction(ui, &r, i, caps, &timecode, &mut cmd);
             // The payload is every selected item when the grabbed one is selected, so they are added across time.
             if r.drag_started() {
@@ -588,6 +589,22 @@ struct Caps {
     nested: bool,
     in_bin: bool,
     file: bool,
+    /// Generated media (no file to replace).
+    generated: bool,
+}
+
+/// Whether the item menu offers `c` for an item with `caps`.
+fn enabled(c: &ItemCmd, caps: &Caps) -> bool {
+    match c {
+        ItemCmd::EditSource => caps.nested,
+        // A file to show in Explorer; generated media has none to replace (an item never found can take one).
+        ItemCmd::Explore => caps.file,
+        ItemCmd::Replace => !caps.generated,
+        ItemCmd::Proxy => caps.video,
+        ItemCmd::RemoveFromBin => caps.in_bin,
+        ItemCmd::FileProps => caps.file,
+        _ => true,
+    }
 }
 
 /// `timecode`: the item (or another item the menu acts on) has media timecode, asked only while the menu is open.
@@ -612,11 +629,11 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
         item(ui, "Add to &Video Track", ItemCmd::Add(true), true);
         item(ui, "Add to A&udio Track", ItemCmd::Add(false), true);
         menus::show(ui, ITEM_ADD);
-        item(ui, "Edit Source Pro&ject", ItemCmd::EditSource, caps.nested);
-        item(ui, "Explore &Containing Folder", ItemCmd::Explore, true);
-        item(ui, "Create Video Pro&xy", ItemCmd::Proxy, caps.video);
+        item(ui, "Edit Source Pro&ject", ItemCmd::EditSource, enabled(&ItemCmd::EditSource, &caps));
+        item(ui, "Explore &Containing Folder", ItemCmd::Explore, enabled(&ItemCmd::Explore, &caps));
+        item(ui, "Create Video Pro&xy", ItemCmd::Proxy, enabled(&ItemCmd::Proxy, &caps));
         menus::sep(ui);
-        item(ui, "Remove from Current &Bin", ItemCmd::RemoveFromBin, caps.in_bin);
+        item(ui, "Remove from Current &Bin", ItemCmd::RemoveFromBin, enabled(&ItemCmd::RemoveFromBin, &caps));
         item(ui, "&Remove from Project", ItemCmd::Remove, true);
         menus::show(ui, ITEM_DELETE);
         menus::sep(ui);
@@ -624,14 +641,14 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
         menus::sep(ui);
         menus::show(ui, ITEM_RENAME);
         item(ui, "Media Ta&gs...", ItemCmd::Tags, true);
-        item(ui, "R&eplace...", ItemCmd::Replace, true);
+        item(ui, "R&eplace...", ItemCmd::Replace, enabled(&ItemCmd::Replace, &caps));
         menus::show(ui, ITEM_TAIL);
         // R17a: greyed, as in VEGAS, when none of the media has timecode.
         item(ui, "Lay Out Tracks Using Media &Timecode", ItemCmd::LayOut(By::Timecode), timecode());
         item(ui, "Lay Out Tracks Using Media &Date/Time Stamp", ItemCmd::LayOut(By::Date), true);
         item(ui, "Use Media Timecode as Ruler Sta&rt", ItemCmd::RulerTimecode, timecode());
         menus::show(ui, ITEM_VIEW);
-        item(ui, "File Format Pr&operties...", ItemCmd::FileProps, caps.file);
+        item(ui, "File Format Pr&operties...", ItemCmd::FileProps, enabled(&ItemCmd::FileProps, &caps));
         item(ui, "&Properties...", ItemCmd::Properties, true);
         menus::show(ui, ITEM_V23);
     });
@@ -1462,6 +1479,18 @@ mod tests {
         // One item: the box is its tags, as typed.
         assert!(tags_ok(&mut p, &ids[..1], "Keep, new", &[], &[]));
         assert_eq!(tags(&p, 0), ["Keep", "new"]);
+    }
+
+    /// Replace... and Explore Containing Folder need a file: on generated media (no file) they are greyed, as Replace
+    /// did nothing there and Explore opened Explorer on an empty path; an offline item (its file missing) can still
+    /// be replaced.
+    #[test]
+    fn replace_and_explore_are_greyed_without_a_file() {
+        let caps = |file: bool, generated: bool| Caps { selected: true, video: false, nested: false, in_bin: false, file, generated };
+        let on = |c: ItemCmd, caps: Caps| enabled(&c, &caps);
+        assert!(!on(ItemCmd::Replace, caps(false, true)) && !on(ItemCmd::Explore, caps(false, true)), "generated media");
+        assert!(on(ItemCmd::Replace, caps(false, false)) && !on(ItemCmd::Explore, caps(false, false)), "an item without a path yet");
+        assert!(on(ItemCmd::Replace, caps(true, false)) && on(ItemCmd::Explore, caps(true, false)));
     }
 
     /// The criteria rows make the query, and a query reads back into the same rows.
