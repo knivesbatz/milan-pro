@@ -15,28 +15,50 @@ impl MeridianApp {
         if new.record_input != self.prefs.record_input && self.rec_start.is_none() {
             (self.input, self.input_failed) = (None, false); // the meter reopens on the new input
         }
-        // R34a: new VST folders are searched.
-        let rescan = new.ofx.vst_folders != self.prefs.ofx.vst_folders;
+        // R31/R34a: the plug-ins turned off or on and the OFX, VST and AE-format folders (an import brings its own) take
+        // effect at once, as the Plug-In Manager's switches do: the registry follows, and the folders are searched.
+        let plugins = new.ofx != self.prefs.ofx;
         // An import may bring other layouts: every slot either side is written.
         if new.layouts != self.prefs.layouts {
             self.layouts_changed.extend(new.layouts.keys().chain(self.prefs.layouts.keys()).cloned());
         }
-        self.prefs = new;
+        let old = std::mem::replace(&mut self.prefs, new);
         self.save_prefs();
-        // R44: the logger follows the preferences at once.
-        crate::logger::set_level(crate::logger::level_from_name(&self.prefs.log_level));
-        crate::logger::set_privacy(self.prefs.crash_privacy);
-        if rescan {
-            self.plugin_mgr.rescan(Some(ctx), &self.prefs.ofx, false);
+        let p = &self.prefs;
+        // R44: the logger follows the preferences at once. Each process-wide setting is told only of a change.
+        if p.log_level != old.log_level {
+            crate::logger::set_level(crate::logger::level_from_name(&p.log_level));
         }
-        crate::engine::gpu::choose(&self.prefs.gpu);
-        crate::engine::hw::set_prefs(&self.prefs.hw_decode, &self.prefs.hw_encode);
-        crate::engine::caches::configure(self.prefs.ram_preview_mb, self.prefs.disk_cache_mb);
+        if p.crash_privacy != old.crash_privacy {
+            crate::logger::set_privacy(p.crash_privacy);
+        }
+        if plugins {
+            crate::engine::ofx::set_registry(&self.plugin_mgr.cache, &p.ofx);
+            crate::engine::ofx::clear_failures();
+            self.plugin_mgr.rescan(Some(ctx), &p.ofx, false);
+        }
+        if p.gpu != old.gpu {
+            crate::engine::gpu::choose(&p.gpu);
+        }
+        if (&p.hw_decode, &p.hw_encode) != (&old.hw_decode, &old.hw_encode) {
+            crate::engine::hw::set_prefs(&p.hw_decode, &p.hw_encode);
+        }
+        if (p.ram_preview_mb, p.disk_cache_mb) != (old.ram_preview_mb, old.disk_cache_mb) {
+            crate::engine::caches::configure(p.ram_preview_mb, p.disk_cache_mb);
+        }
         // R49: what an import can change besides the Preferences dialog's pages.
-        crate::ui::keymap::set_overrides(&self.prefs.keys);
-        crate::project::set_default_track_fx(self.prefs.default_track_fx.clone());
-        crate::project::set_default_video_track(self.prefs.default_video_track.clone());
-        crate::edit::set_normalize_peak(self.prefs.normalize_peak_db);
+        if p.keys != old.keys {
+            crate::ui::keymap::set_overrides(&p.keys);
+        }
+        if p.default_track_fx != old.default_track_fx {
+            crate::project::set_default_track_fx(p.default_track_fx.clone());
+        }
+        if p.default_video_track != old.default_video_track {
+            crate::project::set_default_video_track(p.default_video_track.clone());
+        }
+        if p.normalize_peak_db != old.normalize_peak_db {
+            crate::edit::set_normalize_peak(p.normalize_peak_db);
+        }
     }
 
     /// Options › Export Preferences...: every preference into a file the user picks (asked before replacing one).
@@ -127,5 +149,29 @@ mod tests {
         assert!((t.icon_strength - 0.4).abs() < 1e-6);
         apply_theme(&ctx, &new, &old);
         assert_ne!(theme::get().envelope_volume, egui::Color32::from_rgb(1, 2, 3), "and back");
+    }
+
+    /// Import Preferences: the plug-ins the file turns off (and its OFX folders) take effect at once, as the Plug-In
+    /// Manager's own switches do: the registry follows them and the folders are searched again.
+    #[test]
+    fn imported_plug_in_choices_take_effect_at_once() {
+        use crate::engine::ofx::{proto::AudioDesc, scan};
+        let (mut app, ctx) = MeridianApp::headless();
+        let d = AudioDesc { format: "vst3".into(), id: "B2C3D4E5F60718293A4B5C6D7E8F9012".into(), name: "Imported Off".into(), ..Default::default() };
+        let id = crate::engine::aplug::id_of(&d);
+        app.plugin_mgr.cache = crate::engine::ofx::ScanCache {
+            version: 2,
+            binaries: vec![scan::Binary { path: r"C:\x\Off.vst3".into(), audio: vec![d], ..Default::default() }],
+        };
+        crate::engine::ofx::set_registry(&app.plugin_mgr.cache, &app.prefs.ofx);
+        let was = crate::engine::plugins::find(&id).is_some();
+        let mut new = app.prefs.clone();
+        new.ofx.disabled.insert(id.clone());
+        new.ofx.folders.push(r"C:\Imported OFX".into());
+        app.apply_prefs(&ctx, new);
+        let (gone, scanning) = (crate::engine::plugins::find(&id).is_none(), app.plugin_mgr.scanning());
+        crate::engine::ofx::set_registry(&Default::default(), &Default::default());
+        assert!(was && gone, "the imported preferences left {id} on until a rescan");
+        assert!(scanning, "the imported OFX folders are not searched");
     }
 }

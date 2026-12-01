@@ -98,6 +98,8 @@ the minor number for feature releases, the patch number for fixes.
 - Preferences: the folder and program boxes (temporary files, overlay library, prerendered files, audio editor) keep
   spaces as they are typed ("My Folder" came out "MyFolder") and can be emptied to type a new path; the path is trimmed
   when the preferences are applied.
+- Import Preferences: the plug-ins the file turns off or on and its OFX and plug-in folders take effect at once (the
+  choosers and renders followed them only after a rescan or a restart).
 
 ## 0.14.0
 
