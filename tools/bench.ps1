@@ -39,6 +39,7 @@ $tests = @(
     'ofx::tests::bench_ofx_roundtrip_1080p',
     'aplug::tests::bench_vst3_block_overhead',
     'gpu::tests::bench_compose',
+    'worker::tests::bench_decode',
     'mvfx::temporal_tests::bench_mvfx_1080p',
     'gpu::film::tests::bench_film',
     'worker::tests::bench_ram_preview',
@@ -117,7 +118,7 @@ L '- **Seeks** (`seeks_are_frame_exact_on_long_gop`): a 20 s 1920x1080 30 fps H.
 L '- **Scrub drag** (`scrub_drag_follows_the_cursor`): the same clip, the cursor dragged at 2x for 3 s backwards and forwards through `VideoEngine` as the Video Preview drives it (60 Hz); at every UI frame, how far the frame on screen (read from its burnt-in number) is from the cursor.'
 L '- **Reverse playback** (`reverse_playback_shows_every_frame`): the same clip as a reversed event, played at 1x for 10 s against a 30 fps clock as above; a frame counts when the one on screen is exactly the source frame due.'
 L '- **Adjust Size and Quality for Optimal Playback** (`bench_adaptive_quality` in `crates/milan-engine/src/lib.rs`): the four layers at Best (Full), 1920x1080, looped for 60 s through the Video Preview itself (`decode::Preview`, a 60 Hz UI loop against the wall clock), with the option off and then on.'
-L '- **GPU compositor** (`bench_compose` in `crates/milan-engine/src/gpu/mod.rs`, R21a-c): four decoded layers composed into one frame, on the CPU and on the GPU, median of 30 after a warm-up: four full 1920x1080 frames at Level 50 % (the project of the playback benches), four 1920x1080 picture-in-pictures at 45 % turned 15 degrees, and four full 3840x2160 frames (a 4K project at Best (Full)). *As the preview gets it*: the frame stays on the GPU (R21c); *read back*: its pixels copied to the CPU too, as a render needs them. The GPU times include uploading the decoded pictures (32 MB a frame at 1080p full, 133 MB at 4K).
+L '- **GPU compositor** (`bench_compose` in `crates/milan-engine/src/gpu/mod.rs`, R21a-c): four decoded layers composed into one frame, on the CPU and on the GPU, median of 30 after a warm-up: four full 1920x1080 frames at Level 50 % (the project of the playback benches), four 1920x1080 picture-in-pictures at 45 % turned 15 degrees, and four full 3840x2160 frames (a 4K project at Best (Full)). *As the preview gets it*: the frame stays on the GPU (R21c); *read back*: its pixels copied to the CPU too, as a render needs them. The GPU times include uploading the decoded pictures as the decoders give them while the GPU composes: a picture at its source's own size as its 4:2:0 planes (12 MB a frame at 1080p full, 50 MB at 4K, drawn straight from them), a scaled one (the picture-in-pictures) as RGBA.
 - **Film Emulation** (`bench_film` in `crates/milan-engine/src/gpu/film.rs`): the Film Emulation video FX at each stock''s defaults and own output medium on a 1920x1080 picture (Best) and a 960x540 one (Preview of a 1080p project), median of 15 after a warm-up: on the CPU (`film::apply`, all threads) and on the GPU, as the 8-bit compositor runs it (upload, the passes, waited for; *read back*: with the readback a render adds) and as a piece the CPU code makes hands it over (a float project''s event: the scene-light planes uploaded, the film, the display planes read back).
 - **OFX host round trip** (`bench_ofx_roundtrip_1080p` in `crates/milan-engine/src/ofx/tests.rs`, R33b): one 1920x1080 frame through the test bundle''s invert plug-in in `milan-plugin-host.exe` (the frame to shared memory as 32-bit float or 8-bit RGBA, the render action, the result back and converted), 20 frames after a warm-up, against the built-in invert on all cores. The overhead is the float round trip less the built-in time: what hosting costs on top of a plug-in''s own work.
 - **Dynamic RAM Preview** (`bench_ram_preview` in `crates/milan-engine/src/worker.rs`, R23): Build Dynamic RAM Preview over the first 8 s (240 frames) of the four-layer project at Preview (960x540), then that range played against the 29.97 fps clock as above with every decoder closed, so each frame comes from the RAM preview.
@@ -213,6 +214,18 @@ foreach ($kind in @(@('full', '1920x1080, four full frames'), @('pip', '1920x108
     $gpuMs = if ($g) { "$($g.ms) ms" } else { 'no adapter' }
     $gpuRb = if ($g) { "$($g.ms_readback) ms" } else { 'no adapter' }
     L "| $($kind[1]) | $($c.ms) ms | $gpuMs | $gpuRb |"
+}
+L ''
+L '## Decoders: RGBA or planes (GPU upload)'
+L ''
+L 'What the decoders deliver of the playback benches'' 1080p H.264 clips (`bench_decode`): RGBA, as the CPU compositor takes it, or the 4:2:0 planes they give while the GPU composes. 240 frames of each clip at its own size, 1 and 4 clips at once, unpaced.'
+L ''
+L '| Clips at once | RGBA | Planes | Bytes a frame, RGBA / planes |'
+L '|---|---|---|---|'
+foreach ($n in @('1', '4')) {
+    $r = Rows 'decode' | Where-Object { $_.streams -eq $n -and $_.format -eq 'rgba' } | Select-Object -First 1
+    $y = Rows 'decode' | Where-Object { $_.streams -eq $n -and $_.format -eq 'planes' } | Select-Object -First 1
+    if ($r -and $y) { L "| $n | $($r.fps) frames/s | $($y.fps) frames/s | $($r.mb_per_frame) / $($y.mb_per_frame) MB |" }
 }
 L ''
 L '## Float compositor (4 layers, 32-bit floating point, R40b)'

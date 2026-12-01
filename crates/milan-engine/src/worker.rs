@@ -1219,6 +1219,38 @@ pub(crate) mod tests {
         p
     }
 
+    /// Needs ffmpeg. GPU upload: what the decoders deliver, RGBA against planes (what they give the GPU compositor):
+    /// 240 frames of each of 1 and 4 of the playback benches' 1080p H.264 clips read at their own size at once, unpaced
+    /// (each its own ffmpeg and reader thread, as playback reads them, start-up included), and the bytes a frame takes.
+    /// `cargo test --release -p milan-engine -- --ignored --nocapture bench_decode`
+    #[test]
+    #[ignore]
+    fn bench_decode() {
+        let p = bench_project(4, 12);
+        let refs: Vec<plan::MediaRef> = p.media_pool.iter().map(|m| plan::source_ref(m, &p.settings).expect("a picture")).collect();
+        assert!(refs.iter().all(|r| r.planes.is_some()), "the bench clips stream planes");
+        let fps = crate::project::exact_fps(p.settings.frame_rate);
+        for n in [1, 4] {
+            for planes in [false, true] {
+                let mut pool = DecoderPool::default();
+                pool.set_rate(fps, &crate::render::fps_str(fps));
+                pool.planes = planes;
+                let (at, mut bytes) = (Instant::now(), 0);
+                for sf in 0..240 {
+                    for r in &refs[..n] {
+                        match pool.frame(r, sf, 1920, 1080, Quality::Best, None) {
+                            Pull::Exact(d) => bytes = d.bytes(),
+                            _ => panic!("frame {sf}"),
+                        }
+                    }
+                }
+                let rate = (240 * n) as f64 / at.elapsed().as_secs_f64();
+                let format = if planes { "planes" } else { "rgba" };
+                println!("BENCH decode streams={n} format={format} fps={rate:.1} mb_per_frame={:.2}", bytes as f64 / 1e6);
+            }
+        }
+    }
+
     /// Needs ffmpeg; CPU heavy. Plan 1.9 per layer count, gate on each. `cargo test --release -p milan-engine -- --ignored --nocapture bench_playback`
     #[test]
     #[ignore]

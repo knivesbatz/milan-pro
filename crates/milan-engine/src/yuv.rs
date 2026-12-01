@@ -279,4 +279,115 @@ pub(crate) mod tests {
             }
         }
     }
+
+    /// Needs ffmpeg (and a Vulkan adapter for the GPU half). GPU upload's parity on generated media: testsrc2 and
+    /// smptebars at several sizes (odd ones too), 4:2:0 and 4:2:2, limited and full range, BT.601, BT.709, BT.2020,
+    /// SMPTE 240M and FCC. Each source is imported as the editor imports it (`media::probe_media`, `plan::source_ref`):
+    /// an eligible one streams planes once the GPU composes (`DecoderPool::planes`) and an odd-sized or 4:4:4 one stays
+    /// RGBA. The planes converted on the CPU (`YuvImage::to_rgba`) and on the GPU (drawn straight from them, and
+    /// converted first as resampling or FX need) give the RGBA decoder's picture within 2 in 255 (in practice exactly).
+    /// `cargo test --release -p milan-engine -- --ignored --nocapture yuv_upload_matches_rgba_decoding`
+    #[test]
+    #[ignore]
+    fn yuv_upload_matches_rgba_decoding() {
+        use crate::composite::tests::{event, layer};
+        use crate::composite::{Compositor, Sources};
+        use crate::decode::Quality;
+        use crate::plan::{FramePlan, Item, SrcAt};
+        use crate::project::{Composite, Motion, PanCrop, ProjectSettings};
+        use crate::vdecode::{DecoderPool, Pull};
+
+        /// The RGBA decoder's picture for the CPU, the planes for the GPU, as `worker::Live` hands them out.
+        struct One(Arc<Rgba8Image>, Decoded);
+        impl Sources for One {
+            fn get(&mut self, _: &SrcAt, _: u32, _: u32) -> Option<Arc<Rgba8Image>> {
+                Some(self.0.clone())
+            }
+            fn get_upload(&mut self, _: &SrcAt, _: u32, _: u32) -> Option<Decoded> {
+                Some(self.1.clone())
+            }
+        }
+        let diff =
+            |a: &Rgba8Image, b: &Rgba8Image| a.pixels.iter().zip(&b.pixels).flat_map(|(x, y)| (0..4).map(|c| x[c].abs_diff(y[c]))).max().unwrap_or(0);
+        let dir = std::env::temp_dir().join("milan-agent").join("upload").join(format!("yuvparity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gpu = crate::gpu::tests::gpu_or_skip("yuv_upload_matches_rgba_decoding (its GPU half)");
+        // (source, size, pix_fmt, range, colorspace tag, codec, streams planes)
+        let cases = [
+            ("testsrc2", "1920x1080", "yuv420p", "tv", "bt709", "libx264", true),
+            ("smptebars", "1280x720", "yuv422p", "tv", "bt709", "ffv1", true),
+            ("testsrc2", "640x480", "yuv420p", "tv", "smpte170m", "ffv1", true),
+            ("smptebars", "720x576", "yuv420p", "tv", "bt470bg", "ffv1", true),
+            ("testsrc2", "1280x720", "yuv420p", "pc", "bt709", "ffv1", true),
+            ("testsrc2", "960x540", "yuvj420p", "pc", "bt709", "mjpeg", true),
+            ("smptebars", "1920x1080", "yuv422p", "pc", "bt2020nc", "ffv1", true),
+            ("testsrc2", "3840x2160", "yuv420p", "tv", "bt2020nc", "libx264", true),
+            ("testsrc2", "854x480", "yuv422p", "tv", "smpte240m", "ffv1", true),
+            ("smptebars", "640x360", "yuv420p", "pc", "fcc", "ffv1", true),
+            // Odd sizes (testsrc2 makes only even ones) take swscale's filtered path, 4:4:4 another converter: RGBA as before.
+            ("smptebars", "1279x720", "yuv420p", "tv", "bt709", "ffv1", false),
+            ("smptebars", "641x361", "yuv422p", "tv", "bt709", "ffv1", false),
+            ("testsrc2", "640x360", "yuv444p", "tv", "bt709", "ffv1", false),
+        ];
+        let mut ps = ProjectSettings::default();
+        ps.frame_rate = 25.0;
+        let mut worst = 0;
+        for (n, (src, size, pix, range, cs, codec, eligible)) in cases.into_iter().enumerate() {
+            let path = dir.join(format!("{n}-{src}-{size}-{pix}-{range}-{cs}.mkv"));
+            let matrix = match cs {
+                "smpte170m" | "bt470bg" => "bt601",
+                "bt2020nc" => "bt2020",
+                m => m,
+            };
+            let mut cmd = crate::proc::ffmpeg();
+            cmd.args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("{src}=s={size}:r=25:d=0.4")]);
+            cmd.args(["-vf", &format!("scale=w=iw:h=ih:out_color_matrix={matrix}:out_range={range},format={pix}"), "-c:v", codec]);
+            if codec == "libx264" {
+                cmd.args(["-qp", "0"]);
+            }
+            cmd.args(["-colorspace", cs, "-color_range", range]).arg(&path);
+            assert!(cmd.status().unwrap().success(), "{path:?}");
+            let item = crate::media::probe_media(&path).unwrap();
+            let r = crate::plan::source_ref(&item, &ps).unwrap();
+            let (w, h) = (r.w, r.h);
+            assert_eq!(r.planes_at(w, h, Quality::Best).is_some(), eligible, "{path:?}: {:?}", item.planes);
+            let pull = |planes: bool| {
+                let mut pool = DecoderPool::default();
+                pool.planes = planes;
+                pool.set_rate(25.0, "25");
+                match pool.frame(&r, 5, w, h, Quality::Best, None) {
+                    Pull::Exact(d) => d,
+                    _ => panic!("{path:?}: no frame"),
+                }
+            };
+            let (rgba, decoded) = (pull(false).rgba(), pull(true));
+            assert_eq!(matches!(decoded, Decoded::Yuv(_)), eligible, "{path:?}");
+            let cpu = diff(&rgba, &decoded.rgba());
+            let mut line = format!("{src} {size} {pix} {range} {cs}: planes {eligible}, CPU conversion {cpu}");
+            worst = worst.max(cpu);
+            if let Some(g) = &gpu {
+                let m = Arc::new(r.clone());
+                for (what, flicker) in [("drawn", false), ("through the flicker filter", true)] {
+                    let mut e = event(&m, PanCrop::default(), 1.0);
+                    e.place = crate::plan::place(PanCrop::default(), (w as f64, h as f64), (w as f64, h as f64), true);
+                    e.flicker = flicker;
+                    let l = layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default());
+                    let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![l] };
+                    let mut one = One(rgba.clone(), decoded.clone());
+                    let want = crate::composite::compose(&fp, &mut one, w as usize, h as usize, true, 2);
+                    let got = g.compose(&fp, &mut one, w as usize, h as usize, true, 2).expect("composed").image();
+                    let d = diff(&want, &got);
+                    if !flicker {
+                        assert_eq!(want, *rgba, "the frame is the picture");
+                    }
+                    line += &format!(", GPU {what} {d}");
+                    worst = worst.max(d);
+                }
+            }
+            println!("{line}");
+            assert!(worst <= 2, "{line}");
+        }
+        println!("yuv_upload_matches_rgba_decoding: largest difference {worst}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
