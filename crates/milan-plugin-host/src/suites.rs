@@ -1,7 +1,7 @@
 //! The host suites a plug-in fetches: property, image effect, parameter, memory, multithread, message, progress and
-//! time line. Every handle given to a plug-in is a pointer to one of the boxed objects below; they live as long as the
-//! descriptor or instance that owns them (`host.rs`). Interact, parametric and GPU suites are not offered: `fetch_suite`
-//! returns NULL for them, which OFX defines as "not supported".
+//! time line (the interact and draw suites are in `interact.rs`). Every handle given to a plug-in is a pointer to one of
+//! the boxed objects below; they live as long as the descriptor or instance that owns them (`host.rs`). Parametric and
+//! GPU suites are not offered: `fetch_suite` returns NULL for them, which OFX defines as "not supported".
 //!
 //! Variadic parameter functions: stable Rust cannot define C `...` functions, so `paramGetValue` and friends are fixed
 //! arity functions that read four pointer-sized slots. On the Windows x64 calling convention a variadic call passes its
@@ -94,6 +94,13 @@ impl Props {
     }
     pub fn i0(&self, k: &CStr) -> Option<c_int> {
         self.get_d(k).first().map(|&x| x as c_int)
+    }
+    /// The first pointer of property `k` (0 when absent).
+    pub fn p0(&self, k: &CStr) -> usize {
+        match lock(&self.m).get(&*k.to_string_lossy()) {
+            Some(V::P(v)) => v.first().copied().unwrap_or(0),
+            _ => 0,
+        }
     }
 }
 
@@ -436,6 +443,8 @@ pub struct Param {
     pub kind: String,
     pub props: Box<Props>,
     pub value: Mutex<PV>,
+    /// Strings read at other times, kept so their pointers stay valid (cleared with each request).
+    pub at_time: Mutex<Vec<CString>>,
 }
 
 /// How a parameter type stores its value: ints, doubles (with their count) or a string.
@@ -464,7 +473,7 @@ pub fn class(kind: &str) -> Class {
 impl Param {
     pub fn new(name: &str, kind: &str, props: Box<Props>) -> Box<Param> {
         let value = Mutex::new(Self::default_of(kind, &props));
-        Box::new(Param { name: name.into(), kind: kind.into(), props, value })
+        Box::new(Param { name: name.into(), kind: kind.into(), props, value, at_time: Mutex::new(Vec::new()) })
     }
 
     pub fn default_of(kind: &str, props: &Props) -> PV {
@@ -570,18 +579,113 @@ unsafe extern "C" fn clip_get_property_set(c: OfxImageClipHandle, out: *mut OfxP
 static LIVE_IMAGES: LazyLock<Mutex<HashSet<usize>>> = LazyLock::new(Default::default);
 static IMAGE_SERIAL: AtomicU64 = AtomicU64::new(1);
 
-unsafe extern "C" fn clip_get_image(c: OfxImageClipHandle, _t: OfxTime, _region: *const OfxRectD, out: *mut OfxPropertySetHandle) -> OfxStatus {
+// ---- temporal access: Milan answers during a render (`Nested`)
+
+/// At most this many input frames at other times per render (the rest get the frame being rendered).
+pub const MAX_FETCH: usize = 16;
+
+/// While a render request runs: the way back to Milan (the pipe, waiting for the reply), for the input clip at other
+/// times (`Reply::NeedFrame`) and animated parameters at other times (`Reply::NeedValues`). What came back is kept for
+/// the rest of the render, so a frame asked for twice (or by several threads) travels once.
+pub struct Nested {
+    /// The pipe (a `*mut File` owned by `main`, alive for the request).
+    pub pipe: usize,
+    /// The shared memory and where Milan writes a frame in it (after the output), `n` bytes.
+    pub shm: usize,
+    pub slot: usize,
+    pub n: usize,
+    pub now: f64,
+    /// Milan answers frames (it said so in the request).
+    pub temporal: bool,
+    pub animated: HashSet<String>,
+    /// By frame (rounded plug-in time): Milan's picture, or None when it had none (the current frame stands in).
+    frames: HashMap<i64, Option<Box<[u8]>>>,
+    pub fetched: Vec<f64>,
+    values: HashMap<u64, HashMap<String, crate::proto::PVal>>,
+    /// The pipe failed or answered out of turn: no more asking.
+    dead: bool,
+}
+
+impl Nested {
+    pub fn new(pipe: usize, shm: usize, slot: usize, n: usize, now: f64, temporal: bool, animated: HashSet<String>) -> Self {
+        Self { pipe, shm, slot, n, now, temporal, animated, frames: HashMap::new(), fetched: Vec::new(), values: HashMap::new(), dead: false }
+    }
+
+    fn ask(&mut self, r: &crate::proto::Reply) -> Option<crate::proto::Req> {
+        if self.dead || self.pipe == 0 {
+            return None;
+        }
+        // SAFETY: the pipe outlives the request (`NESTED` is cleared before the reply is written).
+        let pipe = unsafe { &mut *(self.pipe as *mut std::fs::File) };
+        let got = crate::proto::write_msg(pipe, r).ok().and_then(|_| crate::proto::read_msg::<crate::proto::Req>(pipe).ok());
+        self.dead |= got.is_none();
+        got
+    }
+
+    /// The input at plug-in frame `t` (rounded to a whole frame): its pixels, None for the current frame.
+    pub fn frame(&mut self, t: f64) -> Option<*const u8> {
+        let k = t.round() as i64;
+        if !self.temporal || k == self.now.round() as i64 {
+            return None;
+        }
+        if !self.frames.contains_key(&k) {
+            if self.frames.len() >= MAX_FETCH {
+                return None;
+            }
+            let got = match self.ask(&crate::proto::Reply::NeedFrame { layer: 0, offset: k as f64 - self.now.round() }) {
+                Some(crate::proto::Req::Frame(true)) => {
+                    // SAFETY: Milan wrote `n` bytes at `slot` of the mapping (checked against its size by `Host::render`).
+                    Some(unsafe { std::slice::from_raw_parts((self.shm + self.slot) as *const u8, self.n) }.to_vec().into_boxed_slice())
+                }
+                Some(crate::proto::Req::Frame(false)) => None,
+                _ => {
+                    self.dead = true;
+                    None
+                }
+            };
+            self.fetched.push(k as f64);
+            self.frames.insert(k, got);
+        }
+        self.frames.get(&k).and_then(|f| f.as_ref().map(|b| b.as_ptr()))
+    }
+
+    /// Parameter `name` at plug-in time `t`, when it is animated and Milan answers.
+    pub fn value(&mut self, name: &str, t: f64) -> Option<crate::proto::PVal> {
+        if !self.animated.contains(name) || (t - self.now).abs() < 1e-9 {
+            return None;
+        }
+        if !self.values.contains_key(&t.to_bits()) {
+            let v = match self.ask(&crate::proto::Reply::NeedValues { time: t }) {
+                Some(crate::proto::Req::Values(v)) => v.into_iter().collect(),
+                _ => {
+                    self.dead = true;
+                    HashMap::new()
+                }
+            };
+            self.values.insert(t.to_bits(), v);
+        }
+        self.values.get(&t.to_bits()).and_then(|m| m.get(name).cloned())
+    }
+}
+
+pub static NESTED: Mutex<Option<Nested>> = Mutex::new(None);
+
+unsafe extern "C" fn clip_get_image(c: OfxImageClipHandle, t: OfxTime, _region: *const OfxRectD, out: *mut OfxPropertySetHandle) -> OfxStatus {
     let Some(c) = (unsafe { (c as *const Clip).as_ref() }) else { return kOfxStatErrBadHandle };
     if out.is_null() {
         return kOfxStatErrBadHandle;
     }
     // SAFETY: the owning effect outlives its clips.
     let f = *lock(&unsafe { &*(c.effect as *const Effect) }.frame);
-    // shortcut: every time gives the frame being rendered (no temporal access: Milan Pro says so in its host
-    // properties); fetch other frames when a plug-in needs them.
-    let data = f.data(&c.name);
+    let mut data = f.data(&c.name);
     if !f.live || data == 0 {
         return kOfxStatFailed;
+    }
+    // The input at another time: from Milan (a filter's Source; a transition's inputs and the output are this frame's).
+    if c.name == "Source" && (t - f.time).abs() > 1e-6 {
+        if let Some(p) = lock(&NESTED).as_mut().and_then(|n| n.frame(t)) {
+            data = p as usize;
+        }
     }
     let bpp = f.depth.bpp();
     let p = Box::new(Props::default());
@@ -596,7 +700,7 @@ unsafe extern "C" fn clip_get_image(c: OfxImageClipHandle, _t: OfxTime, _region:
     p.set(kOfxImagePropRegionOfDefinition, V::I(vec![0, 0, f.w as c_int, f.h as c_int]));
     p.i(kOfxImagePropRowBytes, (f.w as usize * bpp) as c_int);
     p.s(kOfxImagePropField, kOfxImageFieldNone);
-    p.st(kOfxImagePropUniqueIdentifier, &format!("milan-{}", IMAGE_SERIAL.fetch_add(1, Ordering::Relaxed)));
+    p.st(kOfxImagePropUniqueIdentifier, &format!("milan-{}-{t}", IMAGE_SERIAL.fetch_add(1, Ordering::Relaxed)));
     let raw = Box::into_raw(p);
     lock(&LIVE_IMAGES).insert(raw as usize);
     unsafe { *out = raw as OfxPropertySetHandle };
@@ -806,11 +910,38 @@ unsafe extern "C" fn param_get_property_set(h: OfxParamHandle, out: *mut OfxProp
 }
 
 /// Write `h`'s value through the pointers in `out` (as many as its type has).
-#[allow(clippy::needless_range_loop)] // the index addresses several buffers in step
 unsafe fn get_value(h: OfxParamHandle, out: [usize; 4]) -> OfxStatus {
     let Some(p) = (unsafe { param(h) }) else { return kOfxStatErrBadHandle };
     let v = lock(&p.value);
-    match (class(&p.kind), &*v) {
+    unsafe { write_value(p, &v, out) }
+}
+
+/// `get_value` at plug-in time `t`: an animated parameter's value there, from Milan, during a render.
+unsafe fn get_value_at(h: OfxParamHandle, t: f64, out: [usize; 4]) -> OfxStatus {
+    let Some(p) = (unsafe { param(h) }) else { return kOfxStatErrBadHandle };
+    let at = lock(&NESTED).as_mut().and_then(|n| n.value(&p.name, t));
+    match at {
+        Some(crate::proto::PVal::N(x)) if class(&p.kind) != Class::Str => unsafe { write_value(p, &PV::N(x), out) },
+        Some(crate::proto::PVal::S(s)) if class(&p.kind) == Class::Str => {
+            // Kept with the parameter, so the pointer stays valid as OFX asks (until the value changes).
+            let c = cstring(&s);
+            let mut keep = lock(&p.at_time);
+            keep.push(c);
+            let ptr = keep.last().map_or(std::ptr::null(), |c| c.as_ptr());
+            if out[0] == 0 {
+                return kOfxStatErrBadHandle;
+            }
+            unsafe { *(out[0] as *mut *const c_char) = ptr };
+            kOfxStatOK
+        }
+        _ => unsafe { get_value(h, out) },
+    }
+}
+
+/// Write value `v` of `p` through the pointers in `out`.
+#[allow(clippy::needless_range_loop)] // the index addresses several buffers in step
+unsafe fn write_value(p: &Param, v: &PV, out: [usize; 4]) -> OfxStatus {
+    match (class(&p.kind), v) {
         (Class::Int(n), PV::N(x)) => {
             for i in 0..n {
                 if out[i] == 0 {
@@ -860,10 +991,10 @@ unsafe fn set_value(h: OfxParamHandle, a: [u64; 4]) -> OfxStatus {
 unsafe extern "C" fn param_get_value(h: OfxParamHandle, a: usize, b: usize, c: usize, d: usize) -> OfxStatus {
     unsafe { get_value(h, [a, b, c, d]) }
 }
-unsafe extern "C" fn param_get_value_at_time(h: OfxParamHandle, _t: OfxTime, a: usize, b: usize, c: usize, d: usize) -> OfxStatus {
-    // shortcut: Milan sends the values at the frame being rendered; other times read the same values. Send the curves if
-    // a plug-in reads parameters at other times.
-    unsafe { get_value(h, [a, b, c, d]) }
+unsafe extern "C" fn param_get_value_at_time(h: OfxParamHandle, t: OfxTime, a: usize, b: usize, c: usize, d: usize) -> OfxStatus {
+    // Milan sends the values at the frame being rendered; an animated parameter at another time is asked of Milan,
+    // which evaluates its keyframes there exactly as it does for that frame.
+    unsafe { get_value_at(h, t, [a, b, c, d]) }
 }
 unsafe extern "C" fn param_unsupported_t(_h: OfxParamHandle, _t: OfxTime) -> OfxStatus {
     kOfxStatErrUnsupported
@@ -1333,9 +1464,14 @@ pub unsafe extern "C" fn fetch_suite(_host: OfxPropertySetHandle, n: *const c_ch
         ("OfxProgressSuite", 1) => p(&PROGRESS_SUITE_V1),
         ("OfxProgressSuite", 2) => p(&PROGRESS_SUITE_V2),
         ("OfxTimeLineSuite", 1) => p(&TIMELINE_SUITE),
-        ("OfxInteractSuite", 1) => p(&INTERACT_SUITE),
-        // Interact (overlays), parametric parameters, OpenGL/CUDA/Metal/OpenCL, dialogs, host-private suites: not
-        // supported. Noted, so an error can say what the plug-in asked for.
+        // 10.24: overlays, drawn through the OFX 1.5 draw suite (`interact.rs`).
+        ("OfxInteractSuite", 1) => p(&crate::interact::INTERACT_SUITE),
+        ("OfxDrawSuite", 1) => {
+            crate::interact::DRAW_FETCHED.store(true, Ordering::Relaxed);
+            p(&crate::interact::DRAW_SUITE)
+        }
+        // Parametric parameters, OpenGL/CUDA/Metal/OpenCL, dialogs, host-private suites: not supported. Noted, so an
+        // error can say what the plug-in asked for.
         (n, v) => {
             lock(&REFUSED).insert(format!("{n} v{v}"));
             std::ptr::null()
@@ -1363,23 +1499,6 @@ pub fn refused() -> String {
     s
 }
 
-// The interact suite: Milan Pro draws no overlays (`kOfxImageEffectPropSupportsOverlays` 0) and never calls an
-// interact, so these are never reached by a well-behaved plug-in; a stub lets plug-ins that insist on the suite describe.
-unsafe extern "C" fn interact_unsupported(_h: *mut c_void) -> OfxStatus {
-    kOfxStatErrMissingHostFeature
-}
-unsafe extern "C" fn interact_get_property_set(_h: *mut c_void, out: *mut OfxPropertySetHandle) -> OfxStatus {
-    if !out.is_null() {
-        unsafe { *out = std::ptr::null_mut() };
-    }
-    kOfxStatErrMissingHostFeature
-}
-pub static INTERACT_SUITE: OfxInteractSuiteV1 = OfxInteractSuiteV1 {
-    interactSwapBuffers: interact_unsupported,
-    interactRedraw: interact_unsupported,
-    interactGetPropertySet: interact_get_property_set,
-};
-
 /// The host's own properties: what Milan Pro supports.
 pub fn host_props() -> Box<Props> {
     let p = Box::new(Props::default());
@@ -1394,10 +1513,12 @@ pub fn host_props() -> Box<Props> {
     let probing = std::env::var_os("MILAN_HOST_PROBE").is_some();
     PROBING.store(probing, Ordering::Relaxed);
     p.i(kOfxImageEffectHostPropIsBackground, probing as c_int);
-    p.i(kOfxImageEffectPropSupportsOverlays, 0);
+    // 10.24: overlays drawn through the OFX 1.5 draw suite (no OpenGL context in this process).
+    p.i(kOfxImageEffectPropSupportsOverlays, 1);
     p.i(kOfxImageEffectPropSupportsMultiResolution, 0);
     p.i(kOfxImageEffectPropSupportsTiles, 0);
-    p.i(kOfxImageEffectPropTemporalClipAccess, 0);
+    // A filter's Source at other times comes from Milan (`Nested`).
+    p.i(kOfxImageEffectPropTemporalClipAccess, 1);
     p.set(kOfxImageEffectPropSupportedComponents, V::S(vec![kOfxImageComponentRGBA.to_owned()]));
     p.set(
         kOfxImageEffectPropSupportedContexts,

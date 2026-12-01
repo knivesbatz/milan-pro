@@ -600,7 +600,7 @@ impl Module {
         let _ = (&mut in_world, checkouts);
         let mem = self.shm.as_mut().expect("mapped");
         convert::from_argb(&output, w, h, rb, &mut mem.bytes()[r.out as usize..r.out as usize + n]);
-        Ok(Outcome { edits, initial: false, state: state_changed.then_some(state), messages: msgs, blob: None })
+        Ok(Outcome { edits, initial: false, state: state_changed.then_some(state), messages: msgs, ..Default::default() })
     }
 
     pub fn shutdown(&mut self) {
