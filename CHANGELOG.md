@@ -91,6 +91,8 @@ the minor number for feature releases, the patch number for fixes.
 - FCP7 XML import: a transition lying across the cut between two clips that meet there (Premiere's centred transitions)
   is read as a transition between them, the clips overlapping over it, instead of a fade from black into the second
   clip.
+- Project Archive with trimming: a file trimmed from its start (the timeline uses its first seconds) gets the trimmed
+  copy's duration and codec in the archived project, not the source's.
 
 ## 0.14.0
 

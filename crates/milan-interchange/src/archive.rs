@@ -179,8 +179,9 @@ pub fn run(mut project: Project, dest: &Path, opts: &Options, progress: &dyn Fn(
     std::fs::create_dir_all(&media_dir)?;
     let mut report = Report::default();
     let mut taken: HashSet<String> = HashSet::new();
-    // Each source path's new file and, when trimmed, where the trim starts.
-    let mut moved: HashMap<PathBuf, (PathBuf, f64)> = HashMap::new();
+    // Each source path's new file and, when trimmed, where the trim starts (a trim from 0 is a trim too: a shorter file,
+    // and a video re-encoded).
+    let mut moved: HashMap<PathBuf, (PathBuf, Option<f64>)> = HashMap::new();
     let total = items.len();
     for (i, it) in items.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -208,7 +209,7 @@ pub fn run(mut project: Project, dest: &Path, opts: &Options, progress: &dyn Fn(
                 std::fs::copy(f, sub.join(f.file_name().unwrap_or_default()))?;
             }
             report.copied += 1;
-            moved.insert(it.path.clone(), (sub.join(it.path.file_name().unwrap_or_default()), 0.0));
+            moved.insert(it.path.clone(), (sub.join(it.path.file_name().unwrap_or_default()), None));
             continue;
         }
         let out = unique_name(&media_dir, &out_name, &mut taken);
@@ -216,12 +217,12 @@ pub fn run(mut project: Project, dest: &Path, opts: &Options, progress: &dyn Fn(
             Some((start, end)) => {
                 trim_file(&it.path, &out, start, end - start, media_type == MediaType::Video, pool_item.and_then(|m| m.codec.as_deref()))?;
                 report.trimmed += 1;
-                moved.insert(it.path.clone(), (out, start));
+                moved.insert(it.path.clone(), (out, Some(start)));
             }
             None => {
                 std::fs::copy(&it.path, &out)?;
                 report.copied += 1;
-                moved.insert(it.path.clone(), (out, 0.0));
+                moved.insert(it.path.clone(), (out, None));
             }
         }
         if project.media_pool.iter().any(|m| m.path == it.path && m.nested) {
@@ -237,13 +238,16 @@ pub fn run(mut project: Project, dest: &Path, opts: &Options, progress: &dyn Fn(
         if !m.spanned.is_empty() {
             m.spanned = crate::camera::list_members(out);
         }
-        if *start > 0.0 || moved.values().any(|(o, s)| o == out && *s > 0.0) {
+        // A trimmed file is probed again: its length, and (a re-encoded video) its codec and size, are the copy's.
+        if let Some(start) = *start {
             if let Ok(probed) = crate::media::probe_media(out) {
                 (m.duration, m.width, m.height, m.codec) = (probed.duration, probed.width, probed.height, probed.codec);
             } else {
                 m.duration = (m.duration - start).max(0.0);
             }
-            shifted.insert(m.id.clone(), *start);
+            if start > 0.0 {
+                shifted.insert(m.id.clone(), start);
+            }
         }
     }
     let tl = &mut project.timeline;
@@ -364,6 +368,36 @@ mod tests {
         assert_eq!(unique_name(dir, "Clip.MP4", &mut taken), dir.join("Clip (2).MP4"));
         assert_eq!(unique_name(dir, "clip.mp4", &mut taken), dir.join("clip (3).mp4"));
         assert_eq!(unique_name(dir, "noext", &mut taken), dir.join("noext"));
+    }
+
+    /// Needs ffmpeg: a trim that starts at the file's start (the timeline uses its first second) is re-encoded like any
+    /// other, so the archived project's item has the trimmed file's duration and codec, not the source's.
+    #[test]
+    #[ignore]
+    fn a_trim_from_the_start_takes_the_trimmed_file_s_duration_and_codec() {
+        let dir = std::env::temp_dir().join("milan-agent").join("bugs2").join(format!("archive-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("a.avi");
+        let mut cmd = crate::proc::ffmpeg();
+        cmd.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=4:s=320x240:r=25", "-c:v", "mpeg4"]).arg(&src);
+        assert!(crate::proc::output(&mut cmd).unwrap().status.success());
+        let mut p = Project::new("Start");
+        p.media_pool = vec![crate::media::probe_media(&src).unwrap()];
+        assert_eq!(p.media_pool[0].codec.as_deref(), Some("mpeg4"));
+        let mut v = Track::new("V", TrackKind::Video);
+        let mut c = Clip::from_media(&p.media_pool[0], 0.0);
+        (c.in_point, c.duration, c.out_point) = (0.0, 1.0, 1.0);
+        v.clips = vec![c];
+        p.timeline.video_tracks = vec![v];
+        let report = run(p, &dir.join("archive"), &Options { trim: true, handles: 0.5 }, &|_| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(report.trimmed, 1, "{report:?}");
+        let q = Project::load(&report.project).unwrap();
+        let m = &q.media_pool[0];
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!((m.duration - 1.5).abs() < 0.15, "the archived item keeps the source's {} s", m.duration);
+        assert_eq!(m.codec.as_deref(), Some("h264"));
+        assert_eq!(q.timeline.video_tracks[0].clips[0].in_point, 0.0);
     }
 
     /// Needs ffmpeg: two media files archived to a folder with trimming; the archive opens from another drive letter
