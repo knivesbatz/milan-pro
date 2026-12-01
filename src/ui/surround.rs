@@ -39,6 +39,9 @@ pub struct SurroundWin {
     pub track: String,
     kf: KfState,
     gesture: bool,
+    /// Tests: where the last frame drew each speaker (by channel) and the pan point.
+    #[cfg(test)]
+    drawn: (Vec<(usize, Rect)>, Rect),
 }
 
 /// The value of the Surround X or Y envelope `kind` in `envs` at `t`, else `fallback`.
@@ -67,7 +70,13 @@ pub fn key_pan(envs: &mut Vec<Envelope>, sp: &SurroundPan, t: f64, (x, y): (f32,
 impl SurroundWin {
     /// For audio track `id`; None when it is gone or a video track.
     pub fn open(project: &Project, id: &str) -> Option<Self> {
-        matches!(project.find_track(id), Some((false, _))).then(|| Self { track: id.to_string(), kf: KfState::default(), gesture: false })
+        matches!(project.find_track(id), Some((false, _))).then(|| Self {
+            track: id.to_string(),
+            kf: KfState::default(),
+            gesture: false,
+            #[cfg(test)]
+            drawn: (Vec::new(), Rect::NOTHING),
+        })
     }
 
     /// Draw the window and apply its edits (one undo step per gesture). False once it is closed.
@@ -88,6 +97,8 @@ impl SurroundWin {
         let t = theme::get();
         let mut moved: Option<(f32, f32)> = None;
         let mut seek = None;
+        #[cfg(test)]
+        let mut drawn = (Vec::new(), Rect::NOTHING);
 
         let (_, close) = dialogs::tool_window(ctx, ID, &title, SIZE, |ui| {
             let full = ui.available_rect_before_wrap();
@@ -137,6 +148,9 @@ impl SurroundWin {
             p.text(room.center() + vec2(0.0, 12.0), Align2::CENTER_TOP, "Listener", t.font(t.font.meter), t.workspace_frame);
             let to_px = |q: Pos2| pos2(room.center().x + q.x * room.width() * 0.45, room.center().y - q.y * room.height() * 0.45);
             let from_px = |q: Pos2| ((q.x - room.center().x) / (room.width() * 0.45), (room.center().y - q.y) / (room.height() * 0.45));
+            // The room's click area first: egui gives a click to the last widget registered under the pointer, so the
+            // speakers and the pan point, registered after it, get theirs.
+            let room_resp = ui.interact(room, ui.id().with("room"), Sense::click());
             let live = SurroundPan { x: cur.0, y: cur.1, ..sp };
             let gains = speaker_gains(pt, &live, ch);
             let names = BusMode::of_channels(ch).unwrap_or(BusMode::Surround51).channel_names();
@@ -172,6 +186,8 @@ impl SurroundWin {
                 );
                 let db = if lit > 1e-5 { format!("{:.1}", 20.0 * lit.log10()) } else { "-Inf".into() };
                 p.text(centre + vec2(0.0, 13.0), Align2::CENTER_TOP, db, t.font(t.font.meter), t.workspace_frame);
+                #[cfg(test)]
+                drawn.0.push((c, r));
                 let resp = ui.interact(r, ui.id().with(("speaker", c)), Sense::click()).on_hover_text(format!(
                     "{}: click to switch it {}",
                     names.get(c).copied().unwrap_or("?"),
@@ -183,8 +199,11 @@ impl SurroundWin {
             }
             // The pan point.
             let puck = to_px(pos2(cur.0, cur.1));
+            #[cfg(test)]
+            {
+                drawn.1 = Rect::from_center_size(puck, vec2(22.0, 22.0));
+            }
             let resp = ui.interact(Rect::from_center_size(puck, vec2(22.0, 22.0)), ui.id().with("puck"), Sense::click_and_drag());
-            let room_resp = ui.interact(room, ui.id().with("room"), Sense::click());
             if editable {
                 if resp.double_clicked() {
                     moved = Some((0.0, 1.0));
@@ -224,6 +243,10 @@ impl SurroundWin {
             }
             ui.allocate_rect(full, Sense::hover());
         });
+        #[cfg(test)]
+        {
+            self.drawn = drawn;
+        }
 
         if let Some(xy) = moved {
             if keyed {
@@ -264,6 +287,45 @@ mod tests {
         assert!((gains[surround::FL] - gains[surround::BL]).abs() < 1e-6 && gains[surround::FL] > 0.0);
         assert_eq!(speakers(6).len(), 6);
         assert_eq!(speakers(8).len(), 8);
+    }
+
+    /// Clicks reach the speakers and the pan point, not the room under them (egui gives a click to the last widget
+    /// registered there): a click on a speaker switches it off and leaves the pan point where it was; a double-click on
+    /// the pan point returns it to the front centre.
+    #[test]
+    fn speakers_and_the_pan_point_get_their_clicks() {
+        let mut p = Project::new("t");
+        p.settings.layout = BusMode::Surround51;
+        p.timeline.audio_tracks[0].surround = SurroundPan { x: 0.5, y: -0.5, ..Default::default() };
+        let id = p.timeline.audio_tracks[0].id.clone();
+        let mut win = SurroundWin::open(&p, &id).unwrap();
+        let (mut h, mut d) = (History::default(), crate::ui::input::Driver::new());
+        for _ in 0..3 {
+            d.frame(Vec::new(), |ctx| {
+                win.show(ctx, &mut p, &mut h);
+            });
+        }
+        let fl = win.drawn.0.iter().find(|(c, _)| *c == surround::FL).expect("drawn").1.center();
+        d.click(fl, |ctx| {
+            win.show(ctx, &mut p, &mut h);
+        });
+        let sp = p.timeline.audio_tracks[0].surround;
+        assert!(!sp.speaker_on(surround::FL), "the click on the FL speaker did not switch it off");
+        assert_eq!((sp.x, sp.y), (0.5, -0.5), "the click moved the pan point instead");
+        // Half a second later (egui counts a click within 0.3 s of the last as a double-click, wherever it was).
+        for _ in 0..25 {
+            d.frame(Vec::new(), |ctx| {
+                win.show(ctx, &mut p, &mut h);
+            });
+        }
+        let puck = win.drawn.1.center();
+        for _ in 0..2 {
+            d.click(puck, |ctx| {
+                win.show(ctx, &mut p, &mut h);
+            });
+        }
+        let sp = p.timeline.audio_tracks[0].surround;
+        assert_eq!((sp.x, sp.y), (0.0, 1.0), "a double-click on the pan point returns it to the front centre");
     }
 
     /// Keying the pan point makes both Surround envelopes, the first key at 0 holding the static pan, and the plan

@@ -388,6 +388,43 @@ pub struct DragState {
     pub changed: bool,
 }
 
+/// Tests: an egui context driven with synthetic input, frame by frame, as a window would drive it (none is opened).
+#[cfg(test)]
+pub mod input {
+    use eframe::egui::{Context, Event, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    pub struct Driver {
+        pub ctx: Context,
+        time: f64,
+    }
+
+    impl Driver {
+        pub fn new() -> Self {
+            Self { ctx: Context::default(), time: 0.0 }
+        }
+
+        /// One frame of a 1920x1080 screen, 20 ms after the last, with `events`, drawn by `ui`.
+        pub fn frame(&mut self, events: Vec<Event>, mut ui: impl FnMut(&Context)) {
+            self.time += 0.02;
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let _ = self.ctx.run(raw, |ctx| ui(ctx));
+        }
+
+        /// A left click at `at`: the pointer moves there, the button goes down in one frame and up in the next.
+        pub fn click(&mut self, at: Pos2, mut ui: impl FnMut(&Context)) {
+            let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.frame(vec![Event::PointerMoved(at)], &mut ui);
+            self.frame(vec![button(true)], &mut ui);
+            self.frame(vec![button(false)], &mut ui);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::EditTool::*;

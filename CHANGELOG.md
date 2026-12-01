@@ -93,6 +93,8 @@ the minor number for feature releases, the patch number for fixes.
   clip.
 - Project Archive with trimming: a file trimmed from its start (the timeline uses its first seconds) gets the trimmed
   copy's duration and codec in the archived project, not the source's.
+- Surround Panner: a click on a speaker switches it on or off and a double-click on the pan point returns it to the
+  front centre; both went to the room under them, which moved the pan point to the click.
 
 ## 0.14.0
 
