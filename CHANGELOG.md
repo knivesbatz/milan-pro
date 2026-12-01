@@ -8,6 +8,26 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **Expanded A/B track view (VEGAS):** Expand Track Layers now shows VEGAS's transition row between the A and B rows:
+  transitions sit there with their names, a plain crossfade shows as two crossing fade lines, and a double-click on a
+  transition there opens its properties.
+- **Numpad keys (VEGAS):** the numeric keypad's keys work apart from the digit row (with NumLock off everywhere, and
+  on Windows with NumLock on too), so Num 1 / 3 / 4 / 6 nudge and trim, Num 7 / 9 pick edges and Num 5 enters Expanded
+  Edit Mode; in edge-trimming mode Ctrl, Alt and Ctrl+Alt with Num 1 / 3 / 4 / 6 time-stretch, slip-trim and roll the
+  selected edge (one undo step each).
+- **Drag a track group by its header (VEGAS):** the group's tracks of that kind move as one block (a drop never
+  splits another group); member track headers are indented under the group's header.
+- **Time stretch/pitch shift Method (VEGAS):** Event Properties › Method on audio events: Time stretch (the pitch
+  stays) or None (resample: the pitch follows the playback rate).
+- **Sync link mark:** events in a sync link show a chain mark, gold on the parent and white on its linked events.
+- **Edit Details columns and Snap Offset (VEGAS):** drag a heading to move its column, right-click the headings to
+  show or hide columns, save and recall column presets per view; the Snap Offset column sets a point inside an event
+  that snaps when it is moved, as its edges do.
+- **Mask feather types and the Mask Generator (VEGAS):** each Pan/Crop mask path's feather lies In, Out or across
+  (Both) its edge; the Mask Generator compositor masks the tracks below by the layer's luminance, alpha or a colour
+  channel, with Low / High in and Invert.
+- **Bus Solo (VEGAS):** busses and assignable FX chains have a Solo on the Mixing Console and the Audio Bus Tracks;
+  while one is soloed the master hears only what goes through it.
 - **Out-of-sync offset on events (VEGAS):** an event out of step with the other half of its grouped A/V pair shows
   the offset, signed, in short timecode ("+0:05") white on red at its upper left, on both halves.
 - **Edge-trimming mode by double-click (VEGAS):** a double-click on an event's edge selects that edge for trimming,
@@ -137,6 +157,8 @@ the minor number for feature releases, the patch number for fixes.
   small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
 
 ### Changed
+- A numeric keypad digit no longer runs the digit row's command (Num 3 was Go to Marker 3): the "Num" keys are the
+  keypad's own, as in VEGAS.
 - The Mixing Console's master fader follows the master's automation (shows and writes its Volume envelope with the
   automation controls shown), as the Master Bus window and the Master bus track do.
 - **GPU upload:** while the GPU composes, a source drawn at its own size from an 8-bit 4:2:0 or 4:2:2 picture streams
