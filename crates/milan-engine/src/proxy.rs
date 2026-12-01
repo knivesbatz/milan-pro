@@ -638,6 +638,7 @@ mod tests {
                 pre: String::new(),
                 input: Vec::new(),
                 wide: None,
+                planes: None,
             };
             // Same quality (scaler) for both: Preview reads the proxy when there is one, else the source.
             let (with, without) = (media(Some(proxy.clone())), media(None));
@@ -646,7 +647,7 @@ mod tests {
             pool.set_rate(30.0, "30");
             for sf in [0i64, 37, 300] {
                 let mut pull = |r| match pool.frame(r, sf, 64, 36, Quality::Preview, None) {
-                    Pull::Exact(img) => img.pixels[64 * 18 + 32].r(),
+                    Pull::Exact(img) => img.rgba().pixels[64 * 18 + 32].r(),
                     _ => panic!("no frame at {sf}"),
                 };
                 let (from_proxy, from_src) = (pull(&with), pull(&without));

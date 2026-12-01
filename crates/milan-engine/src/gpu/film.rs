@@ -904,7 +904,8 @@ mod tests {
             });
             let upload = ms(&mut || {
                 let enc = g.device.create_command_encoder(&Default::default());
-                let mut f = Frame { g: &g, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), bilinear: true, k: 1 };
+                let mut f =
+                    Frame { g: &g, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), planes: Vec::new(), bilinear: true, k: 1 };
                 let t = f.upload(&img).expect("uploaded");
                 let enc = std::mem::replace(&mut f.enc, g.device.create_command_encoder(&Default::default()));
                 g.queue.submit([enc.finish()]);
@@ -914,7 +915,8 @@ mod tests {
             });
             let record = ms(&mut || {
                 let enc = g.device.create_command_encoder(&Default::default());
-                let mut f = Frame { g: &g, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), bilinear: true, k: 1 };
+                let mut f =
+                    Frame { g: &g, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), planes: Vec::new(), bilinear: true, k: 1 };
                 let t = f.upload(&img).expect("uploaded");
                 let out = f.film(&t, &e);
                 f.give(t);
@@ -1047,7 +1049,7 @@ mod tests {
     fn gpu8(g: &GpuCompositor, img: &Rgba8Image, e: &FxEval) -> Rgba8Image {
         let enc = g.device.create_command_encoder(&Default::default());
         let [w, h] = img.size.map(|v| v as u32);
-        let mut f = Frame { g, enc, w, h, spare: Vec::new(), written: Vec::new(), bilinear: true, k: 1 };
+        let mut f = Frame { g, enc, w, h, spare: Vec::new(), written: Vec::new(), planes: Vec::new(), bilinear: true, k: 1 };
         let t = f.upload(img).expect("uploaded");
         let out = f.film(&t, e);
         let r = f.read(&out).expect("read back");
@@ -1266,7 +1268,17 @@ mod tests {
                 let Some(g) = &g else { continue };
                 let gpu = median(&mut || {
                     let enc = g.device.create_command_encoder(&Default::default());
-                    let mut f = Frame { g, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), bilinear: true, k: all };
+                    let mut f = Frame {
+                        g,
+                        enc,
+                        w: w as u32,
+                        h: h as u32,
+                        spare: Vec::new(),
+                        written: Vec::new(),
+                        planes: Vec::new(),
+                        bilinear: true,
+                        k: all,
+                    };
                     let t = f.upload(&img).expect("uploaded");
                     let out = f.film(&t, &e);
                     let enc = std::mem::replace(&mut f.enc, g.device.create_command_encoder(&Default::default()));

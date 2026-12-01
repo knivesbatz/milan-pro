@@ -64,6 +64,12 @@ impl Affine {
 pub trait Sources {
     fn get(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Arc<Rgba8Image>>;
 
+    /// GPU upload: the picture as the decoder gave it, for the GPU compositor to upload: its planes when it streamed
+    /// them (`DecoderPool::planes`), which convert on the GPU to exactly what `get` gives.
+    fn get_upload(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<crate::yuv::Decoded> {
+        self.get(s, w, h).map(crate::yuv::Decoded::Rgba)
+    }
+
     /// R40b: the picture in the float working space `wk`: a source decoded at 16 bits or in float (`MediaRef::wide`)
     /// through its input transform, anything 8-bit (generated media, an 8-bit nested timeline's source) as SDR.
     fn get_wide(&mut self, s: &SrcAt, w: u32, h: u32, wk: &Working) -> Option<Arc<WImage>> {
@@ -99,6 +105,10 @@ pub trait Compositor: Send + Sync {
     }
     /// For the Preferences and the benches.
     fn name(&self) -> String;
+    /// GPU upload: this compositor uploads decoded planes (`Sources::get_upload`), so the decoders may give them.
+    fn planes(&self) -> bool {
+        false
+    }
 }
 
 /// The CPU compositor: `compose`, on `k` row stripes.
@@ -1071,6 +1081,7 @@ pub(crate) mod tests {
             pre: String::new(),
             input: Vec::new(),
             wide: None,
+            planes: None,
         })
     }
 

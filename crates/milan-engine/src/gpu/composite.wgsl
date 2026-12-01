@@ -1,4 +1,5 @@
-// R21a: the GPU compositor's passes (`engine/gpu/mod.rs`; math.wgsl comes first). Each pass draws the whole frame
+// R21a: the GPU compositor's passes (`engine/gpu/mod.rs`; math.wgsl comes first, then the source's `texel` and
+// `src_size`: texel.wgsl for an RGBA source, yuv.wgsl for planes). Each pass draws the whole frame
 // into a new Rgba8Uint target from `dst` (copied where the pass changes nothing), with the CPU compositor's own
 // integer maths (`engine/composite.rs`) and its f32 maths through math.wgsl's emulation, so every mode is bit-exact.
 
@@ -49,13 +50,9 @@ const SATURATION: u32 = 20u;
 const COLOR: u32 = 21u;
 const LUMINOSITY: u32 = 22u;
 
-fn texel(x: i32, y: i32) -> vec4<u32> {
-    return textureLoad(src, vec2<i32>(x, y), 0);
-}
-
 // `composite::bilerp`: 16.16 position, pixel centres at integers, edges clamped.
 fn bilerp(u: i32, v: i32) -> vec4<u32> {
-    let size = vec2<i32>(textureDimensions(src));
+    let size = src_size();
     let iu = u >> 16u;
     let iv = v >> 16u;
     let fu = u32((u >> 8u) & 255);
@@ -78,7 +75,7 @@ fn fs_draw(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
         return d;
     }
     if p.off.z != 0 {
-        return over(d, textureLoad(src, q - p.off.xy, 0), p.k.x);
+        return over(d, texel(q.x - p.off.x, q.y - p.off.y), p.k.x);
     }
     let r = rows[q.y - p.rect.y];
     let n = q.x - p.rect.x;

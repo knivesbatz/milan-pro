@@ -2,6 +2,8 @@
 //! A request near a stream's position reads on (dropping frames); anything else spawns a new stream.
 //! R20: a picture read backwards (reversed events, J shuttle, dragging left) comes from chunks decoded forward that
 //! end at the frame asked for, kept while they are read, with the chunks before them decoding ahead.
+//! GPU upload: while the GPU compositor composes (`DecoderPool::planes`), a source picture at its own size that
+//! converts exactly (`MediaRef::planes_at`) streams as its planar YUV instead (`yuv`).
 use crate::{Rgba8, Rgba8Image};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -14,6 +16,7 @@ use std::time::{Duration, Instant};
 use crate::decode::Quality;
 use crate::plan::MediaRef;
 use crate::wide::Depth;
+use crate::yuv::{Decoded, Yuv, YuvImage};
 
 /// At most this many decoders run at once; the least recently used goes first.
 const MAX_STREAMS: usize = 8;
@@ -70,6 +73,8 @@ pub struct DecSpec<'a> {
     /// R40b: what the frames come out as (`wide::Depth`): 8-bit `rgba`, or for a float project's 16-bit and float
     /// sources `rgba64le` and `gbrapf32le`.
     pub depth: Depth,
+    /// GPU upload: the frames come out as these planes (unscaled, the source's own layout) instead.
+    pub planes: Option<Yuv>,
 }
 
 /// ffmpeg arguments (after `-nostdin`) streaming frames `sf - lead`, ... on the project-fps grid.
@@ -107,7 +112,12 @@ pub fn args(s: &DecSpec) -> Vec<String> {
     let rate = if s.flow { format!("minterpolate=fps={}:mi_mode=mci", s.fps_str) } else { format!("fps={}:round=up:start_time=0", s.fps_str) };
     // The transform runs after the rate filter, so only frames on the grid are converted.
     // R40b: 16-bit and float output (`Depth::scale`) keep 10-bit and wider sources' precision.
-    a.push(format!("{}{rate},{trim}{}{}", s.deint, s.pre, s.depth.scale(s.w, s.h, s.scaler, s.matrix)));
+    // GPU upload: the planes as decoded (the scaler only keeps the size, which is the picture's own).
+    let out = match s.planes {
+        Some(y) => format!("scale={}:{},format={}", s.w, s.h, y.pix_fmt()),
+        None => s.depth.scale(s.w, s.h, s.scaler, s.matrix),
+    };
+    a.push(format!("{}{rate},{trim}{}{out}", s.deint, s.pre));
     if let Some(n) = s.frames {
         a.extend(["-frames:v".into(), n.to_string()]);
     }
@@ -121,6 +131,8 @@ struct VideoStream {
     h: u32,
     /// R40b: how its frames are held (a 16-bit or float frame is a `Rgba8Image` 2 or 4 times as wide).
     depth: Depth,
+    /// GPU upload: its frames are these planes.
+    planes: Option<Yuv>,
     scaler: &'static str,
     /// Reads the media's proxy (Draft and Preview), not the source.
     proxy: bool,
@@ -131,12 +143,12 @@ struct VideoStream {
     hw: bool,
     /// The frame the next read returns.
     next_sf: i64,
-    rx: Receiver<Vec<Rgba8>>,
+    rx: Receiver<Decoded>,
     child: Child,
     /// Last stderr line, once ffmpeg has exited.
     err: Option<JoinHandle<String>>,
     used: Instant,
-    last: Option<Arc<Rgba8Image>>,
+    last: Option<Decoded>,
 }
 
 /// R20: frames `from..=to` of one picture, decoded forward and kept to be read backwards; `s.next_sf` is the next one
@@ -145,9 +157,17 @@ struct Chunk {
     s: VideoStream,
     from: i64,
     to: i64,
-    frames: Vec<Arc<Rgba8Image>>,
+    frames: Vec<Decoded>,
     /// The last frame read from it (None before the first).
     at: Option<i64>,
+}
+
+impl VideoStream {
+    /// Bytes each of its frames takes.
+    fn frame_bytes(&self) -> usize {
+        let (w, h) = (self.w as usize, self.h as usize);
+        self.planes.map_or(w * h * 4 * self.depth.factor(), |y| y.len(w, h))
+    }
 }
 
 impl Drop for VideoStream {
@@ -164,10 +184,26 @@ fn spawn(spec: &DecSpec, media: Arc<str>, has_alpha: bool, proxy: bool, grid: f6
     let (mut out, err) = (child.stdout.take().expect("piped stdout"), child.stderr.take().expect("piped stderr"));
     // A chunk (`frames` set) is read whole while nobody waits on it: room for all of it.
     let (tx, rx) = mpsc::sync_channel(spec.frames.map_or(4, |n| (n - spec.lead).max(1) as usize));
-    let depth = spec.depth;
-    let (n, mut lead) = (spec.w as usize * spec.h as usize, spec.lead);
+    let (depth, planes) = (spec.depth, spec.planes);
+    let (w, h, mut lead) = (spec.w, spec.h, spec.lead);
+    let n = w as usize * h as usize;
     std::thread::spawn(move || {
         loop {
+            // GPU upload: the three planes as they come (1.5 or 2 bytes a pixel).
+            if let Some(yuv) = planes {
+                let mut data = vec![0u8; yuv.len(w as usize, h as usize)];
+                if out.read_exact(&mut data).is_err() {
+                    break;
+                }
+                if lead > 0 {
+                    lead -= 1;
+                    continue;
+                }
+                if tx.send(Decoded::yuv(YuvImage { size: [w as usize, h as usize], yuv, data })).is_err() {
+                    break;
+                }
+                continue;
+            }
             let mut px = vec![Rgba8::TRANSPARENT; n * depth.factor()];
             if out.read_exact(bytemuck::cast_slice_mut(&mut px)).is_err() {
                 break;
@@ -182,7 +218,7 @@ fn spawn(spec: &DecSpec, media: Arc<str>, has_alpha: bool, proxy: bool, grid: f6
                 Depth::F32 => px = interleave(&px, n),
                 _ => {}
             }
-            if tx.send(px).is_err() {
+            if tx.send(Decoded::Rgba(image(px, w, h))).is_err() {
                 break;
             }
         }
@@ -194,6 +230,7 @@ fn spawn(spec: &DecSpec, media: Arc<str>, has_alpha: bool, proxy: bool, grid: f6
         w: spec.w,
         h: spec.h,
         depth,
+        planes,
         scaler: spec.scaler,
         proxy,
         grid,
@@ -222,9 +259,9 @@ pub(crate) fn interleave(planes: &[Rgba8], n: usize) -> Vec<Rgba8> {
 }
 
 pub enum Pull {
-    Exact(Arc<Rgba8Image>),
+    Exact(Decoded),
     /// Late (or past the end of the media): the stream's last frame, if it has one.
-    Held(Option<Arc<Rgba8Image>>),
+    Held(Option<Decoded>),
     Err(String),
 }
 
@@ -244,6 +281,9 @@ pub struct DecoderPool {
     /// R20: the frames asked for are paused seeks the UI waits on (the Video Preview's Show): new source streams
     /// decode with `seek_threads`.
     pub seeking: bool,
+    /// GPU upload: the GPU compositor composes the frames asked for, so a source that can (`MediaRef::planes_at`)
+    /// streams its planes.
+    pub planes: bool,
 }
 
 fn end_key(m: &MediaRef, q: Quality) -> (Arc<str>, bool, u64) {
@@ -298,15 +338,22 @@ impl DecoderPool {
         if m.grid > 0.0 { (m.grid, crate::render::fps_str(m.grid)) } else { (self.fps, self.fps_str.clone()) }
     }
 
-    /// A stream decoding the picture `q` asks for: this media, size, scaler, file (proxy or source) and grid.
-    fn same(s: &VideoStream, m: &MediaRef, w: u32, h: u32, q: Quality) -> bool {
-        s.media == m.id && (s.w, s.h, s.scaler, s.proxy, s.grid, s.look) == (w, h, q.scaler(), m.proxy_for(q).is_some(), m.grid, m.look())
+    /// GPU upload: the planes a `w` x `h` picture of `m` streams as now (None: RGBA).
+    fn want(&self, m: &MediaRef, w: u32, h: u32, q: Quality) -> Option<Yuv> {
+        m.planes_at(w, h, q).filter(|_| self.planes)
+    }
+
+    /// A stream decoding the picture `q` asks for: this media, size, scaler, file (proxy or source), grid and output
+    /// (`planes`: what `want` says).
+    fn same(s: &VideoStream, m: &MediaRef, w: u32, h: u32, q: Quality, planes: Option<Yuv>) -> bool {
+        s.media == m.id
+            && (s.w, s.h, s.scaler, s.proxy, s.grid, s.look, s.planes) == (w, h, q.scaler(), m.proxy_for(q).is_some(), m.grid, m.look(), planes)
     }
 
     /// The stream that reaches `sf` reading forward the fewest frames, at most `reach`.
     fn find(&self, m: &MediaRef, sf: i64, w: u32, h: u32, q: Quality, reach: i64) -> Option<usize> {
-        let s = &self.streams;
-        (0..s.len()).filter(|&i| Self::same(&s[i], m, w, h, q) && (0..=reach).contains(&(sf - s[i].next_sf))).min_by_key(|&i| sf - s[i].next_sf)
+        let (s, p) = (&self.streams, self.want(m, w, h, q));
+        (0..s.len()).filter(|&i| Self::same(&s[i], m, w, h, q, p) && (0..=reach).contains(&(sf - s[i].next_sf))).min_by_key(|&i| sf - s[i].next_sf)
     }
 
     /// R22: the hwaccel a playback stream of `m` decodes with, if any: Preferences › Video's choice and the capability
@@ -354,6 +401,7 @@ impl DecoderPool {
             pre,
             input,
             depth,
+            planes: self.want(m, w, h, q),
         };
         spawn(&spec, m.id.clone(), m.has_alpha, proxy.is_some(), m.grid, m.look()).map_err(|e| crate::proc::tool_error(&e, "ffmpeg"))
     }
@@ -370,10 +418,18 @@ impl DecoderPool {
     }
 
     /// R20: frames per chunk at `w` x `h`: 1 s, or less so that a chunk and those decoding ahead fit `BACK_BYTES`.
-    fn chunk_len(&self, m: &MediaRef, w: u32, h: u32) -> i64 {
-        let per = m.wide.as_ref().map_or(1, |i| i.depth.factor());
-        let fit = BACK_BYTES / (BACK_AHEAD + 1) / (w as usize * h as usize * 4 * per).max(1);
+    fn chunk_len(&self, m: &MediaRef, w: u32, h: u32, q: Quality) -> i64 {
+        let fit = BACK_BYTES / (BACK_AHEAD + 1) / self.frame_bytes(m, w, h, q).max(1);
         (fit as i64).clamp(1, self.grid(m).0.ceil().max(1.0) as i64)
+    }
+
+    /// Bytes a decoded `w` x `h` frame of `m` takes as it streams now: RGBA (R40b: 2 or 4 times that at 16 bits or in
+    /// float), or its planes.
+    fn frame_bytes(&self, m: &MediaRef, w: u32, h: u32, q: Quality) -> usize {
+        match self.want(m, w, h, q) {
+            Some(y) => y.len(w as usize, h as usize),
+            None => w as usize * h as usize * 4 * m.wide.as_ref().map_or(1, |i| i.depth.factor()),
+        }
     }
 
     /// R20: the chunk holding `sf`, or a new one ending at `sf` when the picture is being read backwards (the frame read
@@ -381,7 +437,8 @@ impl DecoderPool {
     /// when the frame read last came from a chunk or is a few frames on, the `BACK_AHEAD` before this one decode
     /// ahead (a single paused jump back reads one short chunk only).
     fn chunk(&mut self, m: &MediaRef, sf: i64, w: u32, h: u32, q: Quality, playing: bool) -> Option<usize> {
-        let same = |s: &VideoStream| Self::same(s, m, w, h, q);
+        let p = self.want(m, w, h, q);
+        let same = |s: &VideoStream| Self::same(s, m, w, h, q, p);
         // The frame read last, and whether it came from a chunk (then reading backwards goes on).
         let streams = self.streams.iter().filter(|s| same(s)).map(|s| (s.used, s.next_sf - 1, false));
         let chunks = self.chunks.iter().filter(|c| same(&c.s)).filter_map(|c| Some((c.s.used, c.at?, true)));
@@ -420,7 +477,8 @@ impl DecoderPool {
 
     /// R20: decode the chunk ending at `to` (unless one holds it) and the `ahead` chunks before it.
     fn read_back(&mut self, m: &MediaRef, to: i64, w: u32, h: u32, q: Quality, ahead: usize) {
-        let same = |s: &VideoStream| Self::same(s, m, w, h, q);
+        let p = self.want(m, w, h, q);
+        let same = |s: &VideoStream| Self::same(s, m, w, h, q, p);
         let mut end = to;
         for _ in 0..=ahead {
             if end < 0 {
@@ -430,12 +488,12 @@ impl DecoderPool {
                 Some(c) => c.from,
                 None => {
                     // A single paused step back reads a few frames, not a second.
-                    let len = if ahead == 0 { self.chunk_len(m, w, h).min(STEP_BACK) } else { self.chunk_len(m, w, h) };
+                    let len = if ahead == 0 { self.chunk_len(m, w, h, q).min(STEP_BACK) } else { self.chunk_len(m, w, h, q) };
                     let from = (end - len + 1).max(0);
                     let Ok(s) = self.start(m, from, w, h, q, false, Some(end - from + 1)) else { break };
                     // Over budget: the least recently read chunks go, but not those from here to `to` (they always fit).
                     self.chunks.push(Chunk { s, from, to: end, frames: Vec::new(), at: None });
-                    let bytes = |c: &Chunk| (c.to - c.from + 1) as usize * c.s.w as usize * c.s.h as usize * 4 * c.s.depth.factor();
+                    let bytes = |c: &Chunk| (c.to - c.from + 1) as usize * c.s.frame_bytes();
                     let keep = |c: &Chunk| same(&c.s) && c.from >= from && c.to <= to;
                     while self.chunks.iter().map(bytes).sum::<usize>() > BACK_BYTES || self.chunks.len() > MAX_STREAMS {
                         let Some(i) = (0..self.chunks.len()).filter(|&i| !keep(&self.chunks[i])).min_by_key(|&i| self.chunks[i].s.used) else {
@@ -462,8 +520,8 @@ impl DecoderPool {
                 None => c.s.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match got {
-                Ok(px) => {
-                    c.frames.push(image(px, c.s.w, c.s.h));
+                Ok(img) => {
+                    c.frames.push(img);
                     c.s.next_sf += 1;
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -496,7 +554,8 @@ impl DecoderPool {
     pub fn frame(&mut self, m: &MediaRef, sf: i64, w: u32, h: u32, q: Quality, deadline: Option<Instant>) -> Pull {
         let sf = self.clamp(m, sf, q);
         // R20: a frame already in a chunk, or one behind what was read last, comes from the chunks.
-        let found = self.chunks.iter().any(|c| Self::same(&c.s, m, w, h, q) && (c.from..=c.to).contains(&sf));
+        let p = self.want(m, w, h, q);
+        let found = self.chunks.iter().any(|c| Self::same(&c.s, m, w, h, q, p) && (c.from..=c.to).contains(&sf));
         let reuse = if found { None } else { self.find(m, sf, w, h, q, self.reach()) };
         if reuse.is_none() {
             if let Some(p) = self.chunk(m, sf, w, h, q, deadline.is_some()).and_then(|c| self.from_chunk(c, sf, deadline)) {
@@ -518,11 +577,10 @@ impl DecoderPool {
                 None => s.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match got {
-                Ok(px) => {
+                Ok(img) => {
                     if s.next_sf < sf {
                         self.dropped += 1;
                     }
-                    let img = image(px, w, h);
                     s.next_sf += 1;
                     s.last = Some(img.clone());
                     if s.next_sf > sf {
@@ -580,16 +638,16 @@ impl DecoderPool {
             let s = &mut self.streams[i];
             let mut last = None;
             while s.next_sf <= sf {
-                let Ok(px) = s.rx.recv() else { break };
-                (last, s.next_sf) = (Some(px), s.next_sf + 1);
+                let Ok(img) = s.rx.recv() else { break };
+                (last, s.next_sf) = (Some(img), s.next_sf + 1);
             }
             let end = (s.next_sf <= sf).then_some(s.next_sf - 1);
             self.streams.remove(i);
-            if let Some(px) = last {
+            if let Some(img) = last {
                 if let Some(e) = end {
                     self.ends.insert(end_key(m, q), e);
                 }
-                return Pull::Exact(image(px, w, h));
+                return Pull::Exact(img);
             }
             if from == 0 {
                 return Pull::Err(none);
@@ -623,6 +681,7 @@ mod tests {
             pre: "",
             input: &[],
             depth: Depth::B8,
+            planes: None,
         }
     }
 
@@ -681,14 +740,14 @@ mod tests {
         let mut pool = DecoderPool::default();
         pool.set_rate(30000.0 / 1001.0, "30000/1001");
         let m = ramp_ref();
-        assert_eq!(pool.chunk_len(&m, 960, 540), 30);
-        assert_eq!(pool.chunk_len(&m, 1920, 1080), 10);
-        assert_eq!(pool.chunk_len(&m, 7680, 4320), 1);
+        assert_eq!(pool.chunk_len(&m, 960, 540, Quality::Best), 30);
+        assert_eq!(pool.chunk_len(&m, 1920, 1080, Quality::Best), 10);
+        assert_eq!(pool.chunk_len(&m, 7680, 4320, Quality::Best), 1);
         for (w, h) in [(960, 540), (1920, 1080), (3840, 2160)] {
-            assert!(pool.chunk_len(&m, w, h) as usize * w as usize * h as usize * 4 * (BACK_AHEAD + 1) <= BACK_BYTES);
+            assert!(pool.chunk_len(&m, w, h, Quality::Best) as usize * w as usize * h as usize * 4 * (BACK_AHEAD + 1) <= BACK_BYTES);
         }
         // A 60 fps grid (slow motion from a 60p source) reads a second of its own frames.
-        assert_eq!(pool.chunk_len(&MediaRef { grid: 60.0, ..ramp_ref() }, 320, 180), 60);
+        assert_eq!(pool.chunk_len(&MediaRef { grid: 60.0, ..ramp_ref() }, 320, 180, Quality::Best), 60);
         assert!(2 <= seek_threads() && seek_threads() <= 4);
     }
 
@@ -720,6 +779,7 @@ mod tests {
             pre: String::new(),
             input: Vec::new(),
             wide: None,
+            planes: None,
         };
         assert!(pool.wants_hw(&m("h264", 1920)).is_none());
         let auto = Some("auto".to_string());
@@ -788,7 +848,7 @@ mod tests {
             for start in [0i64, 37, 150, 299] {
                 for sf in start..start + 8 {
                     let Pull::Exact(img) = pool.frame(&m, sf, 64, 64, Quality::Best, None) else { panic!("{name} {sf}: no frame") };
-                    let got = img.pixels[64 * 32 + 32].r();
+                    let got = img.rgba().pixels[64 * 32 + 32].r();
                     let t = sf as f64 / fps;
                     // The source frame on screen at t.
                     let want = level((t * src_fps + 1e-6).floor() as i64);
@@ -841,12 +901,13 @@ mod tests {
             pre: String::new(),
             input: Vec::new(),
             wide: None,
+            planes: None,
         }
     }
 
     fn gray(p: Pull) -> Option<u8> {
         match p {
-            Pull::Exact(img) | Pull::Held(Some(img)) => Some(img.pixels[64 * 32 + 32].r()),
+            Pull::Exact(img) | Pull::Held(Some(img)) => Some(img.rgba().pixels[64 * 32 + 32].r()),
             Pull::Held(None) => None,
             Pull::Err(e) => panic!("{e}"),
         }
@@ -949,7 +1010,7 @@ mod tests {
             let p = pool.frame(&m, sf, 64, 64, Quality::Best, d);
             exact += matches!(&p, Pull::Exact(_)) as u32;
             if let Pull::Exact(img) = p {
-                assert!((img.pixels[64 * 32 + 32].r() as f64 - level(sf)).abs() <= 1.5, "frame {sf}");
+                assert!((img.rgba().pixels[64 * 32 + 32].r() as f64 - level(sf)).abs() <= 1.5, "frame {sf}");
             }
             // The first stream, the chunk being read and those decoding ahead.
             assert!(pool.live() <= 2 + BACK_AHEAD, "frame {k}: {} decoders", pool.live());

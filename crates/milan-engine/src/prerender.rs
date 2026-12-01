@@ -112,6 +112,7 @@ impl Entry {
             pre: String::new(),
             input: Vec::new(),
             wide: None,
+            planes: None,
         }
     }
 

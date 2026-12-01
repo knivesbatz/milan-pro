@@ -54,12 +54,22 @@ pub struct MediaRef {
     /// R40b: in a 32-bit floating point project, how the source decodes (8, 16 bits or float) and comes into the
     /// working space (`wide::Working::source`); None in an 8-bit project.
     pub wide: Option<Arc<crate::wide::Input>>,
+    /// GPU upload: the planes this source's decoder can give instead of RGBA (`yuv`), when a picture `w` x `h` of it
+    /// converts to the RGBA the decoder would give exactly: 8-bit 4:2:0 or 4:2:2, even-sized, opaque, no view transform,
+    /// a known matrix, in an 8-bit project. None: always RGBA.
+    pub planes: Option<crate::yuv::Yuv>,
 }
 
 impl MediaRef {
     /// The file `q` decodes instead of the source: the proxy at Draft and Preview; Good, Best and render never use it.
     pub fn proxy_for(&self, q: Quality) -> Option<&Path> {
         self.proxy.as_deref().filter(|_| matches!(q, Quality::Draft | Quality::Preview))
+    }
+
+    /// GPU upload: the planes a `w` x `h` picture of this source decodes to for the GPU compositor (`planes`, at the
+    /// source's own size and read from the source, not its proxy).
+    pub fn planes_at(&self, w: u32, h: u32, q: Quality) -> Option<crate::yuv::Yuv> {
+        self.planes.filter(|_| (w, h) == (self.w, self.h) && self.proxy_for(q).is_none())
     }
 
     /// How the file is decoded besides its id (the file, deinterlace filter, view transform, colour matrix and input
@@ -389,6 +399,9 @@ fn media_ref(m: &MediaItem, project: (u32, u32), s: &crate::project::ProjectSett
         }
         None => (m.id.as_str().into(), pre, matrix8, None),
     };
+    let planes = (generator.is_none() && wide.is_none() && pre.is_empty() && !m.has_alpha && m.width == Some(w) && w % 2 == 0 && h % 2 == 0)
+        .then(|| yuv_of(m.planes.as_deref()?, matrix?))
+        .flatten();
     Some(MediaRef {
         id,
         path,
@@ -409,7 +422,20 @@ fn media_ref(m: &MediaItem, project: (u32, u32), s: &crate::project::ProjectSett
         pre,
         input,
         wide,
+        planes,
     })
+}
+
+/// GPU upload: `MediaItem::planes` ("yuv420p tv") with the matrix the RGBA decoder is told.
+fn yuv_of(planes: &str, matrix: &str) -> Option<crate::yuv::Yuv> {
+    use crate::yuv::{Matrix, Sub, Yuv};
+    let (fmt, range) = planes.split_once(' ')?;
+    let sub = match fmt {
+        "yuv420p" | "yuvj420p" => Sub::S420,
+        "yuv422p" | "yuvj422p" => Sub::S422,
+        _ => return None,
+    };
+    Some(Yuv { sub, full: range == "pc", matrix: Matrix::of(matrix)? })
 }
 
 /// How event `c` shows source `m` in a project at `fps`: the source variant to decode (its grid, stream and Optical
@@ -449,7 +475,9 @@ fn event_source(m: &Arc<MediaRef>, item: &MediaItem, c: &Clip, mode: Resample, f
         let id: Arc<str> = if stream > 0 || flow { format!("{}#{stream}{}", m.id, if flow { "f" } else { "" }).into() } else { m.id.clone() };
         // A proxy is made from the first video stream.
         let proxy = m.proxy.clone().filter(|_| stream == 0);
-        Arc::new(MediaRef { id, grid, stream, flow, proxy, ..(**m).clone() })
+        // The planes were probed on the first video stream too.
+        let planes = m.planes.filter(|_| stream == 0);
+        Arc::new(MediaRef { id, grid, stream, flow, proxy, planes, ..(**m).clone() })
     };
     (m, blend)
 }

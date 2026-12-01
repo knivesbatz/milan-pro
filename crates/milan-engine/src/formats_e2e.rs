@@ -42,7 +42,7 @@ fn decode(m: &MediaItem, ps: &ProjectSettings, sf: i64, w: u32, h: u32) -> Resul
     let mut pool = DecoderPool::default();
     pool.set_rate(ps.frame_rate, &crate::render::fps_str(ps.frame_rate));
     match pool.frame(&r, sf, w, h, Quality::Best, None) {
-        Pull::Exact(img) | Pull::Held(Some(img)) => Ok(img),
+        Pull::Exact(img) | Pull::Held(Some(img)) => Ok(img.rgba()),
         Pull::Held(None) => Err(format!("no frame {sf}")),
         Pull::Err(e) => Err(e),
     }

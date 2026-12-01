@@ -14,6 +14,7 @@ use crate::{caches, generate, lut, prerender};
 use crate::picture::Picture;
 use crate::plan::{self, SrcAt, VideoPlan};
 use crate::vdecode::{DecoderPool, Pull};
+use crate::yuv::Decoded;
 use crate::{Played, RamStatus, Shown, Stats, VCmd};
 use crate::project::Project;
 
@@ -69,12 +70,13 @@ struct RamFrame {
 pub struct Worker {
     plan: Arc<VideoPlan>,
     pool: DecoderPool,
-    sources: ByteLru<SrcKey, Arc<Rgba8Image>>,
+    /// Decoded source pictures, RGBA or (GPU upload) planes, each counted at what it holds.
+    sources: ByteLru<SrcKey, Decoded>,
     /// Frames keyed by what they show, so edits need no invalidation (the cache playback fills by itself).
     composites: ByteLru<(u64, u32, u32, Quality), Arc<Picture>>,
     failed: HashMap<Arc<str>, (String, Instant)>,
     /// Each layer's picture in the last composed frame.
-    held: HashMap<HeldKey, Arc<Rgba8Image>>,
+    held: HashMap<HeldKey, Decoded>,
     stills: Stills,
     k: usize,
     /// Modified time of each media file when last drawn: a file rewritten on disk is decoded again.
@@ -114,14 +116,14 @@ fn src_key(pool: &DecoderPool, s: &SrcAt, w: u32, q: Quality) -> SrcKey {
 /// The real `Sources`: source cache, then stills or the decoder pool.
 struct Live<'a> {
     pool: &'a mut DecoderPool,
-    sources: &'a mut ByteLru<SrcKey, Arc<Rgba8Image>>,
+    sources: &'a mut ByteLru<SrcKey, Decoded>,
     failed: &'a mut HashMap<Arc<str>, (String, Instant)>,
-    held: &'a HashMap<HeldKey, Arc<Rgba8Image>>,
+    held: &'a HashMap<HeldKey, Decoded>,
     stills: &'a mut Stills,
     /// R23: the disk frame cache, read and written for paused frames of heavy sources.
     disk: Option<&'a mut DiskCache>,
     /// This frame's layers, to hold in the next one.
-    shown: HashMap<HeldKey, Arc<Rgba8Image>>,
+    shown: HashMap<HeldKey, Decoded>,
     /// Layers drawn so far in this frame per (media, width, height).
     drawn: HashMap<(Arc<str>, u32, u32), usize>,
     q: Quality,
@@ -141,7 +143,8 @@ fn disk_key(key: &SrcKey, w: u32, h: u32, mtime: Option<SystemTime>) -> u64 {
 }
 
 impl Live<'_> {
-    fn fetch(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Arc<Rgba8Image>> {
+    /// The picture as it was decoded: RGBA, or (GPU upload, `DecoderPool::planes`) its planes.
+    fn fetch(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Decoded> {
         // R6a: an offline nested timeline says why, as a missing file does.
         if let Some(plan::Nested::Offline(why)) = s.nested.as_deref() {
             self.err.get_or_insert_with(|| format!("{}: {why}", s.m.path.file_name().unwrap_or_default().to_string_lossy()));
@@ -156,21 +159,21 @@ impl Live<'_> {
             return None;
         }
         let got = match (&s.generator, s.sf) {
-            (Some((e, t)), _) => Ok(Arc::new(generate::render(e, w, h, *t))),
+            (Some((e, t)), _) => Ok(Decoded::Rgba(Arc::new(generate::render(e, w, h, *t)))),
             // Playing, a still not decoded yet (pre-warm missed it) loads in the background.
             (None, None) if self.deadline.is_some() => {
                 self.stills.start(key, &s.m, w, h);
                 self.exact = false;
                 return None;
             }
-            (None, None) => still(&s.m, w, h, self.q.scaler()).map(Arc::new),
+            (None, None) => still(&s.m, w, h, self.q.scaler()).map(|i| Decoded::Rgba(Arc::new(i))),
             (None, Some(sf)) => {
                 // R23: a paused frame of a heavy source (a seek, a RAM preview build) comes from the disk cache when
                 // it is there, and goes into it once decoded; playback never waits on the disk.
                 let heavy = self.deadline.is_none() && s.m.proxy_for(self.q).is_none() && crate::hw::heavy(s.m.codec.as_deref(), s.m.w);
                 let dkey = self.disk.as_ref().filter(|_| heavy).map(|_| disk_key(&key, w, h, self.mtimes.get(&s.m.id).copied().flatten()));
                 if let Some(img) = dkey.and_then(|k| self.disk.as_mut()?.get(k)) {
-                    self.sources.insert(key, img.clone(), img.pixels.len() * 4);
+                    self.sources.insert(key, img.clone(), img.bytes());
                     return Some(img);
                 }
                 match self.pool.frame(&s.m, sf, w, h, self.q, self.deadline) {
@@ -190,7 +193,7 @@ impl Live<'_> {
         };
         match got {
             Ok(img) => {
-                self.sources.insert(key, img.clone(), img.pixels.len() * 4);
+                self.sources.insert(key, img.clone(), img.bytes());
                 Some(img)
             }
             Err(e) => {
@@ -202,8 +205,9 @@ impl Live<'_> {
     }
 }
 
-impl Sources for Live<'_> {
-    fn get(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Arc<Rgba8Image>> {
+impl Live<'_> {
+    /// One layer's picture, as decoded; a late one holds its last.
+    fn layer(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Decoded> {
         let n = self.drawn.entry((s.m.id.clone(), w, h)).or_default();
         let k = (s.m.id.clone(), w, h, *n);
         *n += 1;
@@ -216,6 +220,27 @@ impl Sources for Live<'_> {
             self.shown.insert(k, i.clone());
         }
         img
+    }
+}
+
+impl Sources for Live<'_> {
+    fn get(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Arc<Rgba8Image>> {
+        let img = self.layer(s, w, h)?;
+        if img.unconverted() {
+            // GPU upload: a CPU step needs the pixels of a frame decoded as planes: converted once, and the cache counts
+            // the RGBA it now holds too.
+            let rgba = img.rgba();
+            let key = src_key(self.pool, s, w, self.q);
+            if self.sources.touch(&key).is_some() {
+                self.sources.insert(key, img.clone(), img.bytes());
+            }
+            return Some(rgba);
+        }
+        Some(img.rgba())
+    }
+
+    fn get_upload(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Decoded> {
+        self.layer(s, w, h)
     }
 }
 
@@ -335,7 +360,7 @@ impl Worker {
         let e = self.pre.iter().find(|(e, ok)| *ok && (e.a..e.b).contains(&n))?.0.clone();
         let m = e.media_ref();
         match self.pool.frame(&m, n - e.a, w, h, q, deadline) {
-            Pull::Exact(img) | Pull::Held(Some(img)) => Some(Arc::new(Picture::cpu(img))),
+            Pull::Exact(img) | Pull::Held(Some(img)) => Some(Arc::new(Picture::cpu(img.rgba()))),
             _ => None,
         }
     }
@@ -398,8 +423,9 @@ impl Worker {
             self.stills.pending.remove(&key);
             match img {
                 Ok(img) => {
-                    let bytes = img.pixels.len() * 4;
-                    self.sources.insert(key, Arc::new(img), bytes);
+                    let img = Decoded::Rgba(Arc::new(img));
+                    let bytes = img.bytes();
+                    self.sources.insert(key, img, bytes);
                 }
                 Err(e) => {
                     self.failed.insert(key.0, (e, Instant::now()));
@@ -499,6 +525,10 @@ impl Worker {
             }
         }
         self.sync_disk();
+        // R21a: on the GPU when Preferences › Video chose one, renders too (so a render shows what was previewed); a
+        // frame the GPU cannot do composes on the CPU.
+        let compositor = crate::gpu::compositor();
+        self.sync_planes(&*compositor);
         if deadline.is_none() {
             // A frame that waits for its decoders: spawn them all before the first blocking read.
             self.warm(&fp, w, h, q, false);
@@ -519,9 +549,6 @@ impl Worker {
             err: None,
         };
         let (wu, hu, bilinear, k) = (w as usize, h as usize, q != Quality::Draft, self.k);
-        // R21a: on the GPU when Preferences › Video chose one, renders too (so a render shows what was previewed); a
-        // frame the GPU cannot do composes on the CPU.
-        let compositor = crate::gpu::compositor();
         let compose = |fp: &plan::FramePlan, live: &mut Live| match &wk {
             // R40b: a float project composes in float, on the GPU when it can.
             Some(wk) => compositor.compose_wide(fp, live, wu, hu, bilinear, k, wk).unwrap_or_else(|| {
@@ -567,6 +594,11 @@ impl Worker {
         (img, err)
     }
 
+    /// GPU upload: while the GPU compositor composes an 8-bit project, the sources that can stream their planes.
+    fn sync_planes(&mut self, c: &dyn composite::Compositor) {
+        self.pool.planes = c.planes() && self.plan.working.is_none();
+    }
+
     /// R23: a prerendered section starting within `ahead` frames of `n` opens its stream now; the frame after one ends
     /// warms its sources, which the section left idle.
     fn warm_prerender(&mut self, n: i64, ahead: i64, w: u32, h: u32, q: Quality) {
@@ -605,6 +637,8 @@ impl Worker {
     ) -> Option<VCmd> {
         let mut u = from_n;
         let (mut since, mut frames, mut warmed, mut looked) = (Instant::now(), 0u32, None::<Instant>, self.lookups());
+        // The first warm-up opens the decoders in the format the first frame takes.
+        self.sync_planes(&*crate::gpu::compositor());
         loop {
             for c in rx.try_iter() {
                 match c {
@@ -900,11 +934,11 @@ pub(crate) mod tests {
             pre: String::new(),
             input: Vec::new(),
             wide: None,
+            planes: None,
         });
         let at = SrcAt { m: m.clone(), sf: None, generator: None, nested: None };
-        let solid = |c| Arc::new(Rgba8Image { size: [4, 4], pixels: vec![c; 16] });
-        let held: HashMap<HeldKey, Arc<Rgba8Image>> =
-            [((m.id.clone(), 4, 4, 0), solid(Rgba8::RED)), ((m.id.clone(), 4, 4, 1), solid(Rgba8::BLUE))].into();
+        let solid = |c| Decoded::Rgba(Arc::new(Rgba8Image { size: [4, 4], pixels: vec![c; 16] }));
+        let held: HashMap<HeldKey, Decoded> = [((m.id.clone(), 4, 4, 0), solid(Rgba8::RED)), ((m.id.clone(), 4, 4, 1), solid(Rgba8::BLUE))].into();
         let (mut pool, mut sources, mut failed) = (DecoderPool::default(), ByteLru::new(1 << 20), HashMap::new());
         let (tx, rx) = mpsc::channel();
         // The still is already loading in the background: the layers are late.

@@ -543,10 +543,17 @@ fn parse_ffprobe(json: &str, item: &mut MediaItem) {
             .as_str()
             .and_then(|r| r.split_once(':'))
             .and_then(|(n, d)| Some((n.parse::<f64>().ok()?, d.parse::<f64>().ok()?)));
+        let coded = w;
         let w = match (w, sar) {
             (Some(w), Some((n, d))) if n > 0.0 && d > 0.0 => Some(((w as f64 * n / d / 2.0).round() as u32 * 2).max(2)),
             _ => w,
         };
+        // GPU upload: an 8-bit 4:2:0 or 4:2:2 picture shown at its coded size can be uploaded as its planes.
+        let pix_fmt = s["pix_fmt"].as_str().unwrap_or("");
+        item.planes = (coded == w && matches!(pix_fmt, "yuv420p" | "yuvj420p" | "yuv422p" | "yuvj422p")).then(|| {
+            let full = pix_fmt.starts_with("yuvj") || s["color_range"].as_str() == Some("pc");
+            format!("{pix_fmt} {}", if full { "pc" } else { "tv" })
+        });
         let rotation = s["side_data_list"]
             .as_array()
             .and_then(|l| l.iter().find_map(|d| d["rotation"].as_f64()))
@@ -563,7 +570,6 @@ fn parse_ffprobe(json: &str, item: &mut MediaItem) {
             _ => avg.or(r),
         };
         item.codec = s["codec_name"].as_str().map(String::from);
-        let pix_fmt = s["pix_fmt"].as_str().unwrap_or("");
         item.has_alpha = pix_fmt_has_alpha(pix_fmt);
         item.color_matrix = s["color_space"].as_str().filter(|c| *c != "unknown").map(String::from);
         // "unknown" is common on progressive files, so only real field orders count.
@@ -768,6 +774,25 @@ mod tests {
         let m = parse("mp4", r#"{"streams":[{"codec_type":"video","pix_fmt":"yuv420p","field_order":"unknown","color_space":"unknown"}]}"#);
         assert!(!m.has_alpha && !m.interlaced && m.color_matrix.is_none());
         assert!(pix_fmt_has_alpha("rgba64le") && pix_fmt_has_alpha("gbrap10le") && pix_fmt_has_alpha("pal8") && !pix_fmt_has_alpha("rgb24"));
+    }
+
+    /// GPU upload: 8-bit 4:2:0 and 4:2:2 pictures shown at their coded size note their planes and range; anamorphic,
+    /// 10-bit, 4:4:4 and RGB pictures do not.
+    #[test]
+    fn planes_of_square_8_bit_yuv() {
+        let p = |fmt: &str, extra: &str| {
+            parse("mp4", &format!(r#"{{"streams":[{{"codec_type":"video","width":1920,"height":1080,"pix_fmt":"{fmt}"{extra}}}]}}"#)).planes
+        };
+        assert_eq!(p("yuv420p", "").as_deref(), Some("yuv420p tv"));
+        assert_eq!(p("yuv420p", r#","color_range":"pc""#).as_deref(), Some("yuv420p pc"));
+        assert_eq!(p("yuvj420p", "").as_deref(), Some("yuvj420p pc"));
+        assert_eq!(p("yuv422p", r#","color_range":"tv""#).as_deref(), Some("yuv422p tv"));
+        for fmt in ["yuv420p10le", "yuv444p", "nv12", "rgb24", "yuva420p"] {
+            assert_eq!(p(fmt, ""), None, "{fmt}");
+        }
+        // HDV: 1440x1080 shown 1920 wide.
+        assert_eq!(p("yuv420p", r#","sample_aspect_ratio":"4:3""#).map(|_| ()), None);
+        assert!(p("yuv420p", r#","sample_aspect_ratio":"1:1""#).is_some());
     }
 
     #[test]

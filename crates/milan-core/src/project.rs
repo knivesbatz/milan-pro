@@ -1374,6 +1374,11 @@ pub struct MediaItem {
     /// 14.14: the scene changes Detect Scenes found (VEGAS 23), shown as media markers beside `markers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scenes: Option<Scenes>,
+    /// GPU upload: the 8-bit planar YUV the decoder gives the picture in, its pix_fmt and range ("yuv420p tv",
+    /// "yuvj422p pc"), when it is 4:2:0 or 4:2:2 and its stored size is its coded size (square pixels); None for any
+    /// other picture, or one imported before (it then decodes to RGBA, as before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planes: Option<String>,
     /// R45b: the file was not found when the project was opened (or at the last Missing Media check): offline until
     /// relinked. Found again on every open, never stored.
     #[serde(skip)]

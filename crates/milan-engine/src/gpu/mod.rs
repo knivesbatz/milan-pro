@@ -29,11 +29,13 @@ use crate::picture::Picture;
 use crate::plan::{EventPlan, FramePlan, Item, SrcAt, TrackPlan};
 use crate::plugins::FxEval;
 use crate::project::Composite;
+use crate::yuv::Decoded;
 
 pub(crate) mod film;
 pub mod fx;
 pub mod mvfx;
 pub mod wide;
+mod yuv;
 
 pub use wide::WideOut;
 
@@ -148,6 +150,9 @@ pub struct GpuCompositor {
     fx: fx::Pipes,
     /// MVFX: the music-video FX and transitions' kernels.
     mv: mvfx::Pipes,
+    /// GPU upload: the planes' conversion pass, and their textures kept for reuse.
+    yuv: yuv::Pipe,
+    ppool: Mutex<Vec<yuv::Planes>>,
     /// R40b: the float compositor's passes, its textures kept for reuse, and its unbound source.
     wide: wide::Pipes,
     wide_ok: bool,
@@ -245,7 +250,7 @@ impl GpuCompositor {
             device.set_device_lost_callback(move |_, _| b.store(true, Relaxed));
         }
         let math = include_str!("math.wgsl");
-        let composite_src = format!("{math}\n{}", include_str!("composite.wgsl"));
+        let composite_src = format!("{math}\n{}\n{}", include_str!("texel.wgsl"), include_str!("composite.wgsl"));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("composite.wgsl"),
             source: wgpu::ShaderSource::Wgsl(composite_src.into()),
@@ -295,6 +300,7 @@ impl GpuCompositor {
         let (draw, blend, fade) = (pipe(&shader, "fs_draw"), pipe(&shader, "fs_blend"), pipe(&shader, "fs_fade"));
         let fx = fx::Pipes::new(&device, &layout, math, &pipe_to);
         let mv = mvfx::Pipes::new(&device, math, &pipe_to);
+        let yuv = yuv::Pipe::new(&device, math);
         // R40b: the float passes in an error scope of their own: should they not build on a driver, only float frames
         // go to the CPU.
         device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -341,6 +347,8 @@ impl GpuCompositor {
             fade,
             fx,
             mv,
+            yuv,
+            ppool: Mutex::new(Vec::new()),
             wide,
             wide_ok,
             wpool: Mutex::new(Vec::new()),
@@ -497,7 +505,7 @@ impl Compositor for GpuCompositor {
             // A film the CPU code makes inside this frame runs here too (`film::offload`).
             let _film = film::scope(self.me.upgrade());
             let enc = self.device.create_command_encoder(&Default::default());
-            let mut f = Frame { g: self, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), bilinear, k };
+            let mut f = Frame { g: self, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), planes: Vec::new(), bilinear, k };
             // R33 temporal: OFX plug-ins that read other frames (made by the CPU code) compose them from the frames around.
             let out = composite::with_around(fp.around.clone(), || f.frame(fp, src));
             f.done();
@@ -523,6 +531,10 @@ impl Compositor for GpuCompositor {
         wk: &Arc<crate::wide::Working>,
     ) -> Option<Picture> {
         self.compose_wide_gpu(fp, src, w, h, bilinear, k, wk)
+    }
+
+    fn planes(&self) -> bool {
+        true
     }
 }
 
@@ -555,6 +567,8 @@ pub(super) struct Frame<'a> {
     spare: Vec<Tex>,
     /// Textures written from the CPU, back to the pool after the frame.
     written: Vec<Tex>,
+    /// GPU upload: plane textures written from the CPU, back to their pool after the frame.
+    planes: Vec<yuv::Planes>,
     bilinear: bool,
     k: usize,
 }
@@ -723,22 +737,36 @@ impl Frame<'_> {
     /// resampling, the flicker filter, the event FX. Err: the device cannot hold it (the frame goes to the CPU);
     /// Ok(None): nothing to draw.
     fn event_tex(&mut self, src: &mut dyn Sources, e: &EventPlan, to_out: Affine) -> Result<Option<Tex>, ()> {
+        match self.event_src(src, e, to_out)? {
+            Some(Picked::Tex(t)) => Ok(Some(t)),
+            Some(Picked::Planes(d)) => self.upload_decoded(&d).map(Some).ok_or(()),
+            None => Ok(None),
+        }
+    }
+
+    /// `event_tex`, but a source with nothing to do before it is drawn (no resampling, flicker filter or FX) that was
+    /// decoded as planes comes back as them, for `draw_planes` (GPU upload).
+    fn event_src(&mut self, src: &mut dyn Sources, e: &EventPlan, to_out: Affine) -> Result<Option<Picked>, ()> {
         if !Self::event_here(e) {
             let Some(img) = composite::event_image(src, e, to_out, self.bilinear, self.k) else { return Ok(None) };
-            return self.upload(&img).map(Some).ok_or(());
+            return self.upload(&img).map(|t| Some(Picked::Tex(t))).ok_or(());
         }
         let (dw, dh) = composite::decode_size(e, to_out);
         let mut t = match &e.src.generator {
             Some((g, time)) if fx::ported(g) => self.generate(g, dw, dh, *time),
             _ => {
-                let Some(img) = src.get(&e.src, dw, dh) else { return Ok(None) };
-                self.upload(&img).ok_or(())?
+                // GPU upload: as decoded (planes go up as they are and convert where they are read).
+                let Some(img) = src.get_upload(&e.src, dw, dh) else { return Ok(None) };
+                if matches!(img, Decoded::Yuv(_)) && e.next.is_none() && !e.flicker && e.fx.is_empty() {
+                    return Ok(Some(Picked::Planes(img)));
+                }
+                self.upload_decoded(&img).ok_or(())?
             }
         };
         if let Some((n, w)) = e.next {
-            if let Some(b) = src.get(&SrcAt { m: e.src.m.clone(), sf: Some(n), generator: None, nested: None }, dw, dh) {
-                if b.size == [t.w as usize, t.h as usize] {
-                    let bt = self.upload(&b).ok_or(())?;
+            if let Some(b) = src.get_upload(&SrcAt { m: e.src.m.clone(), sf: Some(n), generator: None, nested: None }, dw, dh) {
+                if b.size() == [t.w as usize, t.h as usize] {
+                    let bt = self.upload_decoded(&b).ok_or(())?;
                     let mixed = self.resample(&t, &bt, w);
                     self.give(t);
                     self.give(bt);
@@ -757,7 +785,7 @@ impl Frame<'_> {
             self.give(t);
             t = out;
         }
-        Ok(Some(t))
+        Ok(Some(Picked::Tex(t)))
     }
 
     /// `composite::transition_image`: both sides as whole frames without Track Motion, mixed; None: the CPU composes.
@@ -828,9 +856,18 @@ impl Frame<'_> {
                         if alpha <= 0.0 {
                             continue;
                         }
-                        let Some(t) = self.event_tex(src, e, to_out).ok()? else { continue };
-                        dst = self.draw(dst, &t, composite::event_to_size([t.w as usize, t.h as usize], e, place_out), alpha);
-                        self.give(t);
+                        match self.event_src(src, e, to_out).ok()? {
+                            None => continue,
+                            Some(Picked::Tex(t)) => {
+                                dst = self.draw(dst, &t, composite::event_to_size([t.w as usize, t.h as usize], e, place_out), alpha);
+                                self.give(t);
+                            }
+                            // GPU upload: drawn straight from its planes.
+                            Some(Picked::Planes(Decoded::Yuv(y))) => {
+                                dst = self.draw_planes(dst, &y.img, composite::event_to_size(y.img.size, e, place_out), alpha);
+                            }
+                            Some(Picked::Planes(Decoded::Rgba(_))) => unreachable!("only planes are picked as planes"),
+                        }
                     }
                 }
             }
@@ -845,23 +882,35 @@ impl Frame<'_> {
 
     /// `composite::draw`, bilinear or nearest as asked.
     pub(super) fn draw_with(&mut self, dst: Tex, s: &Tex, m: Affine, alpha: f32, bilinear: bool) -> Tex {
-        let a8 = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
-        let (size, out) = ([s.w as usize, s.h as usize], [dst.w as usize, dst.h as usize]);
-        let Some(inv) = m.inverse() else { return dst };
-        if a8 == 0 || s.w == 0 || s.h == 0 {
+        let Some((p, rows)) = self.draw_params([s.w as usize, s.h as usize], [dst.w as usize, dst.h as usize], m, alpha, bilinear) else {
             return dst;
+        };
+        let pipe = &self.g.draw;
+        let rect = [p[0], p[1], p[2], p[3]];
+        let out = self.pass_in(pipe, &dst, Some(s), &p, bytemuck::cast_slice(&rows), Some(rect));
+        self.give(dst);
+        out
+    }
+
+    /// The draw pass's uniform and rows for a `size` source through `m` at `alpha` onto an `out` target; None when it
+    /// draws nothing.
+    pub(super) fn draw_params(&self, size: [usize; 2], out: [usize; 2], m: Affine, alpha: f32, bilinear: bool) -> Option<([u32; 20], Vec<[i32; 2]>)> {
+        let a8 = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let inv = m.inverse()?;
+        if a8 == 0 || size[0] == 0 || size[1] == 0 {
+            return None;
         }
-        let Some([x0, x1, y0, y1]) = composite::bounds(m, size, out) else { return dst };
+        let [x0, x1, y0, y1] = composite::bounds(m, size, out)?;
         let i32_of = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-        let (p, rows) = match composite::whole_pixel(m) {
+        Some(match composite::whole_pixel(m) {
             Some((ox, oy)) => {
-                let Some([x0, x1, y0, y1]) = composite::spans((ox, oy), size, out) else { return dst };
+                let [x0, x1, y0, y1] = composite::spans((ox, oy), size, out)?;
                 let rect = [x0, y0, x1, y1].map(|v| v as u32);
                 (params(rect, [0; 4], [i32_of(ox) as u32, i32_of(oy) as u32, 1, 0], [a8, 0, 0, 0], [0.0; 4]), Vec::new())
             }
             None => {
                 let (du, dv) = ((inv.a * composite::ONE).round() as i64, (inv.c * composite::ONE).round() as i64);
-                let uv = [i32_of(du), i32_of(dv), i32_of((s.w as i64) << 16), i32_of((s.h as i64) << 16)].map(|v| v as u32);
+                let uv = [i32_of(du), i32_of(dv), i32_of((size[0] as i64) << 16), i32_of((size[1] as i64) << 16)].map(|v| v as u32);
                 // Each row's start exactly as the CPU computes it (f64), so both step through the same source pixels.
                 let rows: Vec<[i32; 2]> = (y0..y1)
                     .map(|y| {
@@ -871,11 +920,7 @@ impl Frame<'_> {
                     .collect();
                 (params([x0, y0, x1, y1].map(|v| v as u32), uv, [0, 0, 0, bilinear as u32], [a8, 0, 0, 0], [0.0; 4]), rows)
             }
-        };
-        let pipe = &self.g.draw;
-        let out = self.pass(pipe, &dst, Some(s), &p, bytemuck::cast_slice(&rows));
-        self.give(dst);
-        out
+        })
     }
 
     /// `composite::blend` of `layer` onto `dst` (Custom on the CPU).
@@ -954,18 +999,45 @@ impl Frame<'_> {
     /// One pass of `pipe` into a new target of `dst`'s size, reading `dst` and `src` with `uniform` and `data`
     /// (a storage buffer). `dst` is left as it was.
     pub(super) fn pass(&mut self, pipe: &wgpu::RenderPipeline, dst: &Tex, src: Option<&Tex>, uniform: &[u32], data: &[u32]) -> Tex {
+        self.pass_in(pipe, dst, src, uniform, data, None)
+    }
+
+    /// `pass` changing only the pixels in `rect` (x0, y0, x1, y1; None: any): a small one has `dst` copied into the
+    /// target and only its pixels run the pass (a picture-in-picture's draw).
+    fn pass_in(&mut self, pipe: &wgpu::RenderPipeline, dst: &Tex, src: Option<&Tex>, uniform: &[u32], data: &[u32], rect: Option<[u32; 4]>) -> Tex {
         let _step = lock(&self.g.record);
         let out = self.target(dst.w, dst.h);
         let bind = self.bind(&self.g.layout, dst, src, uniform, data, None);
         {
-            let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store };
+            let (ops, scissor) = self.keep(&out, Some(dst), rect);
             let at = wgpu::RenderPassColorAttachment { view: &out.view, resolve_target: None, ops };
             let mut rp = self.enc.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[Some(at)], ..Default::default() });
+            if let Some([x, y, w, h]) = scissor {
+                rp.set_scissor_rect(x, y, w, h);
+            }
             rp.set_pipeline(pipe);
             rp.set_bind_group(0, &bind, &[]);
             rp.draw(0..3, 0..1);
         }
         out
+    }
+
+    /// How a pass into `out` that changes only `rect` of `dst` starts: when the rectangle is under half the frame,
+    /// `dst` copied into `out` (a plain copy) and the pass scissored to the rectangle (x, y, w, h), so the shader runs
+    /// on its pixels alone; else a cleared target the whole pass covers.
+    pub(super) fn keep(&mut self, out: &Tex, dst: Option<&Tex>, rect: Option<[u32; 4]>) -> (wgpu::Operations<wgpu::Color>, Option<[u32; 4]>) {
+        let clear = (wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store }, None);
+        let (Some(dst), Some([x0, y0, x1, y1])) = (dst, rect) else { return clear };
+        let (x1, y1) = (x1.min(out.w), y1.min(out.h));
+        let area = x1.saturating_sub(x0) as u64 * y1.saturating_sub(y0) as u64;
+        if area * 2 >= out.w as u64 * out.h as u64 || (dst.w, dst.h) != (out.w, out.h) {
+            return clear;
+        }
+        self.enc.copy_texture_to_texture(dst.tex.as_image_copy(), out.tex.as_image_copy(), out.tex.size());
+        let ops = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
+        // An empty rectangle: the copy is the whole pass (a zero-sized scissor is not allowed).
+        let r = if area == 0 { [0, 0, 1, 1] } else { [x0, y0, x1 - x0, y1 - y0] };
+        (ops, Some(r))
     }
 
     /// `cs_box` (fx.wgsl) over `t`: one invocation per line along the axis `u` names.
@@ -1042,7 +1114,14 @@ impl Frame<'_> {
 
     pub(super) fn done(self) {
         self.g.give_back(self.spare.into_iter().chain(self.written));
+        self.g.give_planes(self.planes);
     }
+}
+
+/// An event's picture for the draw: a texture, or (GPU upload) the planes it was decoded as, drawn straight from them.
+enum Picked {
+    Tex(Tex),
+    Planes(Decoded),
 }
 
 /// The passes' uniform block (`P` in composite.wgsl).
@@ -1255,6 +1334,7 @@ pub(crate) mod tests {
     use crate::plan::{self, MediaRef, SrcAt};
     use crate::plugins::{find, preset_eval};
     use crate::project::{Halo, Motion, PanCrop};
+    use crate::yuv::{Matrix, Sub, Yuv};
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
@@ -1287,11 +1367,48 @@ pub(crate) mod tests {
     }
 
     /// Pictures by media id at any size, made once: gradients with noise (so sampling has to be exact); ids starting
-    /// with "a" have alpha (clear, half, opaque and random pixels), premultiplied.
+    /// with "a" have alpha (clear, half, opaque and random pixels), premultiplied. GPU upload: a source with planes
+    /// (`MediaRef::planes`) asked for at its own size comes as noise planes (`get` gives their RGBA), as the worker's
+    /// decoders give them while the GPU composes; the second map counts those uploads.
     #[derive(Default)]
-    pub(crate) struct Noise(HashMap<(Arc<str>, u32, u32), Arc<Rgba8Image>>);
+    pub(crate) struct Noise(HashMap<(Arc<str>, u32, u32), Arc<Rgba8Image>>, HashMap<(Arc<str>, u32, u32), Decoded>, pub usize);
+    impl Noise {
+        fn planes(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Decoded> {
+            let yuv = s.m.planes_at(w, h, crate::decode::Quality::Best).filter(|_| s.generator.is_none())?;
+            let id = s.m.id.clone();
+            let d = self.1.entry((id.clone(), w, h)).or_insert_with(|| {
+                let seed = hash(id.bytes().fold(11, |a, b| a.wrapping_mul(31) ^ b as u32));
+                let (w, h) = (w as usize, h as usize);
+                let [cw, ch] = yuv.chroma(w, h);
+                let mut data = Vec::with_capacity(yuv.len(w, h));
+                // Luma a diagonal ramp with noise, chroma ramps across the whole 0-255 range (beyond the legal one, so
+                // the clamps are tested), each with noise.
+                data.extend((0..w * h).map(|i| ((i % w * 255 / w + i / w * 64 / h) as u32 + (hash(seed ^ i as u32) & 31)) as u8));
+                for p in 0..2u32 {
+                    data.extend((0..cw * ch).map(|i| {
+                        let n = hash(seed ^ (p << 30) ^ i as u32);
+                        let along = if p == 0 { i % cw * 255 / cw } else { i / cw * 255 / ch };
+                        (along as u32 + (n & 63)).min(255) as u8
+                    }));
+                }
+                Decoded::yuv(crate::yuv::YuvImage { size: [w, h], yuv, data })
+            });
+            Some(d.clone())
+        }
+    }
     impl Sources for Noise {
+        fn get_upload(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Decoded> {
+            if let Some(d) = self.planes(s, w, h) {
+                self.2 += 1;
+                return Some(d);
+            }
+            self.get(s, w, h).map(Decoded::Rgba)
+        }
+
         fn get(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Arc<Rgba8Image>> {
+            if let Some(d) = self.planes(s, w, h) {
+                return Some(d.rgba());
+            }
             // Generated media render as the worker renders them (`Live::fetch`).
             if let Some((e, t)) = &s.generator {
                 return Some(Arc::new(crate::generate::render(e, w, h, *t)));
@@ -1466,6 +1583,48 @@ pub(crate) mod tests {
         println!("gpu_parity_histogram on {}: {:?}", g.name, hist.iter().enumerate().filter(|x| *x.1 > 0).collect::<Vec<_>>());
     }
 
+    /// GPU upload: random plans (as above) whose sources are planes of every layout (4:2:0 and 4:2:2, limited and full
+    /// range, each matrix) at sizes around the frame's, so most are drawn at their own size and go up as planes: the
+    /// GPU's frame (planes converted in `yuv.wgsl`) matches the CPU's (the same planes converted by `YuvImage::to_rgba`)
+    /// within 2 in 255, and in practice exactly.
+    #[test]
+    fn gpu_matches_cpu_with_planes() {
+        let Some(g) = gpu_or_skip("gpu_matches_cpu_with_planes") else { return };
+        let mut r = Rng(21);
+        let (mut worst, mut exact, mut uploads) = (0, 0, 0);
+        for n in 0..200 {
+            let (mut fp, size, bilinear) = plan_n(&mut r);
+            for l in &mut fp.layers {
+                for it in &mut l.items {
+                    let evs: Vec<&mut EventPlan> = match it {
+                        Item::Event(e) => vec![e],
+                        Item::Mix { a, b, .. } => a.iter_mut().chain(b.iter_mut()).collect(),
+                    };
+                    for e in evs {
+                        let (w, h) = r.pick(&[(480, 270), (320, 180), (256, 144), (482, 272), (640, 360)]);
+                        let yuv = Yuv {
+                            sub: r.pick(&[Sub::S420, Sub::S422]),
+                            full: r.f() < 0.5,
+                            matrix: r.pick(&[Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020, Matrix::Smpte240m, Matrix::Fcc]),
+                        };
+                        e.src.m = Arc::new(MediaRef { w, h, planes: Some(yuv), ..(*e.src.m).clone() });
+                    }
+                }
+            }
+            let mut src = Noise::default();
+            let cpu = composite::compose(&fp, &mut src, size[0], size[1], bilinear, 3);
+            let gpu = g.compose(&fp, &mut src, size[0], size[1], bilinear, 3).expect("composed").image();
+            let (d, _) = diff(&cpu, &gpu);
+            assert!(d <= 2, "plan {n}: the GPU frame differs from the CPU's by up to {d}");
+            (worst, exact, uploads) = (worst.max(d), exact + (d == 0) as usize, uploads + src.2);
+        }
+        assert!(uploads >= 100, "only {uploads} pictures went up as planes");
+        println!(
+            "gpu_matches_cpu_with_planes on {}: largest difference {worst}, {exact} of 200 frames bit-exact, {uploads} pictures as planes",
+            g.name
+        );
+    }
+
     /// What the GPU leaves to the CPU gives the CPU's frame too: track FX, 3D Track Motion, 2D Shadow and Glow, a
     /// transition with a kind, Adjustment Tracks and Events, a Custom compositor, Video Output FX and the bus's Fade
     /// to Color; a frame larger than the device's textures is left to the CPU.
@@ -1518,8 +1677,9 @@ pub(crate) mod tests {
     fn gpu_float_ops_round_as_the_cpu() {
         let Some(g) = gpu_or_skip("gpu_float_ops_round_as_the_cpu") else { return };
         let src = format!(
-            "{}\n{}\n{}",
+            "{}\n{}\n{}\n{}",
             include_str!("math.wgsl"),
+            include_str!("texel.wgsl"),
             include_str!("composite.wgsl"),
             r#"
 fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u); }
@@ -1559,7 +1719,7 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
         let mut native_div_differs = 0;
         for op in 0..4u32 {
             let enc = g.device.create_command_encoder(&Default::default());
-            let mut f = Frame { g: &g, enc, w: 256, h: 256, spare: Vec::new(), written: Vec::new(), bilinear: true, k: 1 };
+            let mut f = Frame { g: &g, enc, w: 256, h: 256, spare: Vec::new(), written: Vec::new(), planes: Vec::new(), bilinear: true, k: 1 };
             let t = f.clear(256, 256, Rgba8::TRANSPARENT);
             let out = f.pass(&pipe, &t, None, &params([0; 4], [0; 4], [0; 4], [0, op, 0, 0], [0.0; 4]), &[]);
             let img = f.read(&out).unwrap();
@@ -1718,7 +1878,13 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
                 .map(|i| {
                     layer(
                         vec![Item::Event(event(
-                            &Arc::new(MediaRef { id: format!("m{i}").into(), ..(*media(mw, mh)).clone() }),
+                            // GPU upload: H.264 4:2:0 as the playback benches' media, so a picture decoded at its
+                            // own size reaches the GPU as its planes, as the decoders give it then.
+                            &Arc::new(MediaRef {
+                                id: format!("m{i}").into(),
+                                planes: Some(Yuv { sub: Sub::S420, full: false, matrix: Matrix::Bt709 }),
+                                ..(*media(mw, mh)).clone()
+                            }),
                             PanCrop::default(),
                             1.0,
                         ))],
