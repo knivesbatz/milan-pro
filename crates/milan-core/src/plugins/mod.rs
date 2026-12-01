@@ -138,6 +138,8 @@ const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const DIRECTIONS: &[&str] = &["Left", "Right", "Up", "Down", "Up Left", "Up Right", "Down Left", "Down Right"];
 
 pub const GRADING: &str = "milan.color_grading";
+/// R58: the Red Eye Reduction video FX (the video event menu's Red Eye Reduction...).
+pub const RED_EYE: &str = "milan.fx.red_eye";
 
 #[allow(clippy::approx_constant)] // 0.7071 is the EQ's Q as VEGAS shows it (Butterworth), not 1/sqrt(2) to the last digit
 pub static PLUGINS: &[PluginInfo] = &[
@@ -392,6 +394,29 @@ pub static PLUGINS: &[PluginInfo] = &[
             flag("invert", "Invert", false),
         ],
         presets: &[DEFAULT, preset("Soft Circle", &[("feather", 0.05)]), preset("Diamond", &[("shape", 2.0)]), preset("Star", &[("shape", 3.0)])],
+    },
+    // R58: the video event menu's Red Eye Reduction... adds this to the event (VEGAS draws the eye boxes in a window of
+    // its own; here the two eyes are keyframable circles in the FX window).
+    PluginInfo {
+        id: RED_EYE,
+        gpu: None,
+        name: "Red Eye Reduction",
+        kind: PluginKind::VideoFx,
+        group: "Utility",
+        category: "Utility",
+        desc: "Takes the red out of eyes lit by a flash",
+        params: &[
+            choice("eyes", "Eyes", &["One", "Two"], 1),
+            f("x1", "Eye 1 X", 0.0, 1.0, 0.42),
+            f("y1", "Eye 1 Y", 0.0, 1.0, 0.45),
+            f("x2", "Eye 2 X", 0.0, 1.0, 0.58),
+            f("y2", "Eye 2 Y", 0.0, 1.0, 0.45),
+            f("size", "Size", 0.005, 0.3, 0.04),
+            f("sensitivity", "Sensitivity", 0.0, 1.0, 0.5),
+            f("amount", "Amount", 0.0, 1.0, 1.0),
+            f("feather", "Feather", 0.0, 1.0, 0.3),
+        ],
+        presets: &[DEFAULT, preset("Gentle", &[("sensitivity", 0.3), ("amount", 0.7)]), preset("Strong", &[("sensitivity", 0.8)])],
     },
     PluginInfo {
         id: "milan.fx.bezier_mask",

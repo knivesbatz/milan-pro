@@ -171,6 +171,7 @@ pub fn apply(img: &mut Rgba8Image, e: &FxEval, k: usize) {
         "milan.fx.chroma_key" => chroma_key(img, e, px_of(e.f("blur"), h), k),
         "milan.fx.cookie_cutter" => cookie_cutter(img, e, k),
         "milan.fx.bezier_mask" => bezier_mask(img, e, k),
+        crate::plugins::RED_EYE => red_eye(img, e, k),
         GRADING => Grade::new(e).apply(img, k),
         // Film Emulation (ported from the Fotufilm engine).
         crate::film::ID => crate::film::apply(img, e, k),
@@ -247,6 +248,42 @@ pub fn to_srgb(x: f32) -> f32 {
 
 /// Cookie Cutter: the picture inside a shape (circle, square, diamond, star) at a centre and size, with an optional
 /// feather and a coloured border; Invert keeps the outside instead.
+/// R58: Red Eye Reduction: inside one or two circles (the eyes; `size` is the radius as a share of the frame height,
+/// soft for its outer `feather` share), a pixel's red is brought down to the mean of its green and blue as far as it is
+/// red: redness (red over the mean of green and blue, as a share of red) above a threshold `sensitivity` lowers.
+fn red_eye(img: &mut Rgba8Image, e: &FxEval, k: usize) {
+    let [w, h] = img.size;
+    let (wf, hf) = (w as f32, h as f32);
+    let r = (e.f("size") * hf).max(0.5);
+    let soft = e.f("feather").clamp(0.0, 1.0);
+    let eyes: Vec<(f32, f32)> = (1..=e.i("eyes") + 1).map(|n| (e.f(&format!("x{n}")) * wf, e.f(&format!("y{n}")) * hf)).collect();
+    let (amount, lo) = (e.f("amount"), 0.6 * (1.0 - e.f("sensitivity")));
+    if amount <= 0.0 {
+        return;
+    }
+    par_rows(&mut img.pixels, w, k, |y, row| {
+        let py = y as f32 + 0.5;
+        for (x, p) in row.iter_mut().enumerate() {
+            let px = x as f32 + 0.5;
+            // 1 inside the circle, falling to 0 over its outer `soft` share.
+            let inside = eyes
+                .iter()
+                .map(|&(cx, cy)| (px - cx).hypot(py - cy) / r)
+                .fold(0.0f32, |m, d| m.max(if soft > 0.0 { 1.0 - smoothstep(1.0 - soft, 1.0, d) } else { (d <= 1.0) as u8 as f32 }));
+            if inside <= 0.0 || p.a() == 0 {
+                continue;
+            }
+            let [cr, cg, cb] = unpremul(*p);
+            let gb = (cg + cb) * 0.5;
+            let redness = if cr > 0.0 { ((cr - gb) / cr).max(0.0) } else { 0.0 };
+            let m = inside * amount * smoothstep(lo, lo + 0.15, redness);
+            if m > 0.0 {
+                *p = repremul([cr + (gb.min(cr) - cr) * m, cg, cb], p.a());
+            }
+        }
+    });
+}
+
 fn cookie_cutter(img: &mut Rgba8Image, e: &FxEval, k: usize) {
     let [w, h] = img.size;
     let (hf, wf) = (h as f32, w as f32);
@@ -914,6 +951,25 @@ mod tests {
         assert_eq!(run("milan.fx.chroma_key", &vals, &img).pixels[0], img.pixels[0], "off by default");
         let out = run("milan.fx.chroma_key", &[vals[0], vals[1], vals[2], ("spill", 1.0)], &img).pixels[0];
         assert_eq!(out.to_array(), [220, 220, 110, 255]);
+    }
+
+    /// R58: Red Eye Reduction takes the red out inside its eye circles only, and leaves grey alone.
+    #[test]
+    fn red_eye_takes_the_red_out_inside_the_eyes() {
+        // A red pupil at each eye and red outside them; a grey pixel inside an eye.
+        let mut img = Rgba8Image::new([100, 100], Rgba8::from_rgb(200, 30, 40));
+        let at = |x: usize, y: usize| y * 100 + x;
+        img.pixels[at(42, 45)] = Rgba8::from_rgb(120, 120, 120);
+        let out = run(crate::plugins::RED_EYE, &[("x1", 0.40), ("y1", 0.45), ("x2", 0.60), ("y2", 0.45), ("size", 0.05), ("feather", 0.0)], &img);
+        let px = |x, y| out.pixels[at(x, y)].to_array();
+        assert_eq!(px(40, 45), [35, 30, 40, 255], "eye 1: red down to the mean of green and blue");
+        assert_eq!(px(60, 45), [35, 30, 40, 255], "eye 2");
+        assert_eq!(px(42, 45), [120, 120, 120, 255], "grey is not red");
+        assert_eq!(px(10, 10), [200, 30, 40, 255], "outside the eyes");
+        let one = run(crate::plugins::RED_EYE, &[("eyes", 0.0), ("x1", 0.40), ("y1", 0.45), ("x2", 0.60), ("y2", 0.45), ("feather", 0.0)], &img);
+        assert_eq!(one.pixels[at(60, 45)].to_array(), [200, 30, 40, 255], "one eye: the second is left alone");
+        let none = run(crate::plugins::RED_EYE, &[("amount", 0.0)], &img);
+        assert_eq!(none.pixels, img.pixels);
     }
 
     /// R7: Cookie Cutter keeps the inside of its shape (Invert the outside); Bezier Masking masks by its points.
