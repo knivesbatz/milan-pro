@@ -498,7 +498,8 @@ impl Compositor for GpuCompositor {
             let _film = film::scope(self.me.upgrade());
             let enc = self.device.create_command_encoder(&Default::default());
             let mut f = Frame { g: self, enc, w: w as u32, h: h as u32, spare: Vec::new(), written: Vec::new(), bilinear, k };
-            let out = f.frame(fp, src);
+            // R33 temporal: OFX plug-ins that read other frames (made by the CPU code) compose them from the frames around.
+            let out = composite::with_around(fp.around.clone(), || f.frame(fp, src));
             f.done();
             out
         };
@@ -616,7 +617,7 @@ impl Frame<'_> {
         }
         let mut img = self.read(&acc)?;
         self.give(acc);
-        composite::finish(&mut img, fp, self.k);
+        composite::finish(&mut img, fp, src, self.bilinear, self.k);
         let t = self.upload(&img)?;
         let out = self.present(&t);
         self.give(t);
@@ -1422,7 +1423,7 @@ pub(crate) mod tests {
             };
             layers[n - 1].parent = Some((r.pick(&MODES), pm));
         }
-        FramePlan { alpha: r.f() < 0.2, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers }
+        FramePlan { alpha: r.f() < 0.2, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers }
     }
 
     /// (plan, frame size, bilinear) number `n` of the random sequence the parity tests walk.
@@ -1478,7 +1479,7 @@ pub(crate) mod tests {
         let mut cases: Vec<(&str, FramePlan)> = Vec::new();
         let mut frame = |name, r: &mut Rng, top: TrackPlan| {
             let bg = layer(vec![Item::Event(ev(r, "m0".into()))], Composite::SourceAlpha, 1.0, Motion::default());
-            cases.push((name, FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![bg, top] }));
+            cases.push((name, FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![bg, top] }));
         };
         let mut l = one(&mut r, Composite::Screen);
         l.fx = vec![fx("milan.fx.cookie_cutter")];
@@ -1711,6 +1712,7 @@ fn h(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15
             alpha: false,
             fade: None,
             samples: Vec::new(),
+            around: None,
             out_fx: Vec::new(),
             layers: (0..4)
                 .map(|i| {

@@ -1141,7 +1141,7 @@ mod tests {
         let e = eval(&[("stock", stock("cinestill800t")), ("medium", 2.0), ("halation", 4.0)], 9.0);
         let pip = Motion { w: 0.7, h: 0.7, x: 0.05, rot: 5.0, ..Default::default() };
         let bg = |r: &mut Rng| layer(vec![Item::Event(ev(r, "m0".into()))], Composite::SourceAlpha, 1.0, Motion::default());
-        let frame = |layers| FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers };
+        let frame = |layers| FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers };
         let size = [320, 180];
         let mut top = ev(&mut r, "a1".into());
         top.fx = vec![e.clone()];

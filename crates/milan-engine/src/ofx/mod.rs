@@ -10,6 +10,7 @@
 //! options, groups) follows the plug-in at run time (`layout`). Values a plug-in sets itself come back with each
 //! reply (`take_edits`) and are written to the project by the app.
 pub mod client;
+pub mod overlay;
 pub mod proto;
 pub mod scan;
 
@@ -106,6 +107,14 @@ static NOTES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::
 /// Per instance: the button whose action is running (set before its thread starts), and the way to stop its host once
 /// it is talking to one.
 static BUSY: LazyLock<Mutex<HashMap<String, (String, Option<client::Killer>)>>> = LazyLock::new(Default::default);
+/// R33 temporal: per instance, the input frames (plug-in time) its last frame asked of Milan, in the order asked.
+static FETCHED: LazyLock<Mutex<HashMap<String, Vec<f64>>>> = LazyLock::new(Default::default);
+
+/// R33 temporal: the other frames instance `instance` last read (plug-in frames, as asked; its frames needed first).
+pub fn fetched(instance: &str) -> Vec<f64> {
+    lock(&FETCHED).get(instance).cloned().unwrap_or_default()
+}
+
 /// Plug-ins (by id) whose input colour space hint was dismissed, and whether that changed since `hints_changed`.
 static HINTS: LazyLock<Mutex<(BTreeSet<String>, bool)>> = LazyLock::new(Default::default);
 
@@ -119,6 +128,11 @@ pub struct Edit {
     pub initial: bool,
     /// After a button the user clicked: an undo step of its own.
     pub by_user: bool,
+    /// 10.24: an overlay's pen gesture (0: none): its edits are one undo step together.
+    pub gesture: u64,
+    /// 10.24: an overlay's edits are keyed at this FX time (seconds) and frame rate when the parameter animates
+    /// (`overlay::apply_edits_keyed`).
+    pub at: Option<(f64, f64)>,
 }
 
 const TRANSITION: &str = "OfxImageEffectContextTransition";
@@ -776,11 +790,106 @@ pub fn restored(fx: &Fx) -> bool {
     !fx.params.is_empty() || !fx.text.is_empty()
 }
 
+/// Temporal access: `fx` (evaluated as `e`) carries its keyframes when any of its parameters animates, so the plug-in
+/// can read their values at other times (`paramGetValueAtTime`): Milan evaluates them there exactly as for that frame
+/// (`values_at`). The keys are part of the frame's identity, as they should be: they change what the frame shows.
+pub fn add_curves(e: &mut FxEval, fx: &Fx) {
+    if !is_hosted(e.id) {
+        return;
+    }
+    let moving = |m: &std::collections::BTreeMap<String, Keyframes<f32>>| -> Vec<String> {
+        m.iter().filter(|(_, k)| k.keys.len() > 1).map(|(n, _)| n.clone()).collect()
+    };
+    let (params, auto) = (moving(&fx.params), moving(&fx.auto));
+    if params.is_empty() && auto.is_empty() {
+        return;
+    }
+    let keep = |m: &std::collections::BTreeMap<String, Keyframes<f32>>| {
+        m.iter().filter(|(_, k)| !k.keys.is_empty()).map(|(n, k)| (n.clone(), k.clone())).collect()
+    };
+    let slim = Fx {
+        id: fx.id.clone(),
+        plugin: fx.plugin.clone(),
+        enabled: true,
+        params: keep(&fx.params),
+        auto: keep(&fx.auto),
+        text: fx.text.clone(),
+        blob: Default::default(),
+    };
+    e.vals.push(("ofx.anim", Val::T(serde_json::to_string(&slim).unwrap_or_default())));
+}
+
+/// R33 temporal: the input clip's frame range, in plug-in frames (an event FX: its event, 0 to its last frame), for a
+/// plug-in that reads other frames (only those: the range is part of the frame's identity).
+pub fn add_range(e: &mut FxEval, first: f64, last: f64) {
+    if is_temporal(e.id) {
+        e.vals.push(("ofx.range0", Val::F(first as f32)));
+        e.vals.push(("ofx.range1", Val::F(last as f32)));
+    }
+}
+
+/// The keyframes `add_curves` put on `e`.
+fn curves(e: &FxEval) -> Option<Fx> {
+    Some(e.t("ofx.anim")).filter(|s| !s.is_empty()).and_then(|s| serde_json::from_str(s).ok())
+}
+
+/// The OFX parameters of `d` that animate in `fx` (a 2D value or a colour when any component does).
+fn animated_names(d: &PluginDesc, fx: &Fx) -> Vec<String> {
+    let moving = |k: &str| [&fx.params, &fx.auto].iter().any(|m| m.get(k).is_some_and(|kf| kf.keys.len() > 1));
+    d.params
+        .iter()
+        .filter(|p| !is_progress(d, p))
+        .filter(|p| {
+            moving(&p.name)
+                || XYZ.iter().any(|(c, _)| moving(&format!("{}.{c}", p.name)))
+                || ["r", "g", "b", "a"].iter().any(|c| moving(&format!("{}.{c}", p.name)))
+        })
+        .map(|p| p.name.clone())
+        .collect()
+}
+
+/// Every parameter of `p` at plug-in time `time` (frames) as the plug-in gets them: `e`'s keyframes evaluated there,
+/// exactly as a frame at that time evaluates them (`plugins::eval`, then `values`). None without keyframes.
+pub fn values_at(p: &Plugin, e: &FxEval, time: f64) -> Option<Vec<(String, PVal)>> {
+    let fx = curves(e)?;
+    let fps = e.f("ofx.fps") as f64;
+    let at = crate::plugins::eval(&fx, if fps > 0.0 { time / fps } else { 0.0 })?;
+    Some(values(&p.desc, &at))
+}
+
+/// R33 temporal: the plug-in says it reads its input at other times.
+pub fn is_temporal(id: &str) -> bool {
+    id.starts_with(PREFIX) && find(id).is_some_and(|p| p.desc.temporal)
+}
+
+/// 10.24: OFX plug-in `id` has an overlay interact (1: OverlayInteractV1, 2: V2); 0 for none.
+pub fn overlay_kind(id: &str) -> u8 {
+    if !id.starts_with(PREFIX) {
+        return 0;
+    }
+    find(id).map_or(0, |p| p.desc.overlay)
+}
+
 // ---------------------------------------------------------------- rendering
 
-/// The plug-in hosts, one per binary (a crash takes that binary's host only); None after one died.
+/// The plug-in hosts, one per binary (a crash takes that binary's host only); None after one died. R33 temporal: a
+/// frame Milan composes to answer a host in the middle of a render (`NEST` deep) may run plug-ins of the same binary,
+/// whose host is waiting for that answer: those run in a host of their own for that depth (the key's number).
 type Slot = Arc<Mutex<Option<Conn>>>;
-static HOSTS: LazyLock<Mutex<HashMap<PathBuf, Slot>>> = LazyLock::new(Default::default);
+static HOSTS: LazyLock<Mutex<HashMap<(PathBuf, usize), Slot>>> = LazyLock::new(Default::default);
+
+thread_local! {
+    /// How many renders this thread is answering a nested request of (`exchange`).
+    static NEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Run `f` one nesting level deeper (`NEST`).
+fn nested<R>(f: impl FnOnce() -> R) -> R {
+    NEST.with(|n| n.set(n.get() + 1));
+    let r = f();
+    NEST.with(|n| n.set(n.get().saturating_sub(1)));
+    r
+}
 
 /// Close every plug-in host (Rescan: binaries may have changed). Never waits: a host busy with a frame is left to the
 /// thread rendering it, and is killed when that thread lets go of it (it is no longer in the list).
@@ -810,6 +919,8 @@ fn request(p: &Plugin, e: &FxEval, size: [usize; 2]) -> Render {
         fps: e.f("ofx.fps") as f64,
         params: values(&p.desc, e),
         restored: e.on("ofx.restored"),
+        animated: curves(e).map_or_else(Vec::new, |fx| animated_names(&p.desc, &fx)),
+        range: e.vals.iter().any(|v| v.0 == "ofx.range1").then(|| [e.f("ofx.range0") as f64, e.f("ofx.range1") as f64]),
         ..Default::default()
     }
 }
@@ -822,14 +933,30 @@ fn runnable(e: &FxEval, kind: PluginKind, size: [usize; 2]) -> Option<Arc<Plugin
 /// Run OFX effect `e` on `img` in place. A plug-in that is unknown, turned off or failed leaves it unchanged; one that
 /// fails now is bypassed from here on, with a message (`take_events`).
 pub fn apply(img: &mut Rgba8Image, e: &FxEval) {
-    apply_with(img, e, &mut |_, _| None);
+    let Some(p) = runnable(e, PluginKind::VideoFx, img.size) else { return };
+    if let Err(why) = render_with(&p, request(&p, e, img.size), img, None, true, &mut |_, _| None, e) {
+        fail(&p, why);
+    }
 }
 
 /// A5: `apply`, with `fetch` answering an AE-format effect that checks out its input (or a layer set to this event)
-/// at another time: (layer parameter, frames from this one) to that source frame (None: transparent).
+/// at another time: (layer parameter, frames from this one) to that source frame (None: transparent). R33 temporal: an
+/// OFX plug-in that reads its Source at another time asks the same (layer 0; None: it gets the current frame).
 pub fn apply_with(img: &mut Rgba8Image, e: &FxEval, fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>) {
     let Some(p) = runnable(e, PluginKind::VideoFx, img.size) else { return };
-    if let Err(why) = render_with(&p, request(&p, e, img.size), img, None, true, fetch) {
+    let mut r = request(&p, e, img.size);
+    r.temporal = p.desc.temporal;
+    if let Err(why) = render_with(&p, r, img, None, true, fetch, e) {
+        fail(&p, why);
+    }
+}
+
+/// R40b and R33 temporal: `apply_with` on a float picture; the other frames `fetch` gives are 8-bit pictures.
+pub fn apply_wide_with(img: &mut crate::wide::WImage, e: &FxEval, fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>) {
+    let Some(p) = runnable(e, PluginKind::VideoFx, img.size) else { return };
+    let mut r = request(&p, e, img.size);
+    r.temporal = p.desc.temporal;
+    if let Err(why) = render_with(&p, r, img, None, true, fetch, e) {
         fail(&p, why);
     }
 }
@@ -839,7 +966,7 @@ pub fn apply_with(img: &mut Rgba8Image, e: &FxEval, fetch: &mut dyn FnMut(i32, f
 pub fn flatten(fx: &Fx) -> Option<std::collections::BTreeMap<String, String>> {
     let p = find(&fx.plugin)?;
     p.desc.aex.as_ref()?;
-    let slot = lock(&HOSTS).get(&p.binary).cloned()?;
+    let slot = lock(&HOSTS).get(&(p.binary.clone(), 0)).cloned()?;
     let mut g = lock(&slot);
     let conn = g.as_mut()?;
     if !conn.sent.contains(&fx.id) {
@@ -864,7 +991,7 @@ pub fn transition(e: &FxEval, a: &Rgba8Image, b: &Rgba8Image, x: f32) -> Option<
     let mut r = request(&p, e, a.size);
     r.params.push(("Transition".into(), PVal::N(vec![x.clamp(0.0, 1.0) as f64])));
     let mut out = a.clone();
-    match render(&p, r, &mut out, Some(b), true) {
+    match render(&p, r, &mut out, Some(b), true, e) {
         Ok(()) => Some(out),
         Err(why) => {
             fail(&p, why);
@@ -882,7 +1009,7 @@ pub fn generate(e: &FxEval, w: u32, h: u32, t: f64) -> Rgba8Image {
     if e.t("ofx.inst").is_empty() {
         (r.instance, r.time, r.fps, r.restored) = (format!("gen-{}", e.id), t * 30.0, 30.0, true);
     }
-    if let Err(why) = render(&p, r, &mut out, None, false) {
+    if let Err(why) = render(&p, r, &mut out, None, false, e) {
         fail(&p, why);
         out.pixels.fill(Rgba8::TRANSPARENT);
     }
@@ -1058,11 +1185,22 @@ fn take(out: &[u8], depth: Depth, img: &mut Rgba8Image) {
 
 /// Take in what a reply says the plug-in did: its parameters' state, its own edits, its messages.
 fn absorb(p: &Plugin, instance: &str, o: Outcome, by_user: bool) {
+    if !o.fetched.is_empty() {
+        lock(&FETCHED).insert(instance.to_string(), o.fetched.clone());
+    }
     if let Some(s) = o.state {
         lock(&STATE).insert(instance.to_string(), Arc::new(s.into_iter().map(|s| (s.name.clone(), s)).collect()));
     }
     if !o.edits.is_empty() {
-        lock(&EDITS).push(Edit { instance: instance.to_string(), plugin: p.info.id.to_string(), edits: o.edits, initial: o.initial, by_user });
+        lock(&EDITS).push(Edit {
+            instance: instance.to_string(),
+            plugin: p.info.id.to_string(),
+            edits: o.edits,
+            initial: o.initial,
+            by_user,
+            gesture: 0,
+            at: None,
+        });
     }
     if !o.messages.is_empty() {
         lock(&NOTES).insert(instance.to_string(), o.messages.join("\n"));
@@ -1076,7 +1214,7 @@ fn absorb(p: &Plugin, instance: &str, o: Outcome, by_user: bool) {
 fn with_host(binary: &Path, f: impl FnOnce(&mut Conn) -> Result<Reply, client::Fail>) -> Result<Outcome, String> {
     // R50: from the first host on, a save flattens what AE-format effects hold (without a host there is nothing to do).
     crate::project::set_before_save(crate::aex::flatten_into);
-    let slot = lock(&HOSTS).entry(binary.to_path_buf()).or_default().clone();
+    let slot = lock(&HOSTS).entry((binary.to_path_buf(), NEST.with(|n| n.get()))).or_default().clone();
     let mut g = lock(&slot);
     if g.is_none() {
         *g = Some(Conn::start(binary).map_err(|e| e.to_string())?.0);
@@ -1163,7 +1301,7 @@ impl Frame for crate::wide::WImage {
 /// R40b: OFX effect `e` on a float picture, at the plug-in's depth (float when it takes it).
 pub fn apply_wide(img: &mut crate::wide::WImage, e: &FxEval) {
     let Some(p) = runnable(e, PluginKind::VideoFx, img.size) else { return };
-    if let Err(why) = render(&p, request(&p, e, img.size), img, None, true) {
+    if let Err(why) = render(&p, request(&p, e, img.size), img, None, true, e) {
         fail(&p, why);
     }
 }
@@ -1174,7 +1312,7 @@ pub fn transition_wide(e: &FxEval, a: &crate::wide::WImage, b: &crate::wide::WIm
     let mut r = request(&p, e, a.size);
     r.params.push(("Transition".into(), PVal::N(vec![x.clamp(0.0, 1.0) as f64])));
     let mut out = a.clone();
-    match render(&p, r, &mut out, Some(b), true) {
+    match render(&p, r, &mut out, Some(b), true, e) {
         Ok(()) => Some(out),
         Err(why) => {
             fail(&p, why);
@@ -1185,12 +1323,14 @@ pub fn transition_wide(e: &FxEval, a: &crate::wide::WImage, b: &crate::wide::WIm
 
 /// One frame through `p`'s host: `img` is the first input when `source` (a filter's Source, a transition's
 /// SourceFrom), `second` a transition's SourceTo; the output replaces `img`.
-fn render<F: Frame>(p: &Plugin, r: Render, img: &mut F, second: Option<&F>, source: bool) -> Result<(), String> {
-    render_with(p, r, img, second, source, &mut |_, _| None)
+fn render<F: Frame>(p: &Plugin, r: Render, img: &mut F, second: Option<&F>, source: bool, e: &FxEval) -> Result<(), String> {
+    render_with(p, r, img, second, source, &mut |_, _| None, e)
 }
 
-/// `render`; an AE-format effect's checkouts of other frames (`Reply::NeedFrame`) are answered by `fetch`, into the
-/// shared memory after the output (8-bit pictures, converted to the plug-in's depth as they are written).
+/// `render`; checkouts of other frames (`Reply::NeedFrame`: an AE-format effect's, an OFX plug-in's Source at another
+/// time) are answered by `fetch`, into the shared memory after the output (8-bit pictures, converted to the plug-in's
+/// depth as they are written); animated parameters at other times (`Reply::NeedValues`) from `e`'s keyframes.
+#[allow(clippy::too_many_arguments)]
 fn render_with<F: Frame>(
     p: &Plugin,
     r: Render,
@@ -1198,9 +1338,10 @@ fn render_with<F: Frame>(
     second: Option<&F>,
     source: bool,
     fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>,
+    e: &FxEval,
 ) -> Result<(), String> {
     let instance = r.instance.clone();
-    let o = exchange(p, r, img, second, source, fetch)?;
+    let o = exchange(p, r, img, second, source, fetch, Some(e))?;
     absorb(p, &instance, o, false);
     Ok(())
 }
@@ -1226,26 +1367,33 @@ pub fn thumb(kind: PluginKind, e: &FxEval, a: &Rgba8Image, b: Option<&Rgba8Image
     match kind {
         PluginKind::VideoFx => {
             let mut out = a.clone();
-            exchange(&p, r, &mut out, None, true, none)?;
+            exchange(&p, r, &mut out, None, true, none, Some(e))?;
             Ok(out)
         }
         PluginKind::Transition => {
             let b = b.filter(|b| b.size == a.size).ok_or("no second picture")?;
             r.params.push(("Transition".into(), PVal::N(vec![x.clamp(0.0, 1.0) as f64])));
             let mut out = a.clone();
-            exchange(&p, r, &mut out, Some(b), true, none)?;
+            exchange(&p, r, &mut out, Some(b), true, none, Some(e))?;
             Ok(out)
         }
         PluginKind::Generator => {
             let mut out = Rgba8Image::new(a.size, Rgba8::TRANSPARENT);
-            exchange(&p, r, &mut out, None, false, none)?;
+            exchange(&p, r, &mut out, None, false, none, Some(e))?;
             Ok(out)
         }
         _ => Err("no tile for this kind".into()),
     }
 }
 
-/// One frame through `p`'s host (`render_with`), and what the plug-in replied besides the picture.
+/// At most this many of an OFX plug-in's requests for its input at other times are answered per frame (the host keeps
+/// to the same cap, `suites::MAX_FETCH`).
+pub const MAX_FETCH: usize = 16;
+
+/// One frame through `p`'s host (`render_with`), and what the plug-in replied besides the picture. The render
+/// watchdog bounds the plug-in's time over the whole frame, its nested requests included (the time Milan spends
+/// answering them is not counted).
+#[allow(clippy::too_many_arguments)]
 fn exchange<F: Frame>(
     p: &Plugin,
     mut r: Render,
@@ -1253,6 +1401,7 @@ fn exchange<F: Frame>(
     second: Option<&F>,
     source: bool,
     fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>,
+    e: Option<&FxEval>,
 ) -> Result<Outcome, String> {
     let depth = r.depth;
     let n = img.dims()[0] * img.dims()[1] * bpp(depth);
@@ -1260,13 +1409,14 @@ fn exchange<F: Frame>(
     let out = r.inputs as usize * n;
     let aex = p.desc.aex.is_some();
     let size = img.dims();
+    let params = r.params.clone();
     with_host(&p.binary, |conn| {
         // A4: an AE-format instance this host has not run yet gets its saved sequence data.
         if aex && !conn.sent.contains(&r.instance) {
             r.blob = super::aex::blob_for(&r.instance);
         }
-        // A5: room for a checked-out frame after the output.
-        let need = (out + n + if aex { n } else { 0 }) as u64;
+        // A5, R33 temporal: room for a checked-out frame after the output.
+        let need = (out + n + if aex || r.temporal { n } else { 0 }) as u64;
         if conn.shm.as_ref().is_none_or(|s| s.size < need) {
             conn.shm = None;
             // Grown in 16 MB steps, so a slightly larger frame does not remap every time.
@@ -1282,13 +1432,27 @@ fn exchange<F: Frame>(
         }
         (r.shm, r.shm_size, r.out) = (shm.name.clone(), shm.size, out as u64);
         let key = r.instance.clone();
-        let mut reply = conn.request(&Req::Render(r), Some(client::render_timeout()))?;
-        while let Reply::NeedFrame { layer, offset } = reply {
-            let got = fetch(layer, offset).filter(|f| f.size == size);
-            if let Some(f) = &got {
-                put(f, depth, &mut conn.shm.as_mut().expect("made").bytes()[out + n..out + 2 * n]);
-            }
-            reply = conn.request(&Req::Frame(got.is_some()), Some(client::render_timeout()))?;
+        let limit = client::render_timeout();
+        let mut deadline = std::time::Instant::now() + limit;
+        let mut reply = conn.request_until(&Req::Render(r), Some(deadline), limit)?;
+        let mut answered = 0usize;
+        loop {
+            let asked = std::time::Instant::now();
+            let next = match reply {
+                Reply::NeedFrame { layer, offset } => {
+                    answered += 1;
+                    let got = if aex || answered <= MAX_FETCH { nested(|| fetch(layer, offset)).filter(|f| f.size == size) } else { None };
+                    if let Some(f) = &got {
+                        put(f, depth, &mut conn.shm.as_mut().expect("made").bytes()[out + n..out + 2 * n]);
+                    }
+                    Req::Frame(got.is_some())
+                }
+                Reply::NeedValues { time } => Req::Values(e.and_then(|e| values_at(p, e, time)).unwrap_or_else(|| params.clone())),
+                _ => break,
+            };
+            // Milan's own time answering does not count against the plug-in.
+            deadline += asked.elapsed();
+            reply = conn.request_until(&next, Some(deadline), limit)?;
         }
         if aex && matches!(reply, Reply::Rendered(_) | Reply::Error(_)) {
             conn.sent.insert(key);

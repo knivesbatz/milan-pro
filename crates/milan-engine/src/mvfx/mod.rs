@@ -89,9 +89,9 @@ pub fn frame_no(e: &FxEval) -> i64 {
     e.f(N) as i64
 }
 
-/// Some FX in `fx` reads earlier source frames.
+/// Some FX in `fx` reads earlier source frames (or, R33 temporal, is an OFX plug-in that reads other frames).
 pub fn needs_sources(fx: &[FxEval]) -> bool {
-    fx.iter().any(|f| temporal::reads_sources(f.id))
+    fx.iter().any(|f| temporal::reads_sources(f.id) || crate::ofx::is_temporal(f.id))
 }
 
 /// `composite::event_image`'s event FX: `fx` on `img` (event `e`'s source at `size`) in order; an FX that reads
@@ -103,6 +103,24 @@ pub fn event_fx(img: &mut Rgba8Image, e: &EventPlan, src: &mut dyn Sources, size
                 let raw: Vec<Option<Arc<Rgba8Image>>> = std::iter::once(0).chain(offsets).map(|o| raw_frame(e, o, src, size)).collect();
                 let frames: Vec<Option<Arc<Rgba8Image>>> = raw[1..].iter().map(|r| r.clone().map(|r| through(e, &e.fx[..i], r, k))).collect();
                 temporal::combine(img, f, &frames, &raw, k);
+            }
+            None if crate::ofx::is_temporal(f.id) => {
+                // R33 temporal: an OFX plug-in's Source at another time is this event's input there, from the frames
+                // around this one (`composite::temporal_input`); without them (a chooser tile, a test), the source
+                // frame there through the FX before it.
+                let (shape, inst, before) = (img.size, f.t("ofx.inst").to_string(), &e.fx[..i]);
+                let mut fetch = |layer: i32, offset: f64| {
+                    if layer != 0 {
+                        return None;
+                    }
+                    let got = if crate::composite::around().is_some() {
+                        crate::composite::temporal_input(src, &inst, offset, [shape[0], shape[1]], true, k, false)
+                    } else {
+                        raw_frame(e, -(offset.round() as i64), src, size).map(|r| through(e, before, r, k))
+                    };
+                    got.filter(|i| i.size == shape)
+                };
+                crate::ofx::apply_with(img, f, &mut fetch);
             }
             None if f.id.starts_with(crate::aex::PREFIX) => {
                 // A5: an AE-format effect may check out this event's source at other times (its raw source: the chain

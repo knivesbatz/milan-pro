@@ -210,7 +210,7 @@ fn vhs_plugin_matches_its_own_cpu_output() {
         let p = find(VHS).unwrap();
         let r = Render { depth: Depth::Byte, ..request(&p, &e, src.size) };
         let mut byte = src.clone();
-        render(&p, r, &mut byte, None, true).unwrap();
+        render(&p, r, &mut byte, None, true, &e).unwrap();
         let want8 = cpu(&src, preset, seed, frame, true);
         assert!(byte.pixels == want8.pixels, "{preset}: 8-bit differs by {}", max_diff(&byte, &want8));
     }

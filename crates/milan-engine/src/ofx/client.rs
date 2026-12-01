@@ -167,7 +167,13 @@ impl Conn {
     /// Send `req`; the host is killed if it does not answer within `timeout`. None: no time limit (a push button whose
     /// plug-in may show a window of its own and wait for the user; `killer` stops it).
     pub fn request(&mut self, req: &Req, timeout: Option<Duration>) -> Result<Reply, Fail> {
-        lock(&self.watch).deadline = timeout.map(|t| Instant::now() + t);
+        self.request_until(req, timeout.map(|t| Instant::now() + t), timeout.unwrap_or_default())
+    }
+
+    /// `request`, the host killed at `deadline` (one deadline for a render and the nested requests it makes, so the
+    /// watchdog bounds the whole frame); `limit` is what a hang reports.
+    pub fn request_until(&mut self, req: &Req, deadline: Option<Instant>, limit: Duration) -> Result<Reply, Fail> {
+        lock(&self.watch).deadline = deadline;
         let res = proto::write_msg(&mut self.pipe, req).and_then(|_| proto::read_msg::<Reply>(&mut self.pipe));
         let fired = {
             let mut g = lock(&self.watch);
@@ -175,7 +181,7 @@ impl Conn {
             std::mem::take(&mut g.fired)
         };
         match (res, fired) {
-            (_, true) => Err(Fail::Hung(timeout.unwrap_or_default())),
+            (_, true) => Err(Fail::Hung(limit)),
             (Ok(r), false) => Ok(r),
             (Err(e), false) => Err(self.why_gone(e)),
         }
