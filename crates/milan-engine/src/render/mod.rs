@@ -784,6 +784,32 @@ mod tests {
         );
         assert!(j("MP4 HEVC HLG").contains("-color_trc arib-std-b67") && !j("MP4 HEVC HLG").contains("hdr10=1"));
         assert!(j("ProRes 4444 XQ").contains("-profile:v 5 -pix_fmt yuv444p10le") && j("ProRes 4444 XQ HDR10 (PQ)").contains("-color_trc smpte2084"));
+        // R40b: Project Properties › Advanced › Master display reaches x265 and SVT-AV1; None writes the signalling
+        // alone; ProRes cannot carry it (tagged only).
+        use crate::project::MasterDisplay;
+        let md = |m: Option<MasterDisplay>, n: &str| {
+            let t = find(n);
+            args(t, &ProjectSettings { master_display: m, ..settings() }, Path::new("o")).join(" ")
+        };
+        let p3 = md(Some(MasterDisplay::P3_D65_1000), "MP4 HEVC HDR10 (PQ)");
+        assert!(p3.contains("-x265-params hdr10=1:repeat-headers=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400"), "{p3}");
+        let custom = MasterDisplay { max_cll: 0, max_fall: 0, ..MasterDisplay::BT2020_4000 };
+        assert!(md(Some(custom), "MP4 HEVC HDR10 (PQ)").contains("L(40000000,50) "), "no content light level");
+        let none = md(None, "MP4 HEVC HDR10 (PQ)");
+        assert!(none.contains("-x265-params hdr10=1:repeat-headers=1 ") && !none.contains("master-display"), "{none}");
+        assert!(!md(Some(MasterDisplay::P3_D65_1000), "ProRes 4444 XQ HDR10 (PQ)").contains("master"));
+        let av1 = Template {
+            video: Some(VideoEnc { color: ColorOut::Hdr10, pix_fmt: "yuv420p10le".into(), ..find("AV1 (SVT)").video.clone().unwrap() }),
+            ..find("AV1 (SVT)").clone()
+        };
+        assert_eq!(av1.check(), Ok(()));
+        let a = args(&av1, &ProjectSettings { master_display: Some(MasterDisplay::P3_D65_1000), ..settings() }, Path::new("o")).join(" ");
+        assert!(
+            a.contains("-svtav1-params mastering-display=G(0.2650,0.6900)B(0.1500,0.0600)R(0.6800,0.3200)WP(0.3127,0.3290)L(1000.0000,0.0001):content-light=1000,400"),
+            "{a}"
+        );
+        assert_eq!(crate::render::mastering_args("prores_ks", Some(&MasterDisplay::P3_D65_1000)), None);
+        assert_eq!(crate::render::mastering_args("hevc_nvenc", None), None);
         use crate::project::pixel::{PixelFormat, PixelSettings};
         let float = |f| ProjectSettings { pixel: PixelSettings { format: f, ..Default::default() }, ..settings() };
         let h264 = args(find("MP4 H.264 (AAC)"), &float(PixelFormat::FloatVideo), Path::new("o")).join(" ");

@@ -1,8 +1,8 @@
 //! Options › Preferences (VEGAS_UI_SPEC.md §5.15.1): three rows of tabs. Every page is live or says why a control is
 //! not (R49): General, Video, Preview Device, Audio, Audio Device, VST Effects, Editing, Display and Milan Pro's Update;
 //! File I/O and Deprecated Features hold VEGAS switches for readers and plug-ins Milan Pro does not have. R59: MIDI (the
-//! ports Milan Pro may use), CD Settings (burning) and Sync (MIDI timecode and clock); External Control & Automation is
-//! not planned (R59).
+//! ports Milan Pro may use), CD Settings (burning), Sync (MIDI timecode and clock) and External Control & Automation (a
+//! Mackie Control surface and its ports).
 use eframe::egui::{self, *};
 use crate::ui::widgets;
 use crate::settings::Prefs;
@@ -31,6 +31,7 @@ const EDITING: usize = 7;
 pub const DISPLAY: usize = 8;
 pub const CD_SETTINGS: usize = 9;
 pub const SYNC: usize = 10;
+pub const EXTERNAL_CONTROL: usize = 11;
 const FILE_IO: usize = 12;
 const DEPRECATED: usize = 13;
 
@@ -47,7 +48,8 @@ pub struct PrefsDialog {
     /// R49: the Display page's Envelope Type and Snap Type choices.
     env_kind: usize,
     snap_kind: usize,
-    /// R59: the MIDI (output, input) ports, listed once per opening of the MIDI or Sync page, and only with `devices`
+    /// R59: the MIDI (output, input) ports, listed once per opening of the MIDI, Sync or External Control page, and only
+    /// with `devices`
     /// (never in tests or the screenshot harness).
     midi_ports: Option<(Vec<String>, Vec<String>)>,
     pub devices: bool,
@@ -120,10 +122,11 @@ impl PrefsDialog {
                 }
                 CD_SETTINGS => cd_settings(ui, d),
                 SYNC => sync(ui, d, &ports(midi_ports)),
+                EXTERNAL_CONTROL => external_control(ui, d, &ports(midi_ports), devices),
                 FILE_IO => file_io(ui),
                 DEPRECATED => deprecated(ui),
                 k if k == update_tab() => update(ui, d),
-                k => super::empty_page(ui, page_why(rows.iter().flat_map(|r| r.iter()).nth(k).copied().unwrap_or(""))),
+                _ => {}
             });
             ui.add_space(8.0);
             super::button_row(ui, &[("OK", true), ("Cancel", true), ("Apply", changed)])
@@ -155,12 +158,6 @@ fn tidy(p: &mut Prefs) {
     if p.temp_folder.as_ref() == Some(&crate::settings::system_temp()) {
         p.temp_folder = None;
     }
-}
-
-/// Why a Preferences page has no settings yet.
-fn page_why(_page: &str) -> Why {
-    // External Control & Automation: control surfaces (Mackie Control and the like) are not built (REMAINING.md R59).
-    NotPlanned("R59")
 }
 
 /// R59: the MIDI page: which MIDI ports Milan Pro may use (the Sync page offers those). True when Refresh was pressed.
@@ -249,6 +246,47 @@ fn sync(ui: &mut Ui, d: &mut Prefs, (outs, ins): &(Vec<String>, Vec<String>)) {
         *m = Default::default();
         (m.off_outputs, m.off_inputs, m.generate_mtc, m.generate_clock, m.trigger_mtc) = keep;
     }
+}
+
+/// R59: the External Control & Automation page: the control surface (a Mackie Control) and its MIDI ports, among those
+/// the MIDI page makes available; Options › External Control turns it on.
+fn external_control(ui: &mut Ui, d: &mut Prefs, (outs, ins): &(Vec<String>, Vec<String>), devices: bool) {
+    use crate::engine::mcu::Device;
+    let avail = |ports: &[String], off: &[String]| ports.iter().filter(|p| !off.contains(p)).cloned().collect::<Vec<_>>();
+    let (outs, ins) = (avail(outs, &d.midi.off_outputs), avail(ins, &d.midi.off_inputs));
+    let c = &mut d.control;
+    ui.label("Control surface (the Mackie Control protocol over MIDI):");
+    super::field_box(ui, 4, |ui| {
+        ui.set_width(ui.available_width());
+        super::row(ui, "Device type:", LABEL_W, true, |ui| {
+            widgets::combo(ui, "ec_device", COMBO_W, c.device.name(), |ui| {
+                for k in Device::ALL {
+                    ui.selectable_value(&mut c.device, k, k.name());
+                }
+            })
+        });
+        let on = c.device != Device::None;
+        super::row(ui, "MIDI input:", LABEL_W, on, |ui| port_combo(ui, "ec_in", &mut c.input, &ins));
+        super::row(ui, "MIDI output:", LABEL_W, on, |ui| port_combo(ui, "ec_out", &mut c.output, &outs));
+        widgets::checkbox(ui, &mut c.enabled, "Enable external control (Options › External Control)");
+        if !devices {
+            ui.label(RichText::new("No MIDI port is listed: devices are off in this run.").small());
+        }
+    });
+    ui.add_space(6.0);
+    ui.label("What the Mackie Control does:");
+    super::field_box(ui, 4, |ui| {
+        ui.set_width(ui.available_width());
+        for line in [
+            "Play, Stop, Record; Rewind and Fast Forward shuttle; Cycle is Loop Playback.",
+            "Jog wheel: the cursor moves a frame a click (a second with Scrub lit).",
+            "Eight strips on the tracks (video first): fader = volume (a video track's level), V-Pot = pan (push: centre), Mute, Solo, Select. The master fader is the Master bus.",
+            "Bank ◄ ► moves the strips eight tracks, Channel ◄ ► one.",
+            "Back to it: motor faders, the lamps, pan rings, track names and pan on the display, the timecode.",
+        ] {
+            ui.label(RichText::new(line).small());
+        }
+    });
 }
 
 /// R59: the CD Settings page: how Tools › Burn Disc writes an audio CD, and Add as CD Track's gap.

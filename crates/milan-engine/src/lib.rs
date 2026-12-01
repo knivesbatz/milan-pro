@@ -38,6 +38,8 @@ pub mod loudness;
 // R59: MIDI timecode and clock.
 pub mod lut;
 pub mod media;
+// R59: External Control (a Mackie Control surface).
+pub mod mcu;
 pub mod midi;
 pub mod mix;
 pub mod multicam;

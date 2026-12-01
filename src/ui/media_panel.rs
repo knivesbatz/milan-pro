@@ -324,11 +324,13 @@ fn replace_media(project: &mut Project, history: &mut History, i: usize, path: &
     done
 }
 
-/// Remove All Unused Media from Project (VEGAS's "clean" of Project Media), as one undo step.
+/// Remove All Unused Media from Project, as one undo step: Tools › Clean Project Media without its question
+/// (`edit::clean_project_media`).
 fn remove_unused(project: &mut Project, history: &mut History) {
-    let cx = library::Ctx::of(project);
-    let unused: Vec<usize> = (0..project.media_pool.len()).filter(|&i| !cx.used.contains(&project.media_pool[i].id)).collect();
-    remove_media(project, history, unused);
+    let before = project.clone();
+    if edit::clean_project_media(project, &edit::unused_media(project)) {
+        history.push(before);
+    }
 }
 
 /// Dock toolbar row (§5.4), left to right.

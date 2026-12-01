@@ -212,6 +212,7 @@ impl MeridianApp {
             cd_layout: !tl.cd_tracks.is_empty(),
             midi: [self.prefs.midi.generate_mtc, self.prefs.midi.generate_clock, self.prefs.midi.trigger_mtc],
             time_shown: self.prefs.time_shown,
+            external_control: self.prefs.control.enabled,
             media_fx: self
                 .focus_clip(true)
                 .and_then(|id| self.project.clip(&id))
@@ -2017,6 +2018,8 @@ impl MeridianApp {
             }
             OpenInAudioEditor | OpenCopyInAudioEditor => self.open_in_audio_editor(c == OpenCopyInAudioEditor),
             ContextMenu => ui::request_context_menu(ctx),
+            CleanProjectMedia => self.ask_clean_media(),
+            ExternalControl => self.toggle_external_control(),
             RebuildNestedAudio => {
                 // Nested sound is mixed live, so there is no proxy to render: the nested timelines are read again.
                 crate::engine::nested::reload();
@@ -3488,6 +3491,22 @@ impl MeridianApp {
             "props-ruler" => self.settings.open_tab(&self.project, 2),
             "props-audio" => self.settings.open_tab(&self.project, 1),
             "props-summary" => self.settings.open_tab(&self.project, 3),
+            // R40b review: the Advanced page with Master display's preset, or with Custom's fields ("props-master-custom").
+            "props-advanced" => self.settings.open_tab(&self.project, 5),
+            "props-master-custom" => {
+                let m =
+                    crate::project::MasterDisplay { max_luminance: 600.0, max_cll: 550, max_fall: 180, ..crate::project::MasterDisplay::P3_D65_1000 };
+                self.project.settings.master_display = Some(m);
+                self.settings.open_tab(&self.project, 5);
+            }
+            // R45b review: Tools › Clean Project Media with two demo files copied as unused items (the project is left
+            // unmodified; nothing on disk changes).
+            "clean-media" => {
+                for (k, m) in self.project.media_pool.clone().into_iter().filter(|m| m.generator.is_none()).take(2).enumerate() {
+                    self.project.media_pool.push(crate::project::MediaItem { id: format!("unused-{k}"), ..m });
+                }
+                self.exec(ctx, CleanProjectMedia);
+            }
             // R40b: Project Properties in 32-bit floating point (full range, ACEScct, Rec.709 view) and in HDR10.
             "props-float" | "props-hdr" => {
                 use crate::project::pixel::{AcesSpace, HdrMode, PixelFormat, ViewTransform};

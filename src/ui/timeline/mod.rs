@@ -8,7 +8,7 @@ mod ruler;
 mod scroll;
 mod tracks;
 
-pub(super) use tracks::{fader_gain, fader_pos};
+pub(crate) use tracks::{fader_gain, fader_pos};
 pub(super) use ctx::MENUS as CONTEXT_MENUS;
 pub use ruler::grid_line;
 #[cfg(test)]

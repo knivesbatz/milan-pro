@@ -1,5 +1,6 @@
 //! R45b: the media library's app state and dialogs: Missing Media (offered on Open, as VEGAS's "Media offline"
-//! does, and from Project Media), File Format Properties, the duplicate question on import, and the import counter.
+//! does, and from Project Media), File Format Properties, the duplicate question on import, the import counter, and
+//! Tools › Clean Project Media's list.
 use eframe::egui;
 use std::collections::VecDeque;
 use crate::project::MediaItem;
@@ -15,11 +16,13 @@ pub struct Lib {
     pub dup_ask: Option<dialogs::DuplicateAsk>,
     /// "Do the same for the others": the answer kept for the rest of the queue.
     pub dup_all: Option<DupChoice>,
+    /// Tools › Clean Project Media: the unused media it asks to remove (ids), while it asks.
+    pub clean: Option<Vec<String>>,
 }
 
 impl Lib {
     pub fn modal(&self) -> bool {
-        self.missing.is_some() || self.file_props.is_some() || self.dup_ask.is_some()
+        self.missing.is_some() || self.file_props.is_some() || self.dup_ask.is_some() || self.clean.is_some()
     }
 }
 
@@ -57,7 +60,70 @@ impl MeridianApp {
         rest
     }
 
+    /// Tools › Clean Project Media: the media no event uses are listed for a yes (or the status bar says there are
+    /// none).
+    pub(super) fn ask_clean_media(&mut self) {
+        let ids = crate::edit::unused_media(&self.project);
+        if ids.is_empty() {
+            self.message = Some("Clean Project Media: every file in Project Media is used by an event.".into());
+        } else {
+            self.lib.clean = Some(ids);
+        }
+    }
+
+    /// Clean Project Media's question: the unused media by name (the file beside it), Remove takes them out of Project
+    /// Media in one undo step; the files stay on disk.
+    fn show_clean_media(&mut self, ctx: &egui::Context) {
+        let Some(ids) = self.lib.clean.clone() else { return };
+        let rows: Vec<(String, String)> = ids
+            .iter()
+            .filter_map(|id| self.project.media_pool.iter().find(|m| &m.id == id))
+            .map(|m| (m.name.clone(), if m.path.as_os_str().is_empty() { "generated media".into() } else { m.path.display().to_string() }))
+            .collect();
+        const ROW: f32 = 18.0;
+        let list_h = rows.len().clamp(1, 12) as f32 * ROW;
+        let (hit, close) = dialogs::modal(ctx, "clean_media", "Clean Project Media", egui::vec2(500.0, 118.0 + list_h), |ui| {
+            ui.label(if rows.len() == 1 {
+                "No event uses this media file. Remove it from Project Media? The file stays on disk.".to_string()
+            } else {
+                format!("No event uses these {} media files. Remove them from Project Media? The files stay on disk.", rows.len())
+            });
+            ui.add_space(6.0);
+            dialogs::field_box(ui, 2, |ui| {
+                egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (name, path) in &rows {
+                        ui.horizontal(|ui| {
+                            ui.set_height(ROW - 4.0);
+                            ui.label(name);
+                            ui.add(egui::Label::new(egui::RichText::new(path).small().weak()).truncate());
+                        });
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            dialogs::button_row(ui, &[("Remove", !rows.is_empty()), ("Cancel", true)])
+        });
+        if hit == Some(0) {
+            self.clean_media_remove();
+        }
+        if hit.is_some() || close {
+            self.lib.clean = None;
+        }
+    }
+
+    /// Clean Project Media's Remove: the media listed leave Project Media, as one undo step.
+    pub(super) fn clean_media_remove(&mut self) {
+        let Some(ids) = self.lib.clean.take() else { return };
+        let n = self.project.media_pool.len();
+        if self.edit(|p| crate::edit::clean_project_media(p, &ids)) {
+            self.message = Some(format!("Clean Project Media: removed {} media file(s) from the project.", n - self.project.media_pool.len()));
+            self.selected_media = None;
+        }
+    }
+
     pub(super) fn show_library(&mut self, ctx: &egui::Context) {
+        self.show_clean_media(ctx);
         if let Some(d) = &mut self.lib.missing {
             match d.show(ctx) {
                 Some(MissingResult::Relink(found)) => {

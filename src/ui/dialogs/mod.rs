@@ -503,9 +503,3 @@ pub fn time_edit(ui: &mut Ui, id: &str, v: &mut f64, show: impl Fn(f64) -> Strin
         ui.data_mut(|d| d.insert_temp(buf_id, buf));
     }
 }
-
-/// The note on a Preferences or Project Properties page Milan Pro has no settings for.
-pub fn empty_page(ui: &mut Ui, why: Why) {
-    ui.add_space(8.0);
-    ui.label(format!("Milan Pro has no settings on this page ({}).", why.phrase()));
-}

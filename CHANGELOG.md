@@ -8,6 +8,18 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **External Control (R59):** a Mackie Control surface over MIDI (Preferences › External Control & Automation: the
+  device type and its MIDI input and output; Options › External Control turns it on). Play, Stop, Record, Rewind,
+  Fast Forward and Cycle (Loop Playback); the jog wheel moves the cursor a frame a click (a second with Scrub lit);
+  eight strips on a bank of the tracks: fader = volume (a video track's level), V-Pot = pan, Mute, Solo, Select, Bank
+  and Channel ◄ ►, the master fader; motor faders, lamps, pan rings, track names and the timecode go back to it. A
+  fader move is one undo step.
+- **Clean Project Media (R45b):** Tools › Clean Project Media... lists the media no event uses (an inactive take's
+  media and a used subclip's parent count as used) and removes them from Project Media as one undo step; the files
+  stay on disk.
+- **Master display (R40b):** Project Properties › Advanced › Master display (None, P3-D65 1000 nits, BT.2020 1000
+  nits, BT.2020 4000 nits, Custom...) with MaxCLL / MaxFALL: the mastering display metadata HDR10 renders write to
+  HEVC (x265) and AV1 (SVT-AV1). ProRes and the hardware encoders cannot carry it and are tagged only.
 - **Media long tail (R57):** Media FX on a file of Project Media (run before every event's Event FX; Video FX, or
   Audio FX on sound-only media), from Project Media, the video event menu and Tools › Video; Rotate 90° Clockwise /
   Counterclockwise; Add at Project Frame Rate, Select Timeline Events, Match Project Video Settings, Rename, Refresh,

@@ -1,6 +1,7 @@
 mod analysis;
 mod audio_editor;
 mod commands;
+mod control;
 mod drop;
 mod hardware;
 mod library;
@@ -292,6 +293,8 @@ pub struct MeridianApp {
     extract: Option<crate::ui::dialogs::ExtractDialog>,
     extract_imported: bool,
     midi: hardware::MidiLink,
+    /// R59: Options › External Control's surface (its ports only with `devices`).
+    surface: control::Surface,
     /// R59 (app/services.rs): Text to Speech, the Dashboard and Device Explorer.
     services: services::Services,
     /// R30: Export > Archive Project and Import > Media from Project, open.
@@ -707,6 +710,7 @@ impl MeridianApp {
             extract: None,
             extract_imported: false,
             midi: Default::default(),
+            surface: Default::default(),
             services: Default::default(),
         };
         app.rescan_scripts();
@@ -976,6 +980,8 @@ impl eframe::App for MeridianApp {
         self.clock_pos = self.project.timeline.cursor_position;
         // R59: MIDI timecode and clock out, and the chase of timecode in.
         self.tick_midi();
+        // R59: External Control (the Mackie Control surface).
+        self.tick_control(ctx);
         ui::set_time_text(ctx, self.time_display_text());
 
         // Keyboard shortcuts, through the keymap (§7); menus and context menus queue theirs for after the UI.
@@ -2143,6 +2149,116 @@ o such folder\clip.mp4"
             assert!(texts.iter().any(|t| t == text), "{text}: {texts:?}");
         }
         assert_eq!(app.history.lens().0, 2, "preferences and dialogs are no undo steps");
+    }
+
+    /// R45b: Tools › Clean Project Media through the headless app. With every file used it says so and asks nothing;
+    /// then it lists the unused media (an inactive take's media and a used subclip's parent stay), Remove takes them
+    /// out of Project Media and its bins as one undo step, and Undo brings them back.
+    #[test]
+    fn clean_project_media_is_one_undo_step() {
+        use crate::project::{Clip, MediaItem, MediaType, Subclip, Take};
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let item = |id: &str| MediaItem {
+            id: id.into(),
+            name: format!("{id}.mp4"),
+            path: format!("C:/media/{id}.mp4").into(),
+            media_type: MediaType::Video,
+            duration: 10.0,
+            ..Default::default()
+        };
+        app.project.media_pool = ["cam", "take", "parent", "sub"].iter().map(|id| item(id)).collect();
+        app.project.media_pool[3].subclip = Some(Subclip { parent: "parent".into(), start: 2.0 });
+        let mut c = Clip::from_media(&app.project.media_pool[0], 0.0);
+        c.takes = vec![
+            Take { media_id: "cam".into(), in_point: 0.0, name: "cam".into() },
+            Take { media_id: "take".into(), in_point: 0.0, name: "take".into() },
+        ];
+        app.project.timeline.video_tracks[0].clips.push(c);
+        app.project.timeline.video_tracks[0].clips.push(Clip::from_media(&app.project.media_pool[3], 12.0));
+        assert!(app.cmd_state().enabled(Command::CleanProjectMedia));
+        app.exec(&ctx, Command::CleanProjectMedia);
+        assert!(app.lib.clean.is_none() && app.message.as_deref().is_some_and(|m| m.contains("every file in Project Media is used")));
+        // Two unused files, one in a bin.
+        app.project.media_pool.extend([item("spare"), item("b-roll")]);
+        app.project.bins.push(crate::library::Bin { name: "Bin".into(), media: vec!["b-roll".into(), "cam".into()], ..Default::default() });
+        app.exec(&ctx, Command::CleanProjectMedia);
+        assert_eq!(app.lib.clean.as_deref(), Some(&["spare".to_string(), "b-roll".to_string()][..]));
+        // The question lists them by name (a new window is sized on its first frame and drawn on the next).
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(["spare.mp4", "b-roll.mp4", "Remove"].iter().all(|n| texts.iter().any(|t| t == n)), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("The files stay on disk")), "{texts:?}");
+        assert!(app.modal_open() && app.history.lens().0 == 0, "asking is no undo step");
+        app.clean_media_remove();
+        let ids: Vec<&str> = app.project.media_pool.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["cam", "take", "parent", "sub"]);
+        assert_eq!((app.project.bins[0].media.clone(), app.history.lens().0), (vec!["cam".to_string()], 1));
+        assert!(app.lib.clean.is_none() && app.message.as_deref().is_some_and(|m| m.contains("removed 2 media file(s)")));
+        app.exec(&ctx, Command::Undo);
+        assert_eq!(app.project.media_pool.len(), 6);
+        assert_eq!(app.project.bins[0].media, ["b-roll", "cam"]);
+    }
+
+    /// R59: Options › External Control through the headless app, which has no devices: the switch turns on and off
+    /// (saying what is missing, or that devices are off) and no port opens; the surface's messages, fed as a Mackie
+    /// Control sends them, still drive the app: a fader's move is one undo step until it is let go, Mute is one, the
+    /// V-Pot pans, Play and Stop run the transport, the jog wheel moves the cursor a frame a click; what goes back
+    /// shows the tracks; the Preferences page draws without listing a port.
+    #[test]
+    fn r59_external_control_without_a_port() {
+        use crate::engine::mcu::{self, Device, note};
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        assert!(app.cmd_state().enabled(Command::ExternalControl) && app.cmd_state().checked(Command::ExternalControl) == Some(false));
+        app.exec(&ctx, Command::ExternalControl);
+        assert!(app.prefs.control.enabled && app.cmd_state().checked(Command::ExternalControl) == Some(true));
+        assert!(app.message.as_deref().is_some_and(|m| m.contains("choose a device")), "{:?}", app.message);
+        app.exec(&ctx, Command::ExternalControl);
+        app.prefs.control =
+            mcu::ControlPrefs { device: Device::MackieControl, input: Some("MCU".into()), output: Some("MCU".into()), enabled: false };
+        app.exec(&ctx, Command::ExternalControl);
+        assert!(app.message.as_deref().is_some_and(|m| m.contains("devices are off")), "{:?}", app.message);
+        frame_texts(&mut app, &ctx);
+        assert!(app.control_closed(), "no port opens without devices");
+        // The surface's messages without a port: strip 1 is Video 1 (its level), strip 2 Audio 1.
+        let (v1, a1) = (app.project.timeline.video_tracks[0].id.clone(), app.project.timeline.audio_tracks[0].id.clone());
+        let feed = |app: &mut MeridianApp, msgs: &[&[u8]]| app.control_input(&ctx, &msgs.iter().map(|m| m.to_vec()).collect::<Vec<_>>());
+        feed(&mut app, &[&[0x90, note::FADER_TOUCH + 1, 0x7F], &mcu::fader(1, 0.5), &mcu::fader(1, 0.6), &mcu::fader(1, 0.7)]);
+        let gain = app.project.timeline.audio_tracks[0].volume;
+        assert!((gain - crate::ui::fader_gain(0.7)).abs() < 1e-3 && app.history.lens().0 == 1, "one move, one undo step: {gain}");
+        feed(&mut app, &[&[0x90, note::FADER_TOUCH + 1, 0x00], &mcu::fader(1, 0.2)]);
+        assert_eq!(app.history.lens().0, 2, "let go: the next move is another step");
+        feed(&mut app, &[&mcu::fader(0, 0.25)]);
+        assert!((app.project.timeline.video_tracks[0].volume - 0.25).abs() < 1e-3, "a video track's level");
+        feed(&mut app, &[&[0x90, note::MUTE + 1, 0x7F], &[0x90, note::MUTE + 1, 0x00]]);
+        assert!(app.project.timeline.audio_tracks[0].muted && app.history.lens().0 == 4);
+        feed(&mut app, &[&[0xB0, 0x11, 0x05], &[0xB0, 0x11, 0x05]]);
+        assert!((app.project.timeline.audio_tracks[0].pan - 0.2).abs() < 1e-4 && app.history.lens().0 == 5);
+        feed(&mut app, &[&[0xB0, 0x10, 0x05]]);
+        assert_eq!(app.project.timeline.video_tracks[0].pan, 0.0, "a video track has no pan");
+        feed(&mut app, &[&[0x90, note::SELECT + 1, 0x7F]]);
+        assert_eq!(app.sel.tracks, std::slice::from_ref(&a1));
+        app.project.settings.frame_rate = 25.0;
+        feed(&mut app, &[&[0xB0, 0x3C, 0x03]]);
+        assert!((app.project.timeline.cursor_position - 0.12).abs() < 1e-9, "{}", app.project.timeline.cursor_position);
+        feed(&mut app, &[&[0x90, note::PLAY, 0x7F]]);
+        assert!(app.playing);
+        feed(&mut app, &[&[0x90, note::STOP, 0x7F]]);
+        assert!(!app.playing);
+        // What goes back: the tracks in track list order, names, the Mute lamp, pan and level.
+        let v = app.surface_view();
+        assert_eq!((v.tracks.len(), v.tracks[0].pan, v.tracks[1].pan), (2, None, Some(app.project.timeline.audio_tracks[0].pan)));
+        assert!(v.tracks[1].mute && v.tracks[1].select && v.tracks[0].value == "Lv25" && v.tracks[1].value == "R20");
+        assert_eq!(app.project.timeline.video_tracks[0].id, v1);
+        let out = mcu::Mcu::default().feedback(&v);
+        assert!(out.contains(&mcu::lcd(0, &mcu::cell("Video 1"))) && out.contains(&mcu::lamp(note::MUTE + 1, true).to_vec()), "{out:02X?}");
+        // Preferences › External Control & Automation.
+        app.prefs_dlg.open_on(&app.prefs, ui::dialogs::prefs::EXTERNAL_CONTROL);
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|t| t == "Mackie Control") && texts.iter().any(|t| t.contains("devices are off in this run")), "{texts:?}");
+        assert!(app.control_closed());
     }
 
     /// R59: Motion Tracking through the headless app. Tools › Video › Motion Tracking is greyed without a video event

@@ -198,6 +198,8 @@ pub struct CmdState {
     pub cd_layout: bool,
     pub midi: [bool; 3],
     pub time_shown: crate::settings::TimeShown,
+    /// R59: Options › External Control is on.
+    pub external_control: bool,
     /// R57: the focus video event's media takes Media FX; the focus event's media is a subclip (Open Parent Media in
     /// Trimmer); it has sound Beat Detection can read; View › Mixer Preview Fader; a preview plays; Auto Preview of
     /// Project Media and of the Explorer; the master's Solo.
@@ -394,6 +396,9 @@ impl CmdState {
             ExtractAudioCd | MidiTimecode | MidiClock | MidiTrigger | TimeDisplayShows(_) => true,
             MotionTracking => self.video_clip,
             DeviceExplorer | Dashboard | TextToSpeech => true,
+            ExternalControl => true,
+            // R45b.
+            CleanProjectMedia => true,
             ExportSubtitles => self.subtitle_tracks,
             // R60.
             RunScript | RescanScripts => true,
@@ -472,6 +477,7 @@ impl CmdState {
             TimeDisplayShows(k) => self.time_shown == k,
             DeviceExplorer => self.open_panels.contains(&Panel::DeviceExplorer),
             Dashboard => self.open_panels.contains(&Panel::Dashboard),
+            ExternalControl => self.external_control,
             Multicam => self.multicam,
             MulticamAudio => self.multicam_audio,
             MulticamFullFrame => self.multicam_full,
@@ -507,7 +513,9 @@ pub fn state(ctx: &Context) -> Arc<CmdState> {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Why {
-    /// Not built yet; the batch of docs/REMAINING.md that builds it.
+    /// Not built yet; the batch of docs/REMAINING.md that builds it. Since R40b's Master display and R45b's Clean
+    /// Project Media no control waits on a batch: the batch tests still use it to say none waits on theirs.
+    #[cfg_attr(not(test), allow(dead_code))]
     Later(&'static str),
     /// VEGAS long tail (R57-R60): no decision to build it.
     NotPlanned(&'static str),
@@ -1254,7 +1262,7 @@ pub const TOOLS: &[M] = &[
         ],
     ),
     S,
-    X("&Clean Project Media", Later("R45b")),
+    C("&Clean Project Media...", CleanProjectMedia),
     C("Rebuild Offline &Nested Audio", RebuildNestedAudio),
 ];
 
@@ -1385,7 +1393,7 @@ pub const OPTIONS: &[M] = &[
         "Time&code",
         &[C("&Generate MIDI Timecode", MidiTimecode), C("Generate &MIDI Clock", MidiClock), C("&Trigger from MIDI Timecode", MidiTrigger)],
     ),
-    K("External Control", false, NotPlanned("R59")),
+    C("E&xternal Control", ExternalControl),
     S,
     C("Customize &Toolbar...", CustomizeToolbar),
     C("Customize Timeline Toolbar...", CustomizeTimelineToolbar),
@@ -2336,7 +2344,8 @@ mod tests {
         greyed(MENUS[5].1, &mut rows);
         // R58 built Slip All Takes and the rest of the event long tail: nothing waits on it any more.
         assert!(!rows.iter().any(|(l, w)| l == "Slip All Takes" || *w == NotPlanned("R58")), "{rows:?}");
-        assert!(rows.iter().any(|(_, w)| *w == NotPlanned("R59")), "{rows:?}");
+        // R59 built Options › External Control, the last of the Options menu's long tail.
+        assert!(!rows.iter().any(|(_, w)| matches!(w, NotPlanned(_))), "{rows:?}");
         // R57 built the media long tail (Media FX, the preview bus, Broadcast Wave import...): no menu greys any of it.
         let mut all = Vec::new();
         for items in MENUS.iter().chain(crate::ui::timeline::CONTEXT_MENUS).map(|m| m.1).chain(crate::ui::media_panel::ITEM_MENUS.iter().copied()) {
@@ -2346,6 +2355,9 @@ mod tests {
         // R59 (branch wip-r59b) built View › Window › Device Explorer, Dashboard and Text to Speech: none is greyed.
         assert!(!all.iter().any(|(l, _)| ["Device Exp&lorer", "Dashboard", "Text to Speech", "Text to Speech..."].contains(&l.as_str())), "{all:?}");
         assert!([DeviceExplorer, Dashboard, TextToSpeech].into_iter().all(|c| unfinished(c).is_none() && everything.enabled(c)));
+        // R45b built Tools › Clean Project Media and R59 Options › External Control: neither is greyed.
+        assert!(!all.iter().any(|(l, w)| l.contains("Clean Project Media") || l.contains("xternal Control") || *w == Later("R45b")), "{all:?}");
+        assert!([CleanProjectMedia, ExternalControl].into_iter().all(|c| unfinished(c).is_none() && everything.enabled(c)));
         // R60 built Tools › Scripting (Run Script..., Rescan Script Menu Folder and the script menu).
         assert!(!all.iter().any(|(l, w)| *w == NotPlanned("R60") || l.contains("Script")), "{all:?}");
         // R18a built the Metronome and the other commands it named: nothing waits on it any more.
@@ -2392,8 +2404,9 @@ mod tests {
         // R49 settled about ten Later("R49") rows, 14.14 five NotPlanned("R57") ones, R58 its 23 NotPlanned("R58") ones,
         // R57 the rest of its own (about 25), R60 its two (the script menu's empty row added one Fixed): 76 then. R59
         // built its Audio CD and MIDI rows (four menu rows, the time display's three and its fixed radio, Add as CD Track,
-        // Project Properties' Audio CD page): 67 then.
-        assert!(found > 62, "{found}");
+        // Project Properties' Audio CD page): 67 then. R40b's Master display and R45b's Clean Project Media were the last
+        // two Later rows, and R59 built External Control (its Options row and its Preferences page): 62 then.
+        assert!(found > 58, "{found}");
     }
 
     /// R15: menus show the user's keys, and Customize Keyboard names commands by menu path.

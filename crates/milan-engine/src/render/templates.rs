@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 use crate::decode::Quality;
-use crate::project::{FieldOrder, Project, ProjectSettings};
+use crate::project::{FieldOrder, MasterDisplay, Project, ProjectSettings};
 
 // ---- Templates (R11) ----
 
@@ -55,7 +55,7 @@ pub struct VideoEnc {
 pub enum ColorOut {
     #[default]
     Sdr,
-    /// Rec.2020, SMPTE ST 2084, with HDR10 static metadata (a 1000 cd/m² mastering display).
+    /// Rec.2020, SMPTE ST 2084, with HDR10 static metadata (Project Properties › Advanced › Master display).
     Hdr10,
     /// Rec.2020 HLG.
     Hlg,
@@ -84,10 +84,33 @@ impl ColorOut {
     }
 }
 
-/// R40b: HDR10 static metadata the HDR10 templates write: a 1000 cd/m² Rec.2020 mastering display (D65, 0.0001
-/// cd/m² black) in x265's notation, and MaxCLL, MaxFALL.
-pub const MASTER_DISPLAY: &str = "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,1)";
-pub const MAX_CLL: (u32, u32) = (1000, 400);
+/// R40b: the encoder arguments that write HDR10's static metadata, the project's Master display `md` (None: the HDR10
+/// signalling alone): x265's `master-display` and `max-cll`, SVT-AV1's `mastering-display` and `content-light`. None
+/// for an encoder that cannot write it from FFmpeg's command line (ProRes, DNxHR, CineForm, FFV1, VP9 and the hardware
+/// encoders take frames through a pipe, which carry no mastering side data): its HDR10 file is tagged Rec.2020 PQ only.
+pub fn mastering_args(enc: &str, md: Option<&MasterDisplay>) -> Option<Vec<String>> {
+    let cll = |m: &MasterDisplay| (m.max_cll > 0 || m.max_fall > 0).then(|| format!("{},{}", m.max_cll, m.max_fall));
+    match enc {
+        "libx265" => {
+            let mut p = "hdr10=1:repeat-headers=1".to_string();
+            if let Some(m) = md {
+                p += &format!(":master-display={}", m.x265());
+                if let Some(c) = cll(m) {
+                    p += &format!(":max-cll={c}");
+                }
+            }
+            Some(vec!["-x265-params".into(), p])
+        }
+        "libsvtav1" => Some(md.map_or_else(Vec::new, |m| {
+            let mut p = format!("mastering-display={}", m.svt_av1());
+            if let Some(c) = cll(m) {
+                p += &format!(":content-light={c}");
+            }
+            vec!["-svtav1-params".into(), p]
+        })),
+        _ => None,
+    }
+}
 
 /// The audio settings of a template. Mixed in stereo; `channels` 1 downmixes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -940,10 +963,10 @@ impl Template {
         }
         push(&mut a, &["-pix_fmt", v.pix_fmt()]);
         push(&mut a, k.extra);
-        // R40b: HDR10's static metadata in the HEVC stream (SEI), as VEGAS's HEVC HDR10 templates write it.
-        if v.color == ColorOut::Hdr10 && k.enc == "libx265" {
-            let (cll, fall) = MAX_CLL;
-            push(&mut a, &["-x265-params", &format!("hdr10=1:repeat-headers=1:master-display={MASTER_DISPLAY}:max-cll={cll},{fall}")]);
+        // R40b: HDR10's static metadata in the stream (HEVC SEI, AV1 metadata OBUs), as VEGAS's HEVC HDR10 templates
+        // write it: the project's Master display (values Project Properties flags as impossible are left out).
+        if v.color == ColorOut::Hdr10 {
+            a.extend(mastering_args(k.enc, s.master_display.as_ref().filter(|m| m.check().is_ok())).unwrap_or_default());
         }
         if (k.enc == "libx265" || k.enc.starts_with("hevc_")) && matches!(self.container.as_str(), "mp4" | "mov") {
             push(&mut a, &["-tag:v", "hvc1"]);
@@ -1258,7 +1281,7 @@ pub static BUILTIN: LazyLock<Vec<Template>> = LazyLock::new(|| {
         ),
         tpl(
             "MP4 HEVC HDR10 (PQ)",
-            "HDR10: 10-bit HEVC in Rec.2020 PQ with mastering display and content light level metadata (1000 cd/m²).",
+            "HDR10: 10-bit HEVC in Rec.2020 PQ with the project's mastering display and content light level metadata.",
             "mp4",
             hdr(ColorOut::Hdr10),
             aud("aac", 320),
@@ -1273,7 +1296,7 @@ pub static BUILTIN: LazyLock<Vec<Template>> = LazyLock::new(|| {
         ),
         tpl(
             "ProRes 4444 XQ HDR10 (PQ)",
-            "10-bit 4:4:4 ProRes master in Rec.2020 PQ (tagged; the mastering metadata is written by the HEVC HDR10 template).",
+            "10-bit 4:4:4 ProRes master in Rec.2020 PQ (tagged only: FFmpeg cannot write the mastering metadata to ProRes; the HEVC HDR10 template writes it).",
             "mov",
             Some(VideoEnc { color: ColorOut::Hdr10, ..vid("prores_ks", None, Default, "5", "yuv444p10le").expect("a video encoder") }),
             aud("pcm", 0),

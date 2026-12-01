@@ -9,7 +9,7 @@ use crate::history::History;
 use crate::project::{AudioQuality, BusMode, Project, ProjectSettings};
 use crate::ui::dialogs;
 use crate::ui::dock::Layout;
-use crate::ui::menus::{Fixed, Later, NotPlanned, Why};
+use crate::ui::menus::{Fixed, NotPlanned, Why};
 
 /// Per-user app preferences. Unknown or missing fields fall back to defaults.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -223,6 +223,8 @@ pub struct Prefs {
     pub cd: CdPrefs,
     pub midi: crate::engine::midi::MidiPrefs,
     pub time_shown: TimeShown,
+    /// R59: Preferences › External Control & Automation (the Mackie Control surface) and Options › External Control.
+    pub control: crate::engine::mcu::ControlPrefs,
 }
 
 /// R59: Preferences › CD Settings. Burning: the write speed (CD "x"; 0 = the drive's fastest), buffer underrun
@@ -528,6 +530,7 @@ impl Default for Prefs {
             cd: CdPrefs::default(),
             midi: Default::default(),
             time_shown: TimeShown::Cursor,
+            control: Default::default(),
         }
     }
 }
@@ -774,7 +777,7 @@ impl SettingsDialog {
                 2 => ruler_tab(ui, d),
                 3 => summary_tab(ui, d),
                 4 => audio_cd_tab(ui, d),
-                _ => advanced_tab(ui),
+                _ => advanced_tab(ui, d),
             });
             ui.add_space(8.0);
             dialogs::button_row(ui, &[("OK", true), ("Cancel", true), ("Apply", changed)])
@@ -827,10 +830,70 @@ fn audio_cd_tab(ui: &mut Ui, d: &mut ProjectSettings) {
     );
 }
 
-/// R49: VEGAS 23's Advanced page (Master Display, 360 output); Milan Pro has neither yet.
-fn advanced_tab(ui: &mut Ui) {
-    dialogs::row(ui, "Master display:", 150.0, false, |ui| dialogs::fixed_combo(ui, "pp_master_display", "None", 200.0, Later("R40b")));
-    dialogs::row(ui, "360 output:", 150.0, false, |ui| dialogs::fixed_combo(ui, "pp_360", "Off", 200.0, NotPlanned("R59")));
+/// R49: VEGAS 23's Advanced page. R40b: Master display, the mastering display metadata HDR10 renders write: None, a
+/// preset, or Custom (its primaries, white point and luminance range); MaxCLL and MaxFALL. 360 output is not planned.
+fn advanced_tab(ui: &mut Ui, d: &mut ProjectSettings) {
+    use crate::project::MasterDisplay;
+    const W: f32 = 150.0;
+    // Custom... chosen: its fields stay open even when the values match a preset.
+    let custom_id = egui::Id::new("pp_master_custom");
+    let mut custom = ui.data(|m| m.get_temp::<bool>(custom_id)).unwrap_or(false) || MasterDisplay::name(d.master_display.as_ref()) == "Custom";
+    custom &= d.master_display.is_some();
+    dialogs::row(ui, "Master display:", W, true, |ui| {
+        let shown = if custom { "Custom" } else { MasterDisplay::name(d.master_display.as_ref()) };
+        widgets::combo(ui, "pp_master_display", 200.0, shown, |ui| {
+            if ui.selectable_label(d.master_display.is_none(), "None").clicked() {
+                (d.master_display, custom) = (None, false);
+            }
+            for (name, m) in MasterDisplay::PRESETS {
+                if ui.selectable_label(!custom && d.master_display == Some(m), name).clicked() {
+                    (d.master_display, custom) = (Some(m), false);
+                }
+            }
+            if ui.selectable_label(custom, "Custom...").clicked() {
+                d.master_display.get_or_insert(MasterDisplay::BT2020_1000);
+                custom = true;
+            }
+        })
+        .response
+        .on_hover_text("The mastering display (SMPTE ST 2086) and content light levels HDR10 renders write as static metadata");
+    });
+    ui.data_mut(|m| m.insert_temp(custom_id, custom));
+    if let Some(m) = &mut d.master_display {
+        if custom {
+            for (label, v) in
+                [("Red (x, y):", &mut m.red), ("Green (x, y):", &mut m.green), ("Blue (x, y):", &mut m.blue), ("White point (x, y):", &mut m.white)]
+            {
+                dialogs::row(ui, label, W, true, |ui| {
+                    for c in v.iter_mut() {
+                        widgets::spin(ui, c, 0.0005, |s| s.range(0.0001..=0.9999).fixed_decimals(4));
+                    }
+                });
+            }
+            dialogs::row(ui, "Luminance (cd/m²):", W, true, |ui| {
+                ui.label("max");
+                widgets::spin(ui, &mut m.max_luminance, 10.0, |s| s.range(1.0..=10_000.0).fixed_decimals(0));
+                ui.label("min");
+                widgets::spin(ui, &mut m.min_luminance, 0.0001, |s| s.range(0.0001..=100.0).fixed_decimals(4));
+            });
+        }
+        dialogs::row(ui, "MaxCLL / MaxFALL (cd/m²):", W, true, |ui| {
+            widgets::spin(ui, &mut m.max_cll, 10.0, |s| s.range(0..=10_000));
+            widgets::spin(ui, &mut m.max_fall, 10.0, |s| s.range(0..=10_000))
+        })
+        .on_hover_text("The brightest pixel and the brightest frame's average of the content; 0 and 0 write none");
+        if let Err(e) = m.check() {
+            ui.label(egui::RichText::new(e).small());
+        }
+    }
+    ui.label(
+        egui::RichText::new(
+            "HDR10 renders to HEVC (x265) and AV1 (SVT-AV1) write it. ProRes, DNxHR and the hardware encoders cannot carry it from Milan Pro's FFmpeg pipe: their HDR10 files are tagged Rec.2020 PQ only.",
+        )
+        .small(),
+    );
+    ui.add_space(6.0);
+    dialogs::row(ui, "360 output:", W, false, |ui| dialogs::fixed_combo(ui, "pp_360", "Off", 200.0, NotPlanned("R59")));
 }
 
 fn video_tab(ui: &mut Ui, d: &mut ProjectSettings, project: &Project, start_new: &mut bool) {
@@ -1479,6 +1542,12 @@ mod tests {
                 ..Default::default()
             },
             time_shown: TimeShown::MidiOut,
+            control: crate::engine::mcu::ControlPrefs {
+                device: crate::engine::mcu::Device::MackieControl,
+                input: Some("MCU In".into()),
+                output: Some("MCU Out".into()),
+                enabled: true,
+            },
         };
         // Every field differs from its default, so the round trip below checks each one.
         let (mine, def) = (serde_json::to_value(&p).unwrap(), serde_json::to_value(Prefs::default()).unwrap());

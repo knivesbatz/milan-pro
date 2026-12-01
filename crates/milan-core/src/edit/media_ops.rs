@@ -223,6 +223,29 @@ pub fn place_broadcast_wave(project: &mut Project, idxs: &[usize], stamp: impl F
     lay_out_tracks(project, idxs, at, stamp)
 }
 
+// ---- Clean Project Media ----
+
+/// R45b: Tools › Clean Project Media: the media no event uses, in Project Media's order. In use: the media of every
+/// event's takes (an inactive take's too), a used subclip's parent, and a nested timeline's project file (the media
+/// inside it belong to that project); `library::Ctx::of` decides, as Project Media's "is:unused" search does.
+pub fn unused_media(project: &Project) -> Vec<String> {
+    let cx = crate::library::Ctx::of(project);
+    project.media_pool.iter().filter(|m| !cx.used.contains(&m.id)).map(|m| m.id.clone()).collect()
+}
+
+/// R45b: Clean Project Media (and Project Media's Remove All Unused Media): media `ids` that are still unused leave
+/// Project Media and their bins. Only the project changes: the files, and their proxies and peaks, stay on disk. Media
+/// an event took up after the list was made stays. False when nothing was removed.
+pub fn clean_project_media(project: &mut Project, ids: &[String]) -> bool {
+    let gone: HashSet<String> = unused_media(project).into_iter().filter(|id| ids.contains(id)).collect();
+    if gone.is_empty() {
+        return false;
+    }
+    project.media_pool.retain(|m| !gone.contains(&m.id));
+    crate::library::forget_media(project, &gone);
+    changed(project, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +275,38 @@ mod tests {
             sample_rate: Some(48_000),
             ..Default::default()
         }
+    }
+
+    /// R45b: Clean Project Media keeps what any event uses, an inactive take's media and a used subclip's parent
+    /// included, removes the rest from the pool and its bins, and keeps media an event took up after the list was made.
+    #[test]
+    fn clean_project_media_keeps_what_events_use() {
+        let mut p = Project::new("t");
+        for id in ["used", "take", "parent", "sub", "loose", "late", "nested"] {
+            p.media_pool.push(video(id, 25.0, 4.0));
+        }
+        p.media_pool[3].subclip = Some(Subclip { parent: "parent".into(), start: 1.0 });
+        p.media_pool[6].nested = true;
+        p.bins.push(crate::library::Bin { name: "B".into(), media: vec!["loose".into(), "used".into()], ..Default::default() });
+        let mut c = Clip::from_media(&p.media_pool[0], 0.0);
+        c.takes = vec![
+            Take { media_id: "used".into(), in_point: 0.0, name: "Take 1".into() },
+            Take { media_id: "take".into(), in_point: 0.0, name: "Take 2".into() },
+        ];
+        p.timeline.video_tracks[0].clips.push(c);
+        p.timeline.video_tracks[0].clips.push(Clip::from_media(&p.media_pool[3], 5.0));
+        p.timeline.video_tracks[0].clips.push(Clip::from_media(&p.media_pool[6], 10.0));
+        let list = unused_media(&p);
+        assert_eq!(list, ["loose", "late"]);
+        // "late" goes on the timeline before the dialog's Remove: it stays.
+        p.timeline.video_tracks[0].clips.push(Clip::from_media(&p.media_pool[5], 20.0));
+        p.modified = false;
+        assert!(clean_project_media(&mut p, &list) && p.modified);
+        let left: Vec<&str> = p.media_pool.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(left, ["used", "take", "parent", "sub", "late", "nested"]);
+        assert_eq!(p.bins[0].media, ["used"]);
+        assert!(!clean_project_media(&mut p, &list), "nothing left to remove");
+        assert!(unused_media(&p).is_empty());
     }
 
     /// Media FX: a chain on the file, Video FX on a picture and Audio FX on sound alone; generated media has none.

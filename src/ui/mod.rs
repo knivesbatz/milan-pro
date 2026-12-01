@@ -71,6 +71,8 @@ pub use pancrop::PanCropWin;
 pub use plugin_manager::{PluginManager, plugin_manager, plugin_manager_toolbar};
 pub use preview::{MediaShown, PreviewView, draw_external, draw_preview, draw_preview_toolbar};
 pub use properties::draw_properties;
+// R59: External Control's faders follow the mixer's fader law.
+pub(crate) use timeline::{fader_gain, fader_pos};
 pub use scopes::{ScopePrefs, ScopeView, Scopes, draw_scopes, scopes_toolbar};
 pub use status::draw_status_bar;
 #[cfg(test)]

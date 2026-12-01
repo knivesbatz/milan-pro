@@ -241,6 +241,8 @@ pub enum Command {
     MidiTimecode,
     MidiClock,
     MidiTrigger,
+    /// R59: Options › External Control (the Mackie Control surface of Preferences › External Control & Automation).
+    ExternalControl,
     Preferences,
     KeyboardShortcuts,
     UnfinishedFeatures,
@@ -360,6 +362,8 @@ pub enum Command {
     GenerateLoudnessLog,
     /// R6a: Tools › Rebuild Offline Nested Audio (every nested timeline read again).
     RebuildNestedAudio,
+    /// R45b: Tools › Clean Project Media (the unused media listed, then removed from Project Media).
+    CleanProjectMedia,
     /// R17a: Tools › Multicamera › Synchronize Audio / Media Timecode / Date/Time Stamp to Align Events.
     Synchronize(crate::engine::sync::By),
     /// R17b: Tools › Multicamera › Create Multicamera Track, Expand to Multiple Tracks..., Edit Multicamera Audio with

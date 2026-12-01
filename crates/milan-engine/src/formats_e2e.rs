@@ -3,7 +3,7 @@
 //! (`MILAN_TESTMEDIA`, else `target/testmedia`).
 //!
 //! `cargo test --release -p milan-engine -- --ignored --test-threads=1 format_corpus_e2e image_sequence_e2e animated_gif_e2e
-//! hdr_view_transform_e2e camera_formats_e2e`
+//! hdr_view_transform_e2e camera_formats_e2e master_display_e2e`
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use crate::Rgba8Image;
@@ -722,4 +722,65 @@ fn camera_formats_e2e() {
     std::fs::write(&braw, b"not a real clip").unwrap();
     let m = crate::media::probe_media(&braw).unwrap();
     assert!(m.is_offline() && m.unsupported.as_deref().is_some_and(|w| w.contains("Blackmagic RAW SDK")));
+}
+
+/// A chromaticity or luminance of ffprobe's side data ("34000/50000").
+fn frac(v: &serde_json::Value) -> f64 {
+    let t = v.as_str().unwrap_or("0");
+    match t.split_once('/') {
+        Some((a, b)) => a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap(),
+        None => t.parse().unwrap(),
+    }
+}
+
+/// R40b acceptance: Project Properties › Advanced › Master display reaches the file. HDR10 renders through the HEVC
+/// HDR10 template's encoder arguments (x265) and an AV1 HDR10 template (SVT-AV1) carry the mastering display and
+/// content light level ffprobe reads back as frame side data; Master display None writes no mastering display.
+#[test]
+#[ignore]
+fn master_display_e2e() {
+    use crate::project::MasterDisplay;
+    use crate::render::{BUILTIN, ColorOut, VideoEnc};
+    let dir = fresh("master-display");
+    let hevc = BUILTIN.iter().find(|t| t.name == "MP4 HEVC HDR10 (PQ)").unwrap().clone();
+    let svt = BUILTIN.iter().find(|t| t.name == "AV1 (SVT)").unwrap();
+    let av1 = crate::render::Template {
+        video: Some(VideoEnc { color: ColorOut::Hdr10, pix_fmt: "yuv420p10le".into(), ..svt.video.clone().unwrap() }),
+        ..svt.clone()
+    };
+    for (t, md, name) in
+        [(&hevc, Some(MasterDisplay::P3_D65_1000), "p3.mp4"), (&hevc, None, "none.mp4"), (&av1, Some(MasterDisplay::BT2020_4000), "av1.mp4")]
+    {
+        let ps = ProjectSettings { width: 320, height: 180, frame_rate: 25.0, master_display: md, ..Default::default() };
+        let out = dir.join(name);
+        let mut a = s(&["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=0.4"]);
+        a.extend(t.video_args(&ps));
+        a.extend(s(&["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "smpte2084"]));
+        a.push(out.to_string_lossy().into_owned());
+        ff(&a);
+        let mut cmd = crate::proc::ffprobe();
+        cmd.args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames"]);
+        cmd.args(["-show_entries", "frame=side_data_list", "-of", "json"]);
+        cmd.arg(&out);
+        let o = crate::proc::output(&mut cmd).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        let side = v["frames"][0]["side_data_list"].as_array().cloned().unwrap_or_default();
+        let find = |k: &str| side.iter().find(|d| d["side_data_type"].as_str().is_some_and(|x| x.starts_with(k))).cloned();
+        let Some(m) = md else {
+            // x265's HDR10 signalling still writes a content light level of 0, 0: unknown.
+            let unknown = find("Content light level").is_none_or(|c| c["max_content"].as_u64() == Some(0) && c["max_average"].as_u64() == Some(0));
+            assert!(find("Mastering display").is_none() && unknown, "{name}: {side:?}");
+            continue;
+        };
+        let d = find("Mastering display").unwrap_or_else(|| panic!("{name}: no mastering display in {side:?}"));
+        let near = |k: &str, want: f64| assert!((frac(&d[k]) - want).abs() < 1e-4, "{name} {k}: {} for {want}", d[k]);
+        near("red_x", m.red[0]);
+        near("green_y", m.green[1]);
+        near("blue_x", m.blue[0]);
+        near("white_point_x", m.white[0]);
+        near("max_luminance", m.max_luminance);
+        near("min_luminance", m.min_luminance);
+        let c = find("Content light level").unwrap_or_else(|| panic!("{name}: no content light level in {side:?}"));
+        assert_eq!((c["max_content"].as_u64(), c["max_average"].as_u64()), (Some(m.max_cll as u64), Some(m.max_fall as u64)), "{name}");
+    }
 }

@@ -376,7 +376,7 @@ impl Default for MidiPrefs {
 
 // ---- Ports ----
 
-const CLIENT: &str = "Milan Pro";
+pub(crate) const CLIENT: &str = "Milan Pro";
 
 /// The MIDI output ports' names (none without a MIDI system). Lists, opens nothing.
 pub fn output_ports() -> Vec<String> {

@@ -7,7 +7,7 @@ pub mod migrate;
 pub mod pixel;
 pub mod validate;
 
-pub use pixel::PixelSettings;
+pub use pixel::{MasterDisplay, PixelSettings};
 
 /// R42: the project file format this build writes. 0 means a file from before versioning (every file up to Milan Pro
 /// 0.7.0); `migrate` brings older files up, and a newer one opens read-only (`Project::read_only`). 2: VHS (Classic)
@@ -129,6 +129,11 @@ pub struct ProjectSettings {
     /// R59 has the defaults, and a project with them saves none.
     #[serde(default, skip_serializing_if = "AudioCdSettings::is_default")]
     pub audio_cd: AudioCdSettings,
+    /// R40b: Project Properties › Advanced › Master display: the mastering display and content light levels HDR10
+    /// renders write (None: none). A project saved before the setting has the 1000 cd/m² Rec.2020 display the HDR10
+    /// templates wrote then, and a project with it saves none.
+    #[serde(default = "MasterDisplay::default_some", skip_serializing_if = "MasterDisplay::is_default_some")]
+    pub master_display: Option<MasterDisplay>,
 }
 
 /// R59: Project Properties › Audio CD: the Universal Product Code / Media Catalog Number (13 digits, or empty) and the
@@ -2190,6 +2195,7 @@ impl Default for ProjectSettings {
             resample_quality: AudioQuality::Good,
             pixel: PixelSettings::default(),
             audio_cd: AudioCdSettings::default(),
+            master_display: MasterDisplay::default_some(),
         }
     }
 }
