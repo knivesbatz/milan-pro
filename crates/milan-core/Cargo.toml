@@ -17,6 +17,8 @@ anyhow.workspace = true
 log.workspace = true
 # library.rs: media hashes for the library's duplicate check.
 sha2.workspace = true
+# script.rs (R60): Tools › Scripting runs Rhai scripts against the project.
+rhai.workspace = true
 
 # autosave.rs: is a crashed session's process still running.
 [target.'cfg(windows)'.dependencies]

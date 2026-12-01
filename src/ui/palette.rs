@@ -62,6 +62,7 @@ fn why_disabled(c: Command, st: &CmdState) -> String {
         Redo => "Nothing to redo",
         Paste | PasteInsert | PasteRepeat | PasteAttributes | PasteAttributesSelect => "The clipboard holds no events",
         OpenRecent(_) => "No such recent project",
+        Script(_) => "That script is not in the script menu any more: Rescan Script Menu Folder",
         LayoutUser(_) => "This layout slot is empty",
         RollBack => "No earlier version is kept",
         _ if !st.clip && !st.tracks_sel => "Needs a selected event or track",
@@ -450,7 +451,11 @@ mod tests {
         let st = state();
         let it = items(&st);
         for (_, c) in menus::named_commands() {
-            if matches!(c, Command::CommandPalette | Command::LayoutUser(_) | Command::SaveLayoutUser(_) | Command::OpenRecent(_)) {
+            // R60: scripts come and go with the process-wide script menu, which another test sets.
+            if matches!(
+                c,
+                Command::CommandPalette | Command::LayoutUser(_) | Command::SaveLayoutUser(_) | Command::OpenRecent(_) | Command::Script(_)
+            ) {
                 continue;
             }
             let row = it.iter().find(|i| i.action == Action::Run(c)).unwrap_or_else(|| panic!("{c:?} has no row"));

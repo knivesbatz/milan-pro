@@ -419,6 +419,11 @@ pub enum Command {
     StopPreview,
     AutoPreview(bool),
     MasterSolo,
+    /// R60: Tools › Scripting › Run Script... and Rescan Script Menu Folder, and a script of the script menu (its
+    /// `script::menu_id`, a hash of its file name, so a key bound to it stays with the file).
+    RunScript,
+    RescanScripts,
+    Script(u32),
     /// R59: Tools › Lay Out Audio CD from Events; Tools › Burn Disc › Track-at-Once (false) / Disc-at-Once (true) Audio
     /// CD...; File › Extract Audio from CD...; what the time display shows (Time at Cursor, MIDI Timecode In / Out, MIDI
     /// Clock Out). Options › Timecode's three switches are `MidiTimecode`, `MidiClock` and `MidiTrigger`.
@@ -711,6 +716,18 @@ pub type Bindings = Vec<(Command, Vec<String>)>;
 // shortcut: the derived Debug text, so renaming a variant drops its saved keys; write a name table if variants get renamed.
 pub fn name(c: Command) -> String {
     format!("{c:?}")
+}
+
+/// R60: the script menu's scripts (name, `Command::Script` id), set at startup and by Rescan Script Menu Folder, so
+/// Customize Keyboard and the Command Palette list them and their keys bind like any command's.
+static SCRIPTS: RwLock<Vec<(String, u32)>> = RwLock::new(Vec::new());
+
+pub fn set_scripts(v: Vec<(String, u32)>) {
+    *SCRIPTS.write().unwrap_or_else(|e| e.into_inner()) = v;
+}
+
+pub fn scripts() -> Vec<(String, u32)> {
+    SCRIPTS.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The keys with `ov` applied. Keys that do not parse are dropped.

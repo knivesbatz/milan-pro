@@ -29,6 +29,14 @@ the minor number for feature releases, the patch number for fixes.
   Layers (A and B rows); Track Display Color › Color A-H and Custom; the time display's Text Color and Background Color;
   the Trimmer's Fit to Fill (the in/out range fills the timeline's time selection at a new rate). Every edit is one
   undo step.
+- **Scripting (R60):** Tools › Scripting › Run Script... runs a script written in Rhai (an embedded language, MIT OR
+  Apache-2.0) against the open project: it reads and edits tracks, events, Project Media, markers, regions, the
+  selection, the cursor and the project's properties, exports an EDL / OTIO / FCP XML or subtitles, and queues renders
+  (Batch Render included). The whole script is one undo step; an error changes nothing and shows its line and column;
+  a script that loops forever is stopped. Scripts in `%APPDATA%\MilanPro\Script Menu` and the install's `Script Menu`
+  folder are listed under Tools › Scripting (Rescan Script Menu Folder reads them again) and can be given keys in
+  Customize Keyboard. Six example scripts ship with the installer; [docs/SCRIPTING.md](docs/SCRIPTING.md) is the
+  reference. VEGAS's own .NET scripts cannot run in Milan Pro.
 - **Red Eye Reduction:** a video FX (one or two keyframable eye circles), added by the video event menu's Red Eye
   Reduction... with its FX window open.
 - **Audio CD (R59):** Tools › Lay Out Audio CD from Events (a CD track region over each run of audio events) and

@@ -182,7 +182,42 @@ pub fn project(theme: &Theme) -> anyhow::Result<(Project, ClipRef)> {
     let probe = |n: &str| probe_media(&dir.join(n));
     let (src, bars, color, tone, still) =
         (probe("testsrc2.mp4")?, probe("smptebars.mp4")?, probe("color.mp4")?, probe("tone.wav")?, probe("still.png")?);
+    Ok(layout(theme, [src, bars, color, tone, still]))
+}
 
+/// R60: the demo project on stand-in media (what probing the demo media gives, with no files and no FFmpeg), for tests
+/// that need its tracks, events and markers (the bundled example scripts run on it).
+#[cfg(test)]
+pub fn stand_in_project(theme: &Theme) -> (Project, ClipRef) {
+    use crate::project::MediaType;
+    let dir = media_dir();
+    let item = |name: &str, kind: MediaType, duration: f64, picture: bool, sound: bool| MediaItem {
+        id: uuid::Uuid::new_v4().to_string(),
+        path: dir.join(name),
+        name: name.into(),
+        media_type: kind,
+        duration,
+        width: picture.then_some(1920),
+        height: picture.then_some(1080),
+        frame_rate: (picture && kind == MediaType::Video).then_some(29.97),
+        sample_rate: sound.then_some(48000),
+        ..Default::default()
+    };
+    layout(
+        theme,
+        [
+            item("testsrc2.mp4", MediaType::Video, 20.0, true, true),
+            item("smptebars.mp4", MediaType::Video, 10.0, true, false),
+            item("color.mp4", MediaType::Video, 6.0, true, false),
+            item("tone.wav", MediaType::Audio, 12.0, false, true),
+            item("still.png", MediaType::Image, 0.0, true, false),
+        ],
+    )
+}
+
+/// The demo project's tracks, events, markers and loop region on its five media (test pattern, bars, colour, tone,
+/// still).
+fn layout(theme: &Theme, [src, bars, color, tone, still]: [MediaItem; 5]) -> (Project, ClipRef) {
     let mut p = Project::new("Milan Demo");
     let tl = &mut p.timeline;
     tl.video_tracks = (1..=3).map(|n| Track::new(&format!("Video {n}"), TrackKind::Video)).collect();
@@ -219,7 +254,7 @@ pub fn project(theme: &Theme) -> anyhow::Result<(Project, ClipRef)> {
     tl.cursor_position = 5.0;
     tl.zoom = 0.8;
     p.media_pool = vec![src, bars, color, tone, still];
-    Ok((p, ClipRef { is_video: true, track_idx: 1, clip_idx: 0 }))
+    (p, ClipRef { is_video: true, track_idx: 1, clip_idx: 0 })
 }
 
 /// R48: the harness's interface scale (`MILAN_SCALE`, 1 to 3; 1 without it).

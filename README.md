@@ -133,6 +133,7 @@ Requires Rust 1.85+ (edition 2024) on Windows. The repository is a Cargo workspa
 | [Look specification](docs/UI_SPEC.md) | How the interface is drawn |
 | [docs/VEGAS_UI_SPEC.md](docs/VEGAS_UI_SPEC.md) | VEGAS Pro's interface, measured: the reference for layout, menus and keys |
 | [docs/INTERCHANGE.md](docs/INTERCHANGE.md) | VEGAS, OTIO, EDL, FCP XML and FCPXML import and export, field by field |
+| [docs/SCRIPTING.md](docs/SCRIPTING.md) | Tools › Scripting: Milan Pro's scripts (Rhai), the script API, the script menu and examples |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | The plug-in matrix (every VEGAS Pro 15 plug-in and every tested plug-in, one status each), tested VEGAS versions, example VEGAS projects, audio devices and interchange formats |
 | [docs/FORMAT_SUPPORT.md](docs/FORMAT_SUPPORT.md) | Media and render formats |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | Playback and compositing benchmarks |
@@ -149,7 +150,7 @@ Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md)
 - **Maintainer actions:** confirm the open VEGAS behaviours in VEGAS and export real example projects from it ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)); the minisign key pair and a code-signing certificate for signed updates ([SECURITY.md](SECURITY.md)).
 - **Plug-ins:** OFX overlays, temporal access (frames at other times) and GPU render suites; the rest of AE-format effect hosting beyond today's experimental 8-bit filters: float, transitions and SmartFX ([docs/AE_PREMIERE_PLUGINS.md](docs/AE_PREMIERE_PLUGINS.md)).
 - **Speed:** Film Emulation runs on the CPU only (about 70-100 ms per 1080p frame).
-- **VEGAS long tail** (R60 to be decided): scripting. The media long tail (R57) and the event long tail (R58) are built; R59 is built in part (audio CD burning and extraction, MIDI timecode and clock), its other items (DVD, capture, control surfaces...) not planned.
+- **VEGAS long tail**: the media long tail (R57), the event long tail (R58) and scripting (R60: Milan Pro's own Rhai scripts under Tools › Scripting, [docs/SCRIPTING.md](docs/SCRIPTING.md); VEGAS's .NET scripts cannot run) are built; R59 is built in part (audio CD burning and extraction, MIDI timecode and clock), its other items (DVD, capture, control surfaces...) not planned.
 
 ## Contributing
 

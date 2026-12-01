@@ -74,7 +74,8 @@ function Read-Licence($dir) {
 }
 
 # The permissive expressions this project accepts (SPDX ids as crates write them; "/" and "OR" both mean a choice).
-$allowed = @('MIT', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib', 'Unicode-3.0', 'Unicode-DFS-2016', 'MPL-2.0', 'CC0-1.0', 'BSL-1.0', 'OFL-1.1', 'Ubuntu-font-1.0', 'CDLA-Permissive-2.0', '0BSD', 'Unlicense', 'OpenSSL')
+# MPL-2.0+ is MPL-2.0 or a later version (smartstring, under Rhai: R60's scripting).
+$allowed = @('MIT', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib', 'Unicode-3.0', 'Unicode-DFS-2016', 'MPL-2.0', 'MPL-2.0+', 'CC0-1.0', 'BSL-1.0', 'OFL-1.1', 'Ubuntu-font-1.0', 'CDLA-Permissive-2.0', '0BSD', 'Unlicense', 'OpenSSL')
 function Test-Permissive($expr) {
     # True when at least one alternative of every AND-group is in the allowed list.
     if (-not $expr) { return $false }
@@ -171,7 +172,7 @@ if ($copyleftAlt.Count -gt 0) {
 }
 L ''
 if ($flagged.Count -eq 0) {
-    L 'Every crate states a licence from the permissive list the script accepts (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0 / Unicode-DFS-2016, MPL-2.0, CC0-1.0, BSL-1.0, OFL-1.1, Ubuntu-font-1.0, CDLA-Permissive-2.0, 0BSD, Unlicense), and every one was found in the local registry.'
+    L 'Every crate states a licence from the permissive list the script accepts (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0 / Unicode-DFS-2016, MPL-2.0 (or later), CC0-1.0, BSL-1.0, OFL-1.1, Ubuntu-font-1.0, CDLA-Permissive-2.0, 0BSD, Unlicense), and every one was found in the local registry.'
 } else {
     L 'Needing a look (not in the permissive list, no licence field, not found locally, git or unknown source):'
     L ''

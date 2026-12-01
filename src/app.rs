@@ -9,6 +9,7 @@ mod multicam;
 mod nested;
 mod prefs_io;
 mod reliability;
+mod scripting;
 mod sync;
 
 use eframe::egui;
@@ -78,6 +79,11 @@ pub struct MeridianApp {
     new_tracks: Vec<(String, f64, u64)>,
     /// R58: Apply Non-Real-Time Event FX renders waiting to become takes: (job id, event id, `project_serial`).
     nrt_takes: Vec<(String, String, u64)>,
+    /// R60: Tools › Scripting's script menu, the folders it lists, and whether the keymap learns its scripts (not in
+    /// the tests: the keymap is process-wide).
+    scripts: Vec<milan_core::script::MenuScript>,
+    script_dirs: Vec<std::path::PathBuf>,
+    own_keys: bool,
     /// Counts the projects opened in this window (New, Open, an import), so a late render lands in its own.
     project_serial: u64,
     settings: SettingsDialog,
@@ -572,6 +578,9 @@ impl MeridianApp {
             exit_choice: None,
             new_tracks: Vec::new(),
             nrt_takes: Vec::new(),
+            scripts: Vec::new(),
+            script_dirs: if headless { Vec::new() } else { scripting::script_dirs(launch.demo) },
+            own_keys: !headless,
             project_serial: 0,
             settings: SettingsDialog::default(),
             autosave: Autosave::default(),
@@ -693,6 +702,7 @@ impl MeridianApp {
             extract_imported: false,
             midi: Default::default(),
         };
+        app.rescan_scripts();
         // R43: autosave and session markers run outside the harness, or in it when MILAN_APPDATA points them at a test folder.
         app.rel.autosave = !launch.demo || std::env::var_os("MILAN_APPDATA").is_some_and(|d| !d.is_empty());
         app.autosave.force_first = app.rel.autosave && app.shot.is_some() && std::env::var_os("MILAN_AUTOSAVE_NOW").is_some();
