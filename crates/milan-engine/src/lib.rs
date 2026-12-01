@@ -59,6 +59,7 @@ pub mod vfx;
 pub mod wasapi;
 pub mod wide;
 mod worker;
+pub mod yuv;
 
 // The data model and its registries live in `milan-core`; the registries keep their `engine::` paths.
 pub use milan_core::{keyframes, plugins, velocity};

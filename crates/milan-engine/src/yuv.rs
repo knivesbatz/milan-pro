@@ -1,0 +1,282 @@
+//! GPU upload: decoded pictures as planar YUV. A source the GPU compositor draws at its own size, from an 8-bit 4:2:0
+//! or 4:2:2 picture, comes out of its decoder as the decoder's planes (`yuv420p`, `yuv422p`: 1.5 or 2 bytes a pixel
+//! instead of 4), is uploaded as they are and becomes RGBA in WGSL (`gpu/yuv.wgsl`). Everywhere else the decoders give
+//! RGBA as before.
+//!
+//! The conversion is the one the RGBA decoders get from FFmpeg, bit for bit: an even-sized 8-bit 4:2:0 or 4:2:2
+//! picture converted to RGBA at its own size goes through swscale's unscaled `yuv2rgb` converter (its x86 SIMD form),
+//! which takes each chroma sample for its 2x2 (4:2:0) or 2x1 (4:2:2) pixels as it is and works in 16-bit fixed point:
+//! `pmulhw` (`(a * b) >> 16`, rounded down) of `Y << 3` less the offset and of `U << 3`, `V << 3` less 1024 by the
+//! matrix's coefficients in 2.13, summed and clamped. `Yuv::coefficients` makes those coefficients as
+//! `ff_yuv2rgb_c_init_tables` does, from swscale's own tables (`ff_yuv2rgb_coeffs`) for the matrix the RGBA decoder is
+//! told (`in_color_matrix`) and the picture's range. Scaled pictures, odd sizes, other depths and layouts take
+//! swscale's filtered paths (chroma interpolated, other rounding), which planes cannot reproduce within the parity
+//! tolerance: those stay RGBA (`MediaRef::planes`).
+//!
+//! A frame decoded as planes that a CPU step needs (an FX without a GPU port, a mask, the CPU compositor after a
+//! switch, a disk-cache write) is converted once, by `YuvImage::to_rgba` (the same maths), and kept with its planes.
+use crate::{Rgba8, Rgba8Image};
+use std::sync::{Arc, OnceLock};
+
+/// Chroma subsampling of the planes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sub {
+    /// 4:2:0: chroma at half the width and half the height (`yuv420p`).
+    S420,
+    /// 4:2:2: chroma at half the width (`yuv422p`).
+    S422,
+}
+
+/// The YUV to RGB matrix, as swscale names its coefficient tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Matrix {
+    Bt601,
+    Bt709,
+    Bt2020,
+    Smpte240m,
+    Fcc,
+}
+
+impl Matrix {
+    /// The matrix ffmpeg's `in_color_matrix` option names (`plan::matrix`'s values).
+    pub fn of(name: &str) -> Option<Matrix> {
+        Some(match name {
+            "bt709" => Matrix::Bt709,
+            "bt470" | "bt601" | "smpte170m" => Matrix::Bt601,
+            "bt2020" => Matrix::Bt2020,
+            "smpte240m" => Matrix::Smpte240m,
+            "fcc" => Matrix::Fcc,
+            _ => return None,
+        })
+    }
+
+    /// swscale's `ff_yuv2rgb_coeffs` row: crv, cbu, cgu, cgv in 16.16.
+    fn table(self) -> [i64; 4] {
+        match self {
+            Matrix::Bt709 => [117489, 138438, 13975, 34925],
+            Matrix::Bt601 => [104597, 132201, 25675, 53279],
+            Matrix::Bt2020 => [110013, 140363, 12277, 42626],
+            Matrix::Smpte240m => [117579, 136230, 16907, 35559],
+            Matrix::Fcc => [104448, 132798, 24759, 53109],
+        }
+    }
+}
+
+/// How a picture's planes are laid out and what they mean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Yuv {
+    pub sub: Sub,
+    /// Full range (0-255, `pc`, the `yuvj` formats); else limited (16-235 luma, 16-240 chroma).
+    pub full: bool,
+    pub matrix: Matrix,
+}
+
+/// swscale's `roundToInt16`.
+fn round16(f: i64) -> i32 {
+    ((f + (1 << 15)) >> 16).clamp(-32768, 32767) as i32
+}
+
+impl Yuv {
+    /// The pixel format the decoder is asked for.
+    pub fn pix_fmt(self) -> &'static str {
+        match self.sub {
+            Sub::S420 => "yuv420p",
+            Sub::S422 => "yuv422p",
+        }
+    }
+
+    /// Chroma planes' size for a `w` x `h` picture.
+    pub fn chroma(self, w: usize, h: usize) -> [usize; 2] {
+        match self.sub {
+            Sub::S420 => [w.div_ceil(2), h.div_ceil(2)],
+            Sub::S422 => [w.div_ceil(2), h],
+        }
+    }
+
+    /// Bytes of a `w` x `h` picture's three planes.
+    pub fn len(self, w: usize, h: usize) -> usize {
+        let [cw, ch] = self.chroma(w, h);
+        w * h + 2 * cw * ch
+    }
+
+    /// The layout as a number (the disk cache's files): subsampling, range, matrix a byte each.
+    pub fn code(self) -> u32 {
+        let m = [Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020, Matrix::Smpte240m, Matrix::Fcc].iter().position(|&m| m == self.matrix).unwrap_or(0);
+        (self.sub == Sub::S422) as u32 | (self.full as u32) << 8 | (m as u32) << 16
+    }
+
+    pub fn from_code(c: u32) -> Option<Yuv> {
+        let sub = [Sub::S420, Sub::S422].get((c & 0xFF) as usize)?;
+        let full = [false, true].get((c >> 8 & 0xFF) as usize)?;
+        let matrix = [Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020, Matrix::Smpte240m, Matrix::Fcc].get((c >> 16) as usize)?;
+        Some(Yuv { sub: *sub, full: *full, matrix: *matrix })
+    }
+
+    /// The SIMD converter's coefficients, as `ff_yuv2rgb_c_init_tables` makes them (contrast and saturation 1,
+    /// brightness 0): luma gain, V to R, U to B, U to G, V to G (2.13) and the luma offset (`<< 3`).
+    pub fn coefficients(self) -> [i32; 6] {
+        let [crv, cbu, cgu, cgv] = self.matrix.table();
+        let (mut crv, mut cbu, mut cgu, mut cgv) = (crv, cbu, -cgu, -cgv);
+        let (mut cy, mut oy) = (1i64 << 16, 0i64);
+        if self.full {
+            // C's integer division truncates toward zero, as Rust's does.
+            (crv, cbu, cgu, cgv) = (crv * 224 / 255, cbu * 224 / 255, cgu * 224 / 255, cgv * 224 / 255);
+        } else {
+            cy = cy * 255 / 219;
+            oy = 16 << 16;
+        }
+        [round16(cy << 13), round16(crv << 13), round16(cbu << 13), round16(cgu << 13), round16(cgv << 13), round16(oy << 3)]
+    }
+}
+
+/// `pmulhw`: the high half of a 16 x 16 bit product.
+#[inline]
+fn mulhi(a: i32, b: i32) -> i32 {
+    (a * b) >> 16
+}
+
+/// One pixel's RGB from its Y, U, V (`k`: `Yuv::coefficients`), as swscale's SIMD converter and `gpu/yuv.wgsl`.
+#[inline]
+pub fn rgb(y: u8, u: u8, v: u8, k: &[i32; 6]) -> [u8; 3] {
+    let yy = mulhi(((y as i32) << 3) - k[5], k[0]);
+    let (u, v) = (((u as i32) << 3) - 1024, ((v as i32) << 3) - 1024);
+    let c = |x: i32| x.clamp(0, 255) as u8;
+    [c(yy + mulhi(v, k[1])), c(yy + mulhi(u, k[3]) + mulhi(v, k[4])), c(yy + mulhi(u, k[2]))]
+}
+
+/// A picture as planar YUV: the Y plane, then U, then V, each row by row.
+#[derive(Clone, PartialEq, Eq)]
+pub struct YuvImage {
+    pub size: [usize; 2],
+    pub yuv: Yuv,
+    pub data: Vec<u8>,
+}
+
+impl YuvImage {
+    /// The RGBA picture (opaque), on up to `k` threads.
+    pub fn to_rgba(&self, k: usize) -> Rgba8Image {
+        let [w, h] = self.size;
+        let [cw, ch] = self.yuv.chroma(w, h);
+        let coef = self.yuv.coefficients();
+        let (luma, chroma) = self.data.split_at(w * h);
+        let (us, vs) = chroma.split_at(cw * ch);
+        let sy = (self.yuv.sub == Sub::S420) as usize;
+        let mut out = Rgba8Image::new(self.size, Rgba8::BLACK);
+        crate::composite::par_rows(&mut out.pixels, w, k, |y, row| {
+            let (yr, c) = (&luma[y * w..y * w + w], (y >> sy) * cw);
+            let (ur, vr) = (&us[c..c + cw], &vs[c..c + cw]);
+            for (x, p) in row.iter_mut().enumerate() {
+                let [r, g, b] = rgb(yr[x], ur[x >> 1], vr[x >> 1], &coef);
+                *p = Rgba8::from_rgb(r, g, b);
+            }
+        });
+        out
+    }
+}
+
+impl std::fmt::Debug for YuvImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("YuvImage").field("size", &self.size).field("yuv", &self.yuv).finish_non_exhaustive()
+    }
+}
+
+/// A picture decoded as planes, with its RGBA once a CPU step has asked for it.
+pub struct YuvFrame {
+    pub img: YuvImage,
+    rgba: OnceLock<Arc<Rgba8Image>>,
+}
+
+/// A decoded source picture: RGBA (premultiplied), or planar YUV for the GPU compositor to upload.
+#[derive(Clone)]
+pub enum Decoded {
+    Rgba(Arc<Rgba8Image>),
+    Yuv(Arc<YuvFrame>),
+}
+
+impl Decoded {
+    pub fn yuv(img: YuvImage) -> Decoded {
+        Decoded::Yuv(Arc::new(YuvFrame { img, rgba: OnceLock::new() }))
+    }
+
+    pub fn size(&self) -> [usize; 2] {
+        match self {
+            Decoded::Rgba(i) => i.size,
+            Decoded::Yuv(y) => y.img.size,
+        }
+    }
+
+    /// The RGBA picture: a YUV one converted the first time (and kept).
+    pub fn rgba(&self) -> Arc<Rgba8Image> {
+        match self {
+            Decoded::Rgba(i) => i.clone(),
+            Decoded::Yuv(y) => y.rgba.get_or_init(|| Arc::new(y.img.to_rgba(crate::composite::stripes()))).clone(),
+        }
+    }
+
+    /// Planes whose RGBA has not been made yet (asking for it adds `size` x 4 bytes).
+    pub fn unconverted(&self) -> bool {
+        matches!(self, Decoded::Yuv(y) if y.rgba.get().is_none())
+    }
+
+    /// Bytes it holds: the pixels, or the planes and their RGBA once made (for the caches' budgets).
+    pub fn bytes(&self) -> usize {
+        match self {
+            Decoded::Rgba(i) => i.pixels.len() * 4,
+            Decoded::Yuv(y) => y.img.data.len() + y.rgba.get().map_or(0, |i| i.pixels.len() * 4),
+        }
+    }
+}
+
+impl From<Arc<Rgba8Image>> for Decoded {
+    fn from(i: Arc<Rgba8Image>) -> Decoded {
+        Decoded::Rgba(i)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// The coefficients swscale makes (`ff_yuv2rgb_c_init_tables`, read off an x86 build's tables).
+    #[test]
+    fn coefficients_are_swscale_s() {
+        let k = |matrix, full| Yuv { sub: Sub::S420, full, matrix }.coefficients();
+        assert_eq!(k(Matrix::Bt709, false), [9539, 14686, 17305, -1747, -4366, 128]);
+        assert_eq!(k(Matrix::Bt601, false), [9539, 13075, 16525, -3209, -6660, 128]);
+        // Full range: unit luma gain, chroma scaled by 224/255, no offset.
+        assert_eq!(k(Matrix::Bt709, true)[0], 8192);
+        assert_eq!(k(Matrix::Bt709, true)[5], 0);
+        // Grey stays grey; limited-range white and black are 255 and 0.
+        let lim = k(Matrix::Bt709, false);
+        assert_eq!(rgb(235, 128, 128, &lim), [255, 255, 255]);
+        assert_eq!(rgb(16, 128, 128, &lim), [0, 0, 0]);
+        assert_eq!(rgb(217, 16, 138, &lim), [251, 251, 0]);
+    }
+
+    /// Planes to RGBA: 4:2:0 chroma for 2x2 pixels, 4:2:2 for 2x1, any row count of threads.
+    #[test]
+    fn chroma_is_shared_by_its_pixels() {
+        for sub in [Sub::S420, Sub::S422] {
+            let yuv = Yuv { sub, full: true, matrix: Matrix::Bt709 };
+            let (w, h) = (6, 4);
+            let [cw, ch] = yuv.chroma(w, h);
+            let mut data = vec![128u8; yuv.len(w, h)];
+            // Luma a ramp; one red-ish chroma sample at (1, 1).
+            for (i, y) in data[..w * h].iter_mut().enumerate() {
+                *y = (i * 10) as u8;
+            }
+            data[w * h + 2 * cw * ch - cw * ch + cw + 1] = 255;
+            let img = YuvImage { size: [w, h], yuv, data };
+            let k = yuv.coefficients();
+            let one = img.to_rgba(1);
+            assert_eq!(one, img.to_rgba(3));
+            for y in 0..h {
+                for x in 0..w {
+                    let red = x / 2 == 1 && if sub == Sub::S420 { y / 2 == 1 } else { y == 1 };
+                    let want = rgb(((y * w + x) * 10) as u8, 128, if red { 255 } else { 128 }, &k);
+                    assert_eq!(one.pixels[y * w + x].to_array()[..3], want, "{sub:?} {x},{y}");
+                }
+            }
+        }
+    }
+}
