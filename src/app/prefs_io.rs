@@ -23,6 +23,9 @@ impl MeridianApp {
             self.layouts_changed.extend(new.layouts.keys().chain(self.prefs.layouts.keys()).cloned());
         }
         let old = std::mem::replace(&mut self.prefs, new);
+        // The recently used list is as long as its count says, now (File › Recent, the Welcome screen).
+        let keep = self.prefs.recent_max.clamp(1, 9);
+        self.prefs.recent.truncate(keep);
         self.save_prefs();
         let p = &self.prefs;
         // R44: the logger follows the preferences at once. Each process-wide setting is told only of a change.
@@ -149,6 +152,18 @@ mod tests {
         assert!((t.icon_strength - 0.4).abs() < 1e-6);
         apply_theme(&ctx, &new, &old);
         assert_ne!(theme::get().envelope_volume, egui::Color32::from_rgb(1, 2, 3), "and back");
+    }
+
+    /// Preferences › General › "Recently used project list": a lower count shortens the list at once (File › Recent,
+    /// the Welcome screen), not only once another project is opened.
+    #[test]
+    fn a_lower_recent_count_shortens_the_list() {
+        let (mut app, ctx) = MeridianApp::headless();
+        app.prefs.recent = ["a", "b", "c", "d"].map(|s| format!(r"C:\p\{s}.mnle")).to_vec();
+        let mut new = app.prefs.clone();
+        new.recent_max = 2;
+        app.apply_prefs(&ctx, new);
+        assert_eq!(app.prefs.recent, [r"C:\p\a.mnle", r"C:\p\b.mnle"]);
     }
 
     /// Import Preferences: the plug-ins the file turns off (and its OFX folders) take effect at once, as the Plug-In
