@@ -208,6 +208,8 @@ struct Line {
     rec_out: f64,
     /// The whole hour of timecode `rec_in` is in (01:00:00:00 as seconds at this line's numbering).
     rec_hour: f64,
+    /// An hour of source timecode in seconds, as `src_in` counts (drop-frame or not).
+    src_hour: f64,
     /// `M2`: source frames per second (negative backwards).
     speed: Option<f64>,
     from_name: Option<String>,
@@ -302,6 +304,7 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
         let (video, audio) = channels(f[2]);
         let hour = times[2].split([':', ';']).next().and_then(|h| h.parse::<u32>().ok());
         let rec_hour = hour.and_then(|h| parse_tc(&format!("{h}:00:00:00"), cur_drop || times[2].contains(';'))).unwrap_or(0.0);
+        let src_hour = parse_tc("1:00:00:00", cur_drop || times[0].contains(';')).unwrap_or(3600.0);
         lines.push(Line {
             num,
             reel: f[1].to_string(),
@@ -312,6 +315,7 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
             rec_in: tcs[2],
             rec_out: tcs[3],
             rec_hour,
+            src_hour,
             speed: None,
             from_name: None,
             to_name: None,
@@ -376,7 +380,8 @@ pub fn read_cmx(text: &str, fps: f64, dir: Option<&Path>) -> anyhow::Result<(Cut
                 }
                 continue;
             }
-            let mut c = CutClip { path: path.clone(), name: display.clone(), start, end, src_in: to.src_in, src_tc: true, ..Default::default() };
+            let mut c =
+                CutClip { path: path.clone(), name: display.clone(), start, end, src_in: to.src_in, src_tc: Some(to.src_hour), ..Default::default() };
             if let Some(speed) = to.speed {
                 c.rate = (speed / fps).abs().max(0.001);
                 c.reverse = speed < 0.0;
@@ -582,7 +587,7 @@ mod tests {
             assert_eq!(v.clips[2].fade_out, 0.0, "fades are not in an EDL");
             // The source timecode of the t.wav event on A2 includes the file's 10:00:00:00.
             let a2 = &back.tracks[2];
-            assert!((a2.clips[0].src_in - 36001.0).abs() < half && a2.clips[0].src_tc, "{:?}", a2.clips[0]);
+            assert!((a2.clips[0].src_in - 36001.0).abs() < half && a2.clips[0].src_tc.is_some(), "{:?}", a2.clips[0]);
             // Through the probe the timecode comes off again.
             let p = cutlist::tests::sample();
             let mut probed = cutlist::tests::probed(&p);
@@ -605,6 +610,24 @@ mod tests {
         let v = &cut.tracks[0].clips[0];
         assert!(v.start.abs() < 1e-6, "{}", v.start);
         assert!(w[0].contains("01:00:00:00"), "{w:?}");
+    }
+
+    /// A file without a start timecode, named with source timecodes counted from 01:00:00:00: an hour of timecode comes
+    /// off, not 3600 s (it is 3603.6 s at 23.976 and 3599.996 s drop-frame), so the event starts where the EDL says.
+    #[test]
+    fn a_source_hour_comes_off_as_an_hour_of_timecode() {
+        let p = cutlist::tests::sample();
+        let line = |tc: &str| format!("001  AX  V  C  {tc} 01:00:00:00 01:00:05:00\n* FROM CLIP NAME: a.mp4\n* SOURCE FILE: C:\\m\\a.mp4\n");
+        for (text, fps, want) in [
+            (format!("FCM: NON-DROP FRAME\n{}", line("01:00:10:00 01:00:15:00")), 23.976, 240.0 / exact_fps(23.976)),
+            (format!("FCM: DROP FRAME\n{}", line("01:00:10;00 01:00:15;00")), 29.97, 300.0 / exact_fps(29.97)),
+            (format!("FCM: NON-DROP FRAME\n{}", line("00:00:10:00 00:00:15:00")), 25.0, 10.0),
+        ] {
+            let (cut, _) = read_cmx(&text, fps, None).unwrap();
+            let (q, w) = to_project(&cut, &cutlist::tests::probed(&p));
+            let c = &q.timeline.video_tracks[0].clips[0];
+            assert!((c.in_point - want).abs() < 1e-6, "{fps}: in point {} instead of {want} ({w:?})", c.in_point);
+        }
     }
 
     #[test]

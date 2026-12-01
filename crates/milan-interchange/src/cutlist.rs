@@ -52,8 +52,10 @@ pub struct CutClip {
     pub start: f64,
     pub end: f64,
     pub src_in: f64,
-    /// `src_in` is a source timecode (an EDL's): the file's start timecode is taken off once the probe knows it.
-    pub src_tc: bool,
+    /// `src_in` is a source timecode (an EDL's), counted with this many seconds to an hour of timecode (3600, 3603.6 at
+    /// 23.976, 3599.996 drop-frame): the file's start timecode is taken off once the probe knows it, and for a file
+    /// without one, whole hours of timecode past its end.
+    pub src_tc: Option<f64>,
     /// Source seconds per timeline second; `reverse` plays the span backwards.
     pub rate: f64,
     pub reverse: bool,
@@ -78,7 +80,7 @@ impl Default for CutClip {
             start: 0.0,
             end: 0.0,
             src_in: 0.0,
-            src_tc: false,
+            src_tc: None,
             rate: 1.0,
             reverse: false,
             transition: None,
@@ -202,7 +204,7 @@ pub fn from_project(p: &Project, format: &str) -> (Cut, Vec<String>) {
                     start: c.position,
                     end: c.position + c.duration,
                     src_in: c.in_point + m.subclip.as_ref().map_or(0.0, |s| s.start),
-                    src_tc: false,
+                    src_tc: None,
                     rate: c.rate,
                     reverse: c.reverse,
                     fade_in: c.fade_in,
@@ -336,12 +338,12 @@ pub fn to_project(cut: &Cut, probed: &HashMap<String, Result<MediaItem, String>>
             c.rate = if e.rate > 0.0 { e.rate } else { 1.0 };
             c.reverse = e.reverse;
             c.in_point = e.src_in;
-            if e.src_tc {
+            if let Some(hour) = e.src_tc {
                 // A source timecode: the file's own start timecode comes off; files without one usually count from
-                // 00:00:00:00 or 01:00:00:00 in an EDL, so whole hours past the file's end come off too.
+                // 00:00:00:00 or 01:00:00:00 in an EDL, so whole hours of timecode past the file's end come off too.
                 c.in_point -= m.timecode.unwrap_or(0.0);
-                if m.timecode.is_none() && m.duration > 0.0 && c.in_point >= m.duration {
-                    c.in_point -= (c.in_point / 3600.0).floor() * 3600.0;
+                if m.timecode.is_none() && m.duration > 0.0 && c.in_point >= m.duration && hour > 0.0 {
+                    c.in_point -= (c.in_point / hour + 1e-9).floor() * hour;
                 }
             }
             c.in_point = c.in_point.max(0.0);

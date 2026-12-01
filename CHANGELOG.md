@@ -85,6 +85,9 @@ the minor number for feature releases, the patch number for fixes.
 - 5.1 / 7.1 projects: playback (and shuttle, and a surround nested timeline) applies unequal left and right master
   faders to the master bus's channels before the stereo fold-down, as the render does, so what is heard matches the
   render (they were applied after the fold-down, putting the centre and surrounds on the wrong fader).
+- EDL import: a source timecode counted from 01:00:00:00 on a file without its own start timecode loses an hour of
+  timecode, not 3600 s, so events of a 23.976 EDL no longer start 3.6 s late in their source (and drop-frame ones a
+  tenth of a frame off).
 
 ## 0.14.0
 
