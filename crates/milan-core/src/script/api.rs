@@ -106,7 +106,7 @@ fn tracks_of(tracks: &[crate::project::Track]) -> Array {
 }
 
 fn has_video(m: &MediaItem) -> bool {
-    matches!(m.media_type, MediaType::Video | MediaType::Image) && m.width.is_some_and(|w| w > 0) || m.generator.is_some()
+    matches!(m.media_type, MediaType::Video | MediaType::Image) || m.generator.is_some()
 }
 
 fn has_audio(m: &MediaItem) -> bool {
