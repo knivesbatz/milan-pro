@@ -3888,6 +3888,7 @@ impl MeridianApp {
             }
             "take-chooser" => self.take_chooser = self.sel.clips.last().and_then(|id| dialogs::TakeChooser::open(&self.project, id, false)),
             "pan-crop" => self.exec(ctx, EventPanCrop),
+            "motion-tracking" => self.exec(ctx, MotionTracking),
             "fx" => self.exec(ctx, VideoEventFx),
             "fx-output" => self.exec(ctx, VideoOutputFx),
             "track-motion" => {

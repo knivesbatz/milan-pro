@@ -14,7 +14,7 @@ use crate::project::{Project, TrackPoint, TrackShape};
 use super::{dialogs, theme, widgets};
 
 pub const ID: &str = "motion_tracking";
-const SIZE: Vec2 = vec2(500.0, 236.0);
+const SIZE: Vec2 = vec2(500.0, 152.0);
 
 /// What a button asks for: a run (direction, frames) or an edit.
 enum Ask {
