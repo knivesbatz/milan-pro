@@ -2685,10 +2685,9 @@ pub fn create_subclip(project: &mut Project, media_id: &str, start: f64, len: f6
     if !ok || len < 1.0 / 1000.0 {
         return None;
     }
-    let n = project.media_pool.iter().filter(|s| s.subclip.is_some() && s.path == m.path).count() + 1;
     let sub = MediaItem {
         id: uuid::Uuid::new_v4().to_string(),
-        name: format!("{} Subclip {n}", m.name),
+        name: subclip_name(project, media_id)?,
         duration: len,
         subclip: Some(Subclip { parent: m.subclip.as_ref().map_or(m.id.clone(), |s| s.parent.clone()), start: m.file_time(start) }),
         rel_path: None,
@@ -2698,6 +2697,14 @@ pub fn create_subclip(project: &mut Project, media_id: &str, start: f64, len: f6
     project.media_pool.push(sub);
     project.mark_modified();
     Some(id)
+}
+
+/// The name a new subclip of media `media_id` gets unless one is typed (VEGAS's Create Subclip dialog opens with it):
+/// "<media> Subclip n", n counting the subclips of its file.
+pub fn subclip_name(project: &Project, media_id: &str) -> Option<String> {
+    let m = project.media_pool.iter().find(|m| m.id == media_id)?;
+    let n = project.media_pool.iter().filter(|s| s.subclip.is_some() && s.path == m.path).count() + 1;
+    Some(format!("{} Subclip {n}", m.name))
 }
 
 /// The event menu's Create Subclip: a subclip of the source span event `id` plays, which the event then uses (it
@@ -3075,6 +3082,17 @@ pub fn shift_pitch(project: &mut Project, ids: &[String], cents: f32) -> bool {
 
 /// The largest pitch change, in cents.
 pub const PITCH_MAX: f32 = 2400.0;
+
+/// Reset Pitch (VEGAS's Ctrl+Shift+=): the unlocked audio events `ids` play at their own pitch again. False when none
+/// had a pitch change.
+pub fn reset_pitch(project: &mut Project, ids: &[String]) -> bool {
+    let mut done = false;
+    for c in project.timeline.audio_tracks.iter_mut().filter(|t| !t.locked).flat_map(|t| &mut t.clips).filter(|c| !c.locked && ids.contains(&c.id)) {
+        done |= c.pitch_cents != 0.0;
+        c.pitch_cents = 0.0;
+    }
+    changed(project, done)
+}
 
 /// Freeze Frame at Cursor: a Velocity envelope (added at 100% if there is none) that steps to a 0% Hold point at the
 /// cursor (`t`, timeline time): the speed up to the cursor is kept (a point there holds its value), and the frame at
@@ -5070,6 +5088,11 @@ mod tests {
         }
         assert_eq!(pitch(&p).0, 2400.0);
         assert!(!shift_pitch(&mut p, &ids, 1.0), "at the limit nothing changes");
+        // Reset Pitch (Ctrl+Shift+=) puts it back; a second reset changes nothing, a locked event keeps its pitch.
+        assert!(reset_pitch(&mut p, &ids) && pitch(&p) == (0.0, 0.0) && !reset_pitch(&mut p, &ids));
+        shift_pitch(&mut p, &ids, 300.0);
+        p.timeline.audio_tracks[0].clips[0].locked = true;
+        assert!(!reset_pitch(&mut p, &ids) && pitch(&p).0 == 300.0);
     }
 
     #[test]

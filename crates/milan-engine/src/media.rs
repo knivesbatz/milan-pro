@@ -77,6 +77,13 @@ pub fn probe_media_with(path: &Path, opts: ImportOpts) -> anyhow::Result<MediaIt
         anyhow::bail!("unreadable media: {}", err.lines().next().unwrap_or("unknown error").trim());
     }
     parse_ffprobe(&String::from_utf8_lossy(&output.stdout), &mut item);
+    // A WAV file's cue points and regions are media markers and regions, as in VEGAS. FFmpeg's WAV demuxer gives each
+    // cue point as a chapter, a region's too, but without its length (the `ltxt` note): read the file's own.
+    if matches!(ext.as_str(), "wav" | "bwf") {
+        if let Some((marks, regions)) = crate::bwf::cues(path) {
+            (item.markers, item.regions) = (marks, regions);
+        }
+    }
 
     if let Some(s) = seq {
         item.media_type = MediaType::Video;
@@ -1094,6 +1101,25 @@ title=Chorus
         std::fs::remove_file(&meta).unwrap();
         std::fs::remove_dir(&dir).unwrap();
         assert_eq!(m.markers, [(0.0, "Verse".to_string()), (1.25, "Chorus".to_string())]);
+    }
+
+    /// Needs ffprobe. A WAV file's cue points import as media markers and its cue regions as media regions (FFmpeg
+    /// gives every cue point as a chapter, a region as a plain marker); the project file keeps the regions.
+    #[test]
+    #[ignore]
+    fn wav_cue_points_import_as_media_markers_and_regions() {
+        let dir = std::env::temp_dir().join(format!("milan-cues-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cued.wav");
+        std::fs::write(&path, crate::bwf::tests::cue_wav(true)).unwrap();
+        let m = super::probe_media(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!((m.media_type, m.duration), (MediaType::Audio, 1.0));
+        assert_eq!(m.markers, [(0.25, "Verse".to_string()), (0.75, String::new())]);
+        assert_eq!(m.regions, [(0.5, 0.75, "Chorus".to_string())]);
+        let back: MediaItem = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back.regions, m.regions);
     }
 
     /// R3b: Stream ▸ offers each audio and picture stream; cover art is not one.

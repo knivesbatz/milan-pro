@@ -186,6 +186,7 @@ pub fn reread(old: &mut MediaItem, fresh: MediaItem) -> bool {
     (old.audio_streams, old.video_streams, old.channels, old.markers, old.timecode, old.created) =
         (fresh.audio_streams, fresh.video_streams, fresh.channels, fresh.markers, fresh.timecode, fresh.created);
     (old.camera, old.reel, old.unsupported, old.file_size, old.planes) = (fresh.camera, fresh.reel, fresh.unsupported, fresh.file_size, fresh.planes);
+    old.regions = fresh.regions;
     let changed = serde_json::to_value(&*old).ok() != before;
     if changed {
         (old.loudness, old.scenes, old.tempo) = (Vec::new(), None, None);

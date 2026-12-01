@@ -1438,9 +1438,15 @@ pub struct MediaItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<f64>,
     /// R18a: the file's own markers (chapters, read with ffprobe `-show_chapters`) in seconds from the file's start, as
-    /// View › Event Media Markers shows them; empty for media imported before R18a.
+    /// View › Event Media Markers shows them; empty for media imported before R18a. A WAV file's are its cue
+    /// points without a length (`engine::bwf::cues`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<(f64, String)>,
+    /// A WAV file's media regions: cue points with a length (`LIST adtl` `ltxt`, as Sound Forge and VEGAS write
+    /// them), as (start, end, name) in seconds from the file's start; drawn with the media markers. Empty for other
+    /// files and for media imported before them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<(f64, f64, String)>,
     /// R38: a numbered still image sequence opened as one clip (VEGAS's "Open still image sequence"): `path` is its
     /// first file, and the frames are read with ffmpeg's image2 demuxer at `Sequence::fps`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
