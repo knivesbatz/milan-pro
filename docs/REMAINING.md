@@ -225,7 +225,7 @@ In short:
 | 6.2 | Low-latency playback | DONE | Play start ≤ 250 ms target (`FEATURE_PLAN.md` 1.9) |
 | 6.3 | Accurate frame timing | DONE | Frames are popped against the audio clock (`FEATURE_PLAN.md` 1.5.4) |
 | 6.4 | Audio/video synchronization | DONE | Locked to the audio clock; (R9) the playhead is what is heard: the clock less the output latency the device reports, carried on between callbacks (`audio::Stamp`, test `the_playhead_follows_what_is_heard`). The manual click-track check (under 5 ms) is the user's. |
-| 6.5 | GPU-accelerated compositing | DONE | (R21a-c) See 3.4. `docs/PERFORMANCE.md`: four full 1080p layers compose in 4.7 ms on the GPU (22 ms on the CPU), four picture-in-pictures in 1.2 ms (13 ms), four 4K layers in 30 ms (103 ms), uploads of the decoded pictures included. |
+| 6.5 | GPU-accelerated compositing | DONE | (R21a-c) See 3.4. `docs/PERFORMANCE.md`: four full 1080p layers compose in 2.5 ms on the GPU (26 ms on the CPU), four picture-in-pictures in 1.7 ms (19 ms), four 4K layers in 9 ms (107 ms), uploads of the decoded pictures included (GPU upload: a picture at its own size goes up as its planes and is drawn from them). |
 | 6.6 | Hardware decoding when available | DONE | (R22) The probe measures each hwaccel against the software decoder; Automatic uses the faster one for heavy sources, a chosen one for every codec it passed. |
 | 6.7 | Efficient frame caching | DONE | `engine/cache.rs` (SourceCache 192 MB, CompositeCache 256 MB) |
 | 6.8 | Asynchronous media decoding | DONE | Decoder child processes and reader threads |
