@@ -18,7 +18,7 @@ use crate::project::{
 };
 
 /// A picture source as the decoders need it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct MediaRef {
     pub id: Arc<str>,
     pub path: PathBuf,
@@ -58,6 +58,34 @@ pub struct MediaRef {
     /// converts to the RGBA the decoder would give exactly: 8-bit 4:2:0 or 4:2:2, even-sized, opaque, no view transform,
     /// a known matrix, in an 8-bit project. None: always RGBA.
     pub planes: Option<crate::yuv::Yuv>,
+}
+
+/// Every field but `planes` (how its pictures travel to the GPU, not what they are), as `derive(Debug)` writes them:
+/// a frame plan's Debug text is what a prerendered section's hash is made of (`range_hash`).
+impl std::fmt::Debug for MediaRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaRef")
+            .field("id", &self.id)
+            .field("path", &self.path)
+            .field("w", &self.w)
+            .field("h", &self.h)
+            .field("duration", &self.duration)
+            .field("fps", &self.fps)
+            .field("still", &self.still)
+            .field("has_alpha", &self.has_alpha)
+            .field("matrix", &self.matrix)
+            .field("codec", &self.codec)
+            .field("deint", &self.deint)
+            .field("proxy", &self.proxy)
+            .field("grid", &self.grid)
+            .field("offset", &self.offset)
+            .field("stream", &self.stream)
+            .field("flow", &self.flow)
+            .field("pre", &self.pre)
+            .field("input", &self.input)
+            .field("wide", &self.wide)
+            .finish()
+    }
 }
 
 impl MediaRef {
