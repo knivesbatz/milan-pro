@@ -422,6 +422,13 @@ pub mod input {
             self.frame(vec![button(true)], &mut ui);
             self.frame(vec![button(false)], &mut ui);
         }
+
+        /// Text typed into the focused widget, one frame per character.
+        pub fn type_text(&mut self, text: &str, mut ui: impl FnMut(&Context)) {
+            for c in text.chars() {
+                self.frame(vec![Event::Text(c.to_string())], &mut ui);
+            }
+        }
     }
 }
 

@@ -70,7 +70,13 @@ impl PrefsDialog {
             d.layouts.clone_from(&current.layouts);
         }
         let rows = ROWS;
-        let changed = *d != *current;
+        // The paths as they will be used (typed spaces trimmed).
+        let tidied = |d: &Prefs| {
+            let mut p = d.clone();
+            tidy(&mut p);
+            p
+        };
+        let changed = tidied(d) != *current;
         let (tab, track, inputs, outputs) = (&mut self.tab, &mut self.track, &mut self.inputs, &mut self.outputs);
         let monitors = &mut self.monitors;
         let kinds = (&mut self.env_kind, &mut self.snap_kind);
@@ -99,11 +105,32 @@ impl PrefsDialog {
             ui.add_space(8.0);
             super::button_row(ui, &[("OK", true), ("Cancel", true), ("Apply", changed)])
         });
-        let out = matches!(hit, Some(0 | 2)).then(|| d.clone());
+        let out = matches!(hit, Some(0 | 2)).then(|| tidied(d));
         if matches!(hit, Some(0 | 1)) || close {
             self.draft = None;
         }
         out
+    }
+}
+
+/// A folder or file path box: `value`, or `default` (shown when unset); what is typed is stored as it is typed, spaces
+/// and an emptied box included, and `tidy` trims it when the preferences are applied.
+fn folder_field(ui: &mut Ui, value: &mut Option<std::path::PathBuf>, default: Option<std::path::PathBuf>, width: f32) -> Response {
+    let mut path = value.clone().or(default).map_or(String::new(), |p| p.display().to_string());
+    let r = widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(width));
+    if r.changed() {
+        *value = Some(path.into());
+    }
+    r
+}
+
+/// The paths of `p` as they are used: trimmed, an empty one unset (its default), the system's temp folder unset.
+fn tidy(p: &mut Prefs) {
+    for v in [&mut p.temp_folder, &mut p.overlay_library, &mut p.audio_editor, &mut p.prerender_folder] {
+        *v = v.as_ref().map(|x| x.to_string_lossy().trim().to_string()).filter(|s| !s.is_empty()).map(Into::into);
+    }
+    if p.temp_folder.as_ref() == Some(&crate::settings::system_temp()) {
+        p.temp_folder = None;
     }
 }
 
@@ -147,15 +174,15 @@ fn general(ui: &mut Ui, d: &mut Prefs) {
     });
     // R49: where Milan Pro and FFmpeg write temporary files (renders' audio, intermediate files); from the next start.
     ui.label("Temporary files folder:");
-    let shown = d.temp_folder.clone().unwrap_or_else(crate::settings::system_temp);
+    let shown = d
+        .temp_folder
+        .as_ref()
+        .map(|p| p.to_string_lossy().trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map_or_else(crate::settings::system_temp, Into::into);
     ui.horizontal(|ui| {
-        let mut path = shown.display().to_string();
-        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(300.0))
-            .on_hover_text("Takes effect the next time Milan Pro starts")
-            .changed()
-        {
-            d.temp_folder = (!path.trim().is_empty()).then(|| path.trim().into()).filter(|p| *p != crate::settings::system_temp());
-        }
+        folder_field(ui, &mut d.temp_folder, Some(crate::settings::system_temp()), 300.0)
+            .on_hover_text("Takes effect the next time Milan Pro starts");
         if widgets::push_button(ui, "Browse...").clicked() {
             if let Some(p) = rfd::FileDialog::new().set_title("Temporary files folder").pick_folder() {
                 d.temp_folder = Some(p);
@@ -169,10 +196,7 @@ fn general(ui: &mut Ui, d: &mut Prefs) {
     // Milan Pro's own: where the Overlays window keeps the packs it imports.
     ui.label("Overlay pack library folder:");
     ui.horizontal(|ui| {
-        let mut path = d.overlay_library.clone().unwrap_or_else(crate::overlays::default_library).display().to_string();
-        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(300.0)).changed() {
-            d.overlay_library = (!path.trim().is_empty()).then(|| path.trim().into());
-        }
+        folder_field(ui, &mut d.overlay_library, Some(crate::overlays::default_library()), 300.0);
         if widgets::push_button(ui, "Browse...").clicked() {
             if let Some(p) = rfd::FileDialog::new().set_title("Overlay pack library folder").pick_folder() {
                 d.overlay_library = Some(p);
@@ -263,10 +287,7 @@ fn audio(ui: &mut Ui, d: &mut Prefs) {
     ui.add_space(8.0);
     ui.label("Preferred audio editor:");
     ui.horizontal(|ui| {
-        let mut path = d.audio_editor.as_ref().map_or(String::new(), |p| p.display().to_string());
-        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(320.0)).changed() {
-            d.audio_editor = (!path.trim().is_empty()).then(|| path.trim().into());
-        }
+        folder_field(ui, &mut d.audio_editor, None, 320.0);
         if widgets::push_button(ui, "Browse...").clicked() {
             if let Some(p) = rfd::FileDialog::new().add_filter("Programs", &["exe"]).pick_file() {
                 d.audio_editor = Some(p);
@@ -409,13 +430,8 @@ fn video(ui: &mut Ui, d: &mut Prefs) {
     });
     ui.label("Prerendered files folder:");
     ui.horizontal(|ui| {
-        let mut path = d.prerender_folder.clone().unwrap_or_else(crate::engine::prerender::default_folder).display().to_string();
-        if widgets::edit(ui, TextEdit::singleline(&mut path).desired_width(300.0))
-            .on_hover_text("Selectively Prerender Video writes each project's files to a folder of its own in here")
-            .changed()
-        {
-            d.prerender_folder = (!path.trim().is_empty()).then(|| path.trim().into());
-        }
+        folder_field(ui, &mut d.prerender_folder, Some(crate::engine::prerender::default_folder()), 300.0)
+            .on_hover_text("Selectively Prerender Video writes each project's files to a folder of its own in here");
         if widgets::push_button(ui, "Browse...").clicked() {
             if let Some(p) = rfd::FileDialog::new().set_title("Prerendered files folder").pick_folder() {
                 d.prerender_folder = Some(p);
@@ -764,5 +780,27 @@ mod tests {
         let ctx = Context::default();
         let _ = ctx.run(RawInput::default(), |ctx| assert!(dlg.show(ctx, &current, None).is_none()));
         assert_eq!(dlg.draft.as_ref(), Some(&current));
+    }
+
+    /// A folder box keeps the spaces typed in it ("My Folder" typed a key at a time was "MyFolder": each keystroke
+    /// stored the path trimmed, which the next frame showed); the path is trimmed when the preferences are applied.
+    #[test]
+    fn a_folder_box_keeps_the_spaces_typed_in_it() {
+        let (mut value, rect) = (None::<std::path::PathBuf>, std::cell::Cell::new(Rect::NOTHING));
+        let mut d = crate::ui::input::Driver::new();
+        let mut draw = |ctx: &Context| {
+            CentralPanel::default().show(ctx, |ui| rect.set(folder_field(ui, &mut value, None, 300.0).rect));
+        };
+        d.frame(Vec::new(), &mut draw);
+        d.click(rect.get().center(), &mut draw);
+        d.type_text(r" D:\My Folder ", &mut draw);
+        drop(draw);
+        assert_eq!(value.as_deref(), Some(std::path::Path::new(r" D:\My Folder ")));
+        let mut p = Prefs { temp_folder: value, overlay_library: Some("  ".into()), ..Prefs::default() };
+        tidy(&mut p);
+        assert_eq!((p.temp_folder.as_deref(), p.overlay_library.as_deref()), (Some(std::path::Path::new(r"D:\My Folder")), None));
+        p.temp_folder = Some(format!("{} ", crate::settings::system_temp().display()).into());
+        tidy(&mut p);
+        assert_eq!(p.temp_folder, None, "the system's temp folder is the default");
     }
 }

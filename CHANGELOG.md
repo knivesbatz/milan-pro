@@ -95,6 +95,9 @@ the minor number for feature releases, the patch number for fixes.
   copy's duration and codec in the archived project, not the source's.
 - Surround Panner: a click on a speaker switches it on or off and a double-click on the pan point returns it to the
   front centre; both went to the room under them, which moved the pan point to the click.
+- Preferences: the folder and program boxes (temporary files, overlay library, prerendered files, audio editor) keep
+  spaces as they are typed ("My Folder" came out "MyFolder") and can be emptied to type a new path; the path is trimmed
+  when the preferences are applied.
 
 ## 0.14.0
 
