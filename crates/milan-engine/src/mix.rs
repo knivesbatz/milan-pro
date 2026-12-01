@@ -443,16 +443,15 @@ pub(crate) fn mix_nested(n: &NestedMix, t0: f64, len: f64, stop: &Arc<AtomicBool
     let mut err = String::new();
     while f < f1 && !stop.load(Relaxed) {
         // Whole blocks from `t0`, so the same start always mixes the same blocks. R10a: a surround child is folded
-        // down to stereo, as its own stereo render would be.
+        // down to stereo after its master faders, as its own stereo render would be.
         let k = (f1 - f).min((BLOCK * 12) as i64) as usize;
         let mut pcm = vec![0.0f32; k * 2];
         for (i, b) in pcm.chunks_mut(BLOCK * 2).enumerate() {
-            block_stereo(&mut m, plan, f + (i * BLOCK) as i64, b);
+            block_stereo(&mut m, plan, f + (i * BLOCK) as i64, b, Some(n.gain));
         }
         if let Some(e) = m.error.take().filter(|_| err.is_empty()) {
             err = e;
         }
-        pcm.iter_mut().enumerate().for_each(|(i, v)| *v *= n.gain[i % 2]);
         if !each(pcm) {
             break;
         }
@@ -674,6 +673,8 @@ pub struct Mixer {
     fxbuf: Vec<f32>,
     stems: Vec<Vec<f32>>,
     pub(crate) fold: Vec<f32>,
+    /// R10a: the master faders as `master_fader` last applied them (a move glides across the next block).
+    master_last: Option<[f32; 2]>,
 }
 
 /// R34a: plug-in delay compensation for one plan. Every path from an event to the master is delayed so that all of
@@ -956,17 +957,25 @@ fn run_pair(chain: &mut Chain, fx: &[crate::project::Fx], pair: usize, t: f64, b
     }
 }
 
-/// R10a: a block of `plan` at `f0` folded down to stereo in `out` (mixed straight into it in a stereo project).
-pub fn block_stereo(m: &mut Mixer, plan: &AudioPlan, f0: i64, out: &mut [f32]) {
+/// R10a: a block of `plan` at `f0` folded down to stereo in `out` (mixed straight into it in a stereo project), the
+/// master faders `gain` (when given) on the master bus's channels before the fold-down (`Mixer::master_fader`).
+pub fn block_stereo(m: &mut Mixer, plan: &AudioPlan, f0: i64, out: &mut [f32], gain: Option<[f32; 2]>) {
     let ch = plan.layout.channels();
     if ch == 2 {
-        return m.block(plan, f0, out);
+        m.block(plan, f0, out);
+        if let Some(g) = gain {
+            m.master_fader(g, out, 2);
+        }
+        return;
     }
     let n = out.len() / 2;
     let mut wide = std::mem::take(&mut m.fold);
     wide.clear();
     wide.resize(n * ch, 0.0);
     m.block(plan, f0, &mut wide);
+    if let Some(g) = gain {
+        m.master_fader(g, &mut wide, ch);
+    }
     for (o, f) in out.chunks_exact_mut(2).zip(wide.chunks_exact(ch)) {
         o.copy_from_slice(&surround::downmix_frame(f));
     }
@@ -1018,6 +1027,22 @@ impl Mixer {
             fxbuf: Vec::new(),
             stems: Vec::new(),
             fold: Vec::new(),
+            master_last: None,
+        }
+    }
+
+    /// R10a: the master faders `gain` on the `ch`-channel master bus `buf` (`surround::master_gains`), gliding across the
+    /// block from where they were in the last one, so a move never steps. In a surround project they act here, before
+    /// the fold-down for a stereo device (the render does the same), not on the folded stereo.
+    pub fn master_fader(&mut self, gain: [f32; 2], buf: &mut [f32], ch: usize) {
+        let from = surround::master_gains(self.master_last.replace(gain).unwrap_or(gain), ch);
+        let to = surround::master_gains(gain, ch);
+        let n = (buf.len() / ch.max(1)).max(1) as f32;
+        for (i, f) in buf.chunks_exact_mut(ch.max(1)).enumerate() {
+            let s = i as f32 / n;
+            for (c, x) in f.iter_mut().enumerate() {
+                *x *= from[c] + (to[c] - from[c]) * s;
+            }
         }
     }
 
@@ -1050,28 +1075,19 @@ impl Mixer {
         }
     }
 
-    /// R10a: playback in a surround project: meter the master's channels (after the master fader, as the device tap
-    /// does for stereo) and hand them to the Loudness Meters' ring.
+    /// R10a: playback in a surround project: meter the master's channels (`buf`, after the master faders, as the device
+    /// tap does for stereo) and hand them to the Loudness Meters' ring.
     pub fn tap_master(&mut self, plan: &AudioPlan, buf: &[f32], ch: usize) {
-        let g = plan.master.as_ref().map_or([1.0; 2], |m| [m.gain(0), m.gain(1)]);
         let n = buf.len() / ch.max(1);
-        let gains: [f32; MAX] = std::array::from_fn(|c| match c {
-            surround::FL | surround::BL | surround::SL => g[0],
-            surround::FR | surround::BR | surround::SR => g[1],
-            _ => (g[0] + g[1]) * 0.5,
-        });
         let mut lv = Level::default();
-        self.fold.clear();
         for f in buf.chunks_exact(ch) {
             for (c, x) in f.iter().enumerate() {
-                let v = x * gains[c];
-                lv.add_ch(c, v);
-                self.fold.push(v);
+                lv.add_ch(c, *x);
             }
         }
         self.meter(plan, MASTER_METER, n, lv, ch);
         if let Some(ring) = &plan.loud {
-            ring.push_frames(&self.fold, ch);
+            ring.push_frames(buf, ch);
         }
     }
 
@@ -1774,24 +1790,7 @@ pub fn run(
     while !quit.load(Relaxed) {
         let plan = slot.lock().unwrap().clone();
         let (f0, n) = next_block(f, lp);
-        // R10a: mixed at the layout's width, metered, then folded down for the device.
-        let ch = plan.layout.channels();
-        let mut buf = vec![0.0; n * ch];
-        mixer.block(&plan, f0, &mut buf);
-        if let Some(m) = &plan.metronome {
-            m.add_to(f0, &mut buf, ch);
-        }
-        if ch > 2 {
-            if std::mem::take(&mut reset) {
-                if let Some(ring) = &plan.loud {
-                    ring.push_frames(&vec![f32::NAN; ch], ch); // a new session: the loudness meters start again
-                }
-            }
-            mixer.tap_master(&plan, &buf, ch);
-            let mut st = Vec::with_capacity(n * 2);
-            surround::downmix(&buf, ch, &mut st);
-            buf = st;
-        }
+        let buf = device_block(&mut mixer, &plan, f0, n, &mut reset);
         // Later decoders that are not ready play silence instead of holding the device queue.
         mixer.wait = false;
         f = f0 + n as i64;
@@ -1811,6 +1810,33 @@ pub fn run(
     }
 }
 
+/// Playback's block of `n` frames from `f0` for the device (stereo): R10a: mixed at the layout's width, the metronome
+/// added; a surround master then gets its faders (the device leaves them to this), is metered (`reset`: the session's
+/// first block restarts the loudness meters) and folded down.
+pub(crate) fn device_block(mixer: &mut Mixer, plan: &AudioPlan, f0: i64, n: usize, reset: &mut bool) -> Vec<f32> {
+    let ch = plan.layout.channels();
+    let mut buf = vec![0.0; n * ch];
+    mixer.block(plan, f0, &mut buf);
+    if let Some(m) = &plan.metronome {
+        m.add_to(f0, &mut buf, ch);
+    }
+    if ch > 2 {
+        if let Some(m) = &plan.master {
+            mixer.master_fader([m.gain(0), m.gain(1)], &mut buf, ch);
+        }
+        if std::mem::take(reset) {
+            if let Some(ring) = &plan.loud {
+                ring.push_frames(&vec![f32::NAN; ch], ch); // a new session: the loudness meters start again
+            }
+        }
+        mixer.tap_master(plan, &buf, ch);
+        let mut st = Vec::with_capacity(n * 2);
+        surround::downmix(&buf, ch, &mut st);
+        buf = st;
+    }
+    buf
+}
+
 /// R4b: J / L shuttle and the Rate slider. The timeline is mixed at 1x and played at `rate` (read again each block;
 /// below 0 backwards), varispeed, so the pitch follows the speed as a tape's does (VEGAS's shuttle). Backwards, the
 /// timeline is mixed a chunk at a time before what was heard, each chunk's decoders opened afresh. Playback only: no
@@ -1825,6 +1851,8 @@ fn shuttle(
     mut on_error: impl FnMut(String),
 ) {
     let mut rs = Resampler::new(slot.lock().unwrap().taps);
+    // R10a: a surround master gets its faders before the fold-down, as in normal playback (the device leaves them).
+    let fader = |p: &AudioPlan| p.master.as_ref().filter(|_| p.layout.surround()).map(|m| [m.gain(0), m.gain(1)]);
     // Mixed timeline frames lo .. lo + held.len() / 2.
     let (mut lo, mut held) = (from, Vec::<f32>::new());
     let mut t = from as f64;
@@ -1844,7 +1872,7 @@ fn shuttle(
         while lo + ((held.len() / 2) as i64) < need_hi {
             let (f, at) = (lo + (held.len() / 2) as i64, held.len());
             held.resize(at + BLOCK * 2, 0.0);
-            block_stereo(&mut mixer, &plan, f, &mut held[at..]);
+            block_stereo(&mut mixer, &plan, f, &mut held[at..], fader(&plan));
             mixer.wait = false;
         }
         if r > 0.0 {
@@ -1859,7 +1887,7 @@ fn shuttle(
             let mut c = vec![0.0; chunk * 2];
             mixer.wait = true;
             for (i, b) in c.chunks_mut(BLOCK * 2).enumerate() {
-                block_stereo(&mut mixer, &plan, f + (i * BLOCK) as i64, b);
+                block_stereo(&mut mixer, &plan, f + (i * BLOCK) as i64, b, fader(&plan));
             }
             held.splice(0..0, c);
             lo = f;

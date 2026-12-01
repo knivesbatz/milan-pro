@@ -45,6 +45,19 @@ pub fn downmix_frame(f: &[f32]) -> [f32; 2] {
     }
 }
 
+/// The master faders' gain on each channel of the master bus: the left fader on the left channels (front, back and
+/// side), the right on the right ones, the centre and LFE at their mean. VEGAS's master faders act on the master bus's
+/// channels, so in a 5.1 / 7.1 project they come before any fold-down: playback (the mixer, `mix::device_block`) and
+/// the render apply them the same way.
+pub fn master_gains(gain: [f32; 2], ch: usize) -> [f32; MAX] {
+    std::array::from_fn(|c| match c {
+        _ if ch <= 2 => gain[c.min(1)],
+        FL | BL | SL => gain[0],
+        FR | BR | SR => gain[1],
+        _ => (gain[0] + gain[1]) * 0.5,
+    })
+}
+
 /// Interleaved `ch`-channel `buf` as interleaved stereo in `out` (replaced).
 pub fn downmix(buf: &[f32], ch: usize, out: &mut Vec<f32>) {
     out.clear();

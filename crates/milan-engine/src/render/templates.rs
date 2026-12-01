@@ -1474,6 +1474,19 @@ pub struct Ctl {
 }
 
 impl Ctl {
+    /// Tests: a render's controls with nothing behind them.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        Ctl {
+            state: Mutex::default(),
+            child: Mutex::default(),
+            cancel: Arc::default(),
+            temp: Mutex::default(),
+            log: Mutex::default(),
+            ctx: crate::Repaint::default(),
+        }
+    }
+
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Relaxed)
     }

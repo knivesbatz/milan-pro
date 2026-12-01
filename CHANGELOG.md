@@ -82,6 +82,9 @@ the minor number for feature releases, the patch number for fixes.
 - Plug-in delay compensation: with a latent VST3 or CLAP effect in the project, track and bus envelopes, FX automation
   and event fades and envelopes line up with the compensated sound sample-exactly (they came early by the plug-in's
   latency), and an event delayed to meet a latent one plays its last samples.
+- 5.1 / 7.1 projects: playback (and shuttle, and a surround nested timeline) applies unequal left and right master
+  faders to the master bus's channels before the stereo fold-down, as the render does, so what is heard matches the
+  render (they were applied after the fold-down, putting the centre and surrounds on the wrong fader).
 
 ## 0.14.0
 

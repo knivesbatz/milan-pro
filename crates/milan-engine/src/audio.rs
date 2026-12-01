@@ -638,6 +638,8 @@ impl Out {
             self.shared.fill_us.store((self.ring.len() as u64 * 1_000_000 / self.rate as u64) as u32, Relaxed);
         }
         let c0 = self.feed.as_ref().map(|f| f.clock.load(Relaxed));
+        // R10a: a surround session's faders were applied by the mix thread, on the master's channels before the fold.
+        let fader = !self.feed.as_ref().is_some_and(|f| f.surround);
         let mut under = false;
         let mut done = 0;
         while done < n {
@@ -650,7 +652,7 @@ impl Out {
             }
             for k in 0..m {
                 let v = self.resampled(&mut under);
-                let (y, l) = self.master_frame([v[0] + self.mbuf[2 * k], v[1] + self.mbuf[2 * k + 1]]);
+                let (y, l) = self.master_frame([v[0] + self.mbuf[2 * k], v[1] + self.mbuf[2 * k + 1]], fader);
                 // A NaN or infinity from a plug-in must not read as the reset frame or poison the meter.
                 (self.ltap[2 * k], self.ltap[2 * k + 1]) = (if l[0].is_finite() { l[0] } else { 0.0 }, if l[1].is_finite() { l[1] } else { 0.0 });
                 let o = &mut out[(done + k) * ch..(done + k + 1) * ch];
@@ -706,16 +708,17 @@ impl Out {
         v
     }
 
-    /// The master: fader gain and Dim (gliding), Downmix, the peak tap and the 50 ms RMS. Also the frame for the
-    /// loudness meters: after the fader, before Dim and Downmix.
-    fn master_frame(&mut self, x: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    /// The master: fader gain (unless `fader` is off: a surround session's mix thread applied it) and Dim (gliding),
+    /// Downmix, the peak tap and the 50 ms RMS. Also the frame for the loudness meters: after the fader, before Dim and
+    /// Downmix.
+    fn master_frame(&mut self, x: [f32; 2], fader: bool) -> ([f32; 2], [f32; 2]) {
         let glide = |g: &mut f32, to: f32| *g = if (to - *g).abs() < 1e-6 { to } else { *g + (to - *g) / 96.0 };
         glide(&mut self.mono, if self.master.mono.load(Relaxed) { 1.0 } else { 0.0 });
         let dim = if self.master.dim.load(Relaxed) { DIM } else { 1.0 };
         let m = self.mono * 0.5;
         let (mut y, mut l) = ([0.0; 2], [0.0; 2]);
         for c in 0..2 {
-            let g = self.master.gain(c);
+            let g = if fader { self.master.gain(c) } else { 1.0 };
             l[c] = x[c] * g;
             glide(&mut self.gain[c], g * dim);
             let v = (x[c] * (1.0 - m) + x[1 - c] * m) * self.gain[c];
@@ -1544,6 +1547,49 @@ mod tests {
         r.loud.take(&mut got);
         assert!(got[0].is_nan() && got[1].is_nan(), "{got:?}");
         assert_eq!(&got[2..], [0.4, 0.1].repeat(3));
+    }
+
+    /// R10a: a 5.1 project with unequal master faders plays (the mix thread's block, folded down, through the device)
+    /// what it renders to a stereo file: the faders act on the master bus's channels, before the fold-down.
+    #[test]
+    fn surround_master_faders_play_as_they_render() {
+        use crate::mix::tests::{fake_mixer, two_tracks};
+        let (mut p, saw) = two_tracks();
+        for t in &mut p.timeline.audio_tracks[1..] {
+            t.muted = true;
+        }
+        p.settings.layout = crate::project::BusMode::Surround51;
+        p.timeline.master.gain = [1.0, 0.25];
+        let n = 4 * mix::BLOCK;
+        let mut rendered: Vec<f32> = Vec::new();
+        let ctl = crate::render::Ctl::for_test();
+        let range = (0.0, n as f64 / RATE as f64);
+        crate::render::mix_range_with(fake_mixer(saw), &p, range, false, &ctl, 1.0, (2, false), None, |b| {
+            rendered.extend(b.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])));
+            true
+        })
+        .unwrap();
+        // Playback: the player's plan (the master the faders drive), the mix thread's blocks, the device.
+        let mut r = rig(RATE);
+        r.master.set_gain(p.timeline.master.gain);
+        let plan = AudioPlan { master: Some(r.master.clone()), ..crate::plan::compile_audio(&p) };
+        let (tx, rx) = mpsc::sync_channel(8);
+        let (clock, stop) = (Arc::new(AtomicI64::new(0)), Arc::new(AtomicBool::new(false)));
+        r.feeds.send(Feed { rx, buf: Vec::new(), pos: 0, f0: 0, rate: 1.0, clock, stop, serial: 1, surround: true }).unwrap();
+        let (mut m, mut reset) = (fake_mixer(saw), true);
+        for k in 0..4 {
+            tx.send(((k * mix::BLOCK) as i64, 1.0, mix::device_block(&mut m, &plan, (k * mix::BLOCK) as i64, mix::BLOCK, &mut reset))).unwrap();
+        }
+        let played = pull(&mut r, n);
+        assert!(rendered.iter().any(|v| v.abs() > 0.1));
+        let worst = rendered.iter().zip(&played).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        let at = rendered.iter().zip(&played).position(|(a, b)| (a - b).abs() > 1e-6);
+        assert!(
+            worst < 1e-6 && rendered.len() == played.len(),
+            "preview and render differ by {worst}, first at {at:?}: {:?} vs {:?}",
+            at.map(|i| &rendered[i..(i + 4).min(rendered.len())]),
+            at.map(|i| &played[i..(i + 4).min(played.len())])
+        );
     }
 
     /// A playback session on `r`: its block sender, clock and stop flag.

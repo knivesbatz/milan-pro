@@ -488,6 +488,22 @@ fn summary(lines: &[String]) -> String {
 /// 1 and 2 and each bus that goes to the master the next pair (Bus A on 3 and 4, ...), as far as `out_ch` goes.
 fn mix_range(
     p: &Project,
+    range: (f64, f64),
+    quickfade: bool,
+    ctl: &Ctl,
+    share: f64,
+    out: (usize, bool),
+    loud: Option<&mut Loudness>,
+    write: impl FnMut(&[u8]) -> bool,
+) -> Result<bool, String> {
+    mix_range_with(Mixer::ffmpeg(), p, range, quickfade, ctl, share, out, loud, write)
+}
+
+/// `mix_range` through `mixer` (tests: one with made-up decoders).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mix_range_with(
+    mut mixer: Mixer,
+    p: &Project,
     (a, b): (f64, f64),
     quickfade: bool,
     ctl: &Ctl,
@@ -500,14 +516,7 @@ fn mix_range(
     let plan = plan::AudioPlan { quickfade: if quickfade { plan::QUICKFADE } else { 0.0 }, stems, ..compile_audio(p) };
     let gain = p.timeline.master.gain;
     let (ch, out_ch) = (plan.layout.channels(), out_ch.max(1));
-    let gains: Vec<f32> = (0..ch)
-        .map(|c| match c {
-            surround::FL | surround::BL | surround::SL => gain[0],
-            surround::FR | surround::BR | surround::SR => gain[1],
-            _ => (gain[0] + gain[1]) * 0.5,
-        })
-        .collect();
-    let mut mixer = Mixer::ffmpeg();
+    let gains = surround::master_gains(gain, ch);
     // A render waits for every decoder, however slow, so no gap is baked into the file; Cancel still stops it.
     mixer.render = Some(ctl.cancel_flag());
     let (f0, f1, ahead) = (mix::frame(a), mix::frame(b), RATE as i64);
