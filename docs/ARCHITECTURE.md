@@ -133,7 +133,11 @@ source more than once (resampling, FX, transitions); a CPU step converts once, a
 planes (the source cache counts both). A hardware-decoded stream's planes are the software decoder's (NV12 repacked),
 so the GPU shows what a software-decoded render shows. Scaled pictures, odd sizes, other layouts and depths and float
 projects stay RGBA: swscale's filtered paths interpolate chroma and round differently, which planes cannot reproduce
-within the parity tolerance.
+within the parity tolerance. The preview relaxes that at Draft and Preview quality (`MediaRef::preview_planes_at`,
+`DecoderPool::scaled`, never set for a render): such a source's scaled pictures (and its proxy's) are decoded as 4:2:2
+planes at their size by the quality's scaler, which hold the chroma swscale's scaled RGBA conversion uses (a sample per
+row, one for two pixels across), and come within 6 in 255 of its RGBA; the worker keys them apart from RGBA pictures in
+its source and disk caches.
 
 **Compositor** (`engine/composite.rs`, `engine/gpu/`). A `Compositor` trait with two implementations. The CPU one
 blends premultiplied 8-bit layers bottom to top in row stripes. A 32-bit floating point project (R40b, `engine/wide`) runs the same steps in f32 (`wide/compose.rs`, and `gpu/wide.rs` on `Rgba16Float` textures) in its working space (video-coded or linear Rec.709, or an ACES color space), from sources decoded at 16 bits or in float, and renders through its view transform at 16 bits. The GPU one (wgpu on Vulkan, R21) gives the same

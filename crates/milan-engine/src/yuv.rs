@@ -11,7 +11,14 @@
 //! `ff_yuv2rgb_c_init_tables` does, from swscale's own tables (`ff_yuv2rgb_coeffs`) for the matrix the RGBA decoder is
 //! told (`in_color_matrix`) and the picture's range. Scaled pictures, odd sizes, other depths and layouts take
 //! swscale's filtered paths (chroma interpolated, other rounding), which planes cannot reproduce within the parity
-//! tolerance: those stay RGBA (`MediaRef::planes`).
+//! tolerance: those stay RGBA (`MediaRef::planes`), for renders and at Good and Best.
+//!
+//! The preview's Draft and Preview pictures (scaled, or read from a proxy) need not be exact: there the decoder scales
+//! the planes with the quality's scaler into 4:2:2 at the picture's size (`Yuv::preview`, `MediaRef::preview_planes_at`,
+//! 2 bytes a pixel), which `gpu/yuv.wgsl` converts as above. swscale's scaled RGBA conversion keeps its intermediate
+//! samples at 15 bits where the planes are rounded to 8, so the picture is within 6 in 255 of the RGBA decoder's (mean
+//! under 1 in 255: `preview_planes_stay_close_to_rgba_decoding`). Those frames never reach a render (`Worker::for_render`
+//! leaves `DecoderPool::scaled` off) and are cached apart from RGBA ones (`worker::src_key`).
 //!
 //! A frame decoded as planes that a CPU step needs (an FX without a GPU port, a mask, the CPU compositor after a
 //! switch, a disk-cache write) is converted once, by `YuvImage::to_rgba` (the same maths), and kept with its planes.
@@ -77,6 +84,14 @@ fn round16(f: i64) -> i32 {
 }
 
 impl Yuv {
+    /// The layout a scaled preview picture of a source laid out as `self` is decoded to (`MediaRef::preview_planes_at`):
+    /// 4:2:2, whatever the source's subsampling, with its range and matrix. swscale's scaled RGBA conversion makes a
+    /// chroma sample for each output row (and one for two pixels across), so 4:2:2 planes scaled by the same scaler hold
+    /// the chroma it would use; 4:2:0 ones, a sample for two rows, were up to 255 off at colour edges.
+    pub fn preview(self) -> Yuv {
+        Yuv { sub: Sub::S422, ..self }
+    }
+
     /// The pixel format the decoder is asked for.
     pub fn pix_fmt(self) -> &'static str {
         match self.sub {
@@ -387,6 +402,146 @@ pub(crate) mod tests {
             assert!(worst <= 2, "{line}");
         }
         println!("yuv_upload_matches_rgba_decoding: largest difference {worst}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Largest and mean difference of the colour channels of two pictures, in 255ths.
+    pub(crate) fn lsb(a: &Rgba8Image, b: &Rgba8Image) -> (u8, f64) {
+        assert_eq!(a.size, b.size);
+        let (mut max, mut sum) = (0u8, 0u64);
+        for (x, y) in a.pixels.iter().zip(&b.pixels) {
+            for c in 0..3 {
+                let d = x[c].abs_diff(y[c]);
+                (max, sum) = (max.max(d), sum + d as u64);
+            }
+        }
+        (max, sum as f64 / (3 * a.pixels.len()).max(1) as f64)
+    }
+
+    /// The preview planes' tolerance against the RGBA decoder's picture (`preview_planes_stay_close_to_rgba_decoding`
+    /// measures it): the largest difference and the mean.
+    pub(crate) const PREVIEW_MAX: u8 = 6;
+    pub(crate) const PREVIEW_MEAN: f64 = 1.0;
+
+    /// Needs ffmpeg (and a Vulkan adapter for the GPU half). GPU upload at the preview sizes: testsrc2 and smptebars,
+    /// 4:2:0 and 4:2:2, limited and full range, BT.601 and BT.709, imported as the editor imports them, decoded at
+    /// Preview (half and a picture-in-picture with an odd height) and Draft (a quarter) sizes, and read from a proxy at
+    /// Preview: the preview's pool (`DecoderPool::scaled`) streams 4:2:2 planes at the picture's size, whose picture
+    /// (converted on the CPU, and drawn from them on the GPU) is within `PREVIEW_MAX` of the RGBA decoder's, mean under
+    /// `PREVIEW_MEAN`. A render's pool, Good and Best decode those sizes as RGBA, and the picture at its own size still
+    /// streams its exact planes at Preview.
+    /// `cargo test --release -p milan-engine -- --ignored --nocapture preview_planes_stay_close_to_rgba_decoding`
+    #[test]
+    #[ignore]
+    fn preview_planes_stay_close_to_rgba_decoding() {
+        use crate::composite::tests::{event, layer};
+        use crate::composite::{Compositor, Sources};
+        use crate::decode::Quality;
+        use crate::plan::{FramePlan, Item, MediaRef, SrcAt};
+        use crate::project::{Composite, Motion, PanCrop, ProjectSettings};
+        use crate::vdecode::{DecoderPool, Pull};
+
+        struct One(Arc<Rgba8Image>, Decoded);
+        impl Sources for One {
+            fn get(&mut self, _: &SrcAt, _: u32, _: u32) -> Option<Arc<Rgba8Image>> {
+                Some(self.0.clone())
+            }
+            fn get_upload(&mut self, _: &SrcAt, _: u32, _: u32) -> Option<Decoded> {
+                Some(self.1.clone())
+            }
+        }
+        let dir = std::env::temp_dir().join("milan-agent").join("planes").join(format!("previewplanes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gpu = crate::gpu::tests::gpu_or_skip("preview_planes_stay_close_to_rgba_decoding (its GPU half)");
+        // (source, size, pix_fmt, range, colorspace tag, codec)
+        let cases = [
+            ("testsrc2", "1920x1080", "yuv420p", "tv", "bt709", "libx264"),
+            ("smptebars", "1920x1080", "yuv420p", "tv", "bt709", "ffv1"),
+            ("testsrc2", "1920x1080", "yuv420p", "pc", "bt709", "ffv1"),
+            ("smptebars", "1920x1080", "yuv420p", "pc", "bt470bg", "ffv1"),
+            ("testsrc2", "1280x720", "yuv420p", "tv", "smpte170m", "ffv1"),
+            ("smptebars", "1280x720", "yuv422p", "tv", "smpte170m", "ffv1"),
+            ("testsrc2", "1920x1080", "yuv422p", "pc", "bt470bg", "ffv1"),
+            ("smptebars", "1920x1080", "yuv422p", "tv", "bt709", "ffv1"),
+            ("testsrc2", "960x540", "yuvj420p", "pc", "bt709", "mjpeg"),
+        ];
+        let ps = ProjectSettings { frame_rate: 25.0, ..Default::default() };
+        let (mut worst, mut worst_mean) = (0u8, 0f64);
+        let pull = |r: &MediaRef, w: u32, h: u32, q: Quality, planes: bool, scaled: bool| {
+            let mut pool = DecoderPool::default();
+            (pool.planes, pool.scaled) = (planes, scaled);
+            pool.set_rate(25.0, "25");
+            match pool.frame(r, 5, w, h, q, None) {
+                Pull::Exact(d) => d,
+                _ => panic!("{}: no frame at {w}x{h}", r.path.display()),
+            }
+        };
+        let mut check = |what: &str, r: &MediaRef, w: u32, h: u32, q: Quality| {
+            let (rgba, planes) = (pull(r, w, h, q, false, false).rgba(), pull(r, w, h, q, true, true));
+            let Decoded::Yuv(y) = &planes else { panic!("{what} {w}x{h} {q:?}: RGBA, not planes") };
+            assert_eq!((y.img.size, y.img.yuv), ([w as usize, h as usize], r.planes.unwrap().preview()), "{what}");
+            let (m, mean) = lsb(&rgba, &planes.rgba());
+            let mut line = format!("{what} at {w}x{h} {q:?}: CPU conversion max {m} mean {mean:.3}");
+            (worst, worst_mean) = (worst.max(m), worst_mean.max(mean));
+            assert!(m <= PREVIEW_MAX && mean < PREVIEW_MEAN, "{line}");
+            if let Some(g) = &gpu {
+                let media = Arc::new(r.clone());
+                let mut e = event(&media, PanCrop::default(), 1.0);
+                e.place = crate::plan::place(PanCrop::default(), (w as f64, h as f64), (w as f64, h as f64), true);
+                let l = layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default());
+                let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![l] };
+                let mut one = One(rgba.clone(), planes.clone());
+                let want = crate::composite::compose(&fp, &mut one, w as usize, h as usize, true, 2);
+                assert_eq!(want, *rgba, "the frame is the picture");
+                let got = g.compose(&fp, &mut one, w as usize, h as usize, true, 2).expect("composed").image();
+                let (gm, gmean) = lsb(&want, &got);
+                line += &format!(", GPU drawn max {gm} mean {gmean:.3}");
+                assert!(lsb(&planes.rgba(), &got).0 <= 2, "{line}: the GPU draws the planes as the CPU converts them");
+                assert!(gm <= PREVIEW_MAX && gmean < PREVIEW_MEAN, "{line}");
+                (worst, worst_mean) = (worst.max(gm), worst_mean.max(gmean));
+            }
+            println!("{line}");
+            // A render's pool, and Good and Best, decode the same picture as RGBA.
+            assert!(matches!(pull(r, w, h, q, true, false), Decoded::Rgba(_)), "{what}: a render's pool");
+            for best in [Quality::Good, Quality::Best] {
+                assert!(matches!(pull(r, w, h, best, true, true), Decoded::Rgba(_)), "{what}: {best:?}");
+            }
+        };
+        for (n, (src, size, pix, range, cs, codec)) in cases.into_iter().enumerate() {
+            let path = dir.join(format!("{n}-{src}-{size}-{pix}-{range}-{cs}.mkv"));
+            let matrix = if matches!(cs, "smpte170m" | "bt470bg") { "bt601" } else { cs };
+            let mut cmd = crate::proc::ffmpeg();
+            cmd.args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("{src}=s={size}:r=25:d=0.4")]);
+            cmd.args(["-vf", &format!("scale=w=iw:h=ih:out_color_matrix={matrix}:out_range={range},format={pix}"), "-c:v", codec]);
+            if codec == "libx264" {
+                cmd.args(["-qp", "0"]);
+            }
+            cmd.args(["-colorspace", cs, "-color_range", range]).arg(&path);
+            assert!(cmd.status().unwrap().success(), "{path:?}");
+            let item = crate::media::probe_media(&path).unwrap();
+            let r = crate::plan::source_ref(&item, &ps).unwrap();
+            let (w, h) = (r.w, r.h);
+            let what = format!("{src} {size} {pix} {range} {cs}");
+            // Preview (Half), a picture-in-picture at Preview with an odd height, Draft (Quarter).
+            check(&what, &r, w / 2, h / 2, Quality::Preview);
+            check(&what, &r, w * 9 / 20 / 2 * 2, (h * 9 / 20) | 1, Quality::Preview);
+            check(&what, &r, w / 4, h / 4, Quality::Draft);
+            // At its own size, Preview streams the exact planes, as before.
+            assert_eq!(pull(&r, w, h, Quality::Preview, true, true).rgba(), pull(&r, w, h, Quality::Preview, false, false).rgba(), "{what}");
+            if n < 3 {
+                // Read from its proxy (`proxy::args`, 1280x720, the source's layout and range) at Preview.
+                let proxy = dir.join(format!("{n}.proxy.mp4"));
+                let mut cmd = crate::proc::ffmpeg();
+                cmd.arg("-nostdin").args(crate::proxy::args(&item, &proxy)).stdout(std::process::Stdio::null());
+                assert!(cmd.status().unwrap().success(), "{proxy:?}");
+                let pr = MediaRef { proxy: Some(proxy), ..r.clone() };
+                check(&format!("{what} proxy"), &pr, w / 2, h / 2, Quality::Preview);
+                check(&format!("{what} proxy"), &pr, w / 4, h / 4, Quality::Draft);
+                // At the proxy's own size its picture is converted unscaled: RGBA.
+                assert!(matches!(pull(&pr, 1280, 720, Quality::Preview, true, true), Decoded::Rgba(_)), "{what}: the proxy at its size");
+            }
+        }
+        println!("preview_planes_stay_close_to_rgba_decoding: largest difference {worst}, largest mean {worst_mean:.3}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -19,7 +19,7 @@ use crate::{Played, RamStatus, Shown, Stats, VCmd};
 use crate::project::Project;
 
 /// (media, source frame or -1 for a still, decode width, scaler, read from the proxy, frame grid bits, how it is
-/// decoded: `MediaRef::look`)
+/// decoded: `MediaRef::look`, and GPU upload, whether as a preview's scaled planes)
 type SrcKey = (Arc<str>, i64, u32, &'static str, bool, u64, u64);
 /// (media, decode width, height, how many layers of it at that size were drawn before this one in the frame): one
 /// layer's picture, held while its decoder is late. Two layers of one file each hold their own.
@@ -98,7 +98,11 @@ pub struct Worker {
     render: bool,
 }
 
-fn src_key(pool: &DecoderPool, s: &SrcAt, w: u32, q: Quality) -> SrcKey {
+fn src_key(pool: &DecoderPool, s: &SrcAt, w: u32, h: u32, q: Quality) -> SrcKey {
+    // GPU upload: a preview's scaled planes convert to within a few in 255 of the RGBA picture, not to it: they are kept
+    // apart from it (here and in the disk cache), so the CPU compositor after a switch decodes its own.
+    let approx = s.generator.is_none() && s.sf.is_some() && pool.approx(&s.m, w, h, q);
+    let look = s.m.look() ^ if approx { 0x9e37_79b9_7f4a_7c15 } else { 0 };
     let n = match (&s.generator, s.sf) {
         // Generated media: keyed by its settings (and time, when it animates) and its height, which follows the
         // project's aspect rather than the decode width.
@@ -110,7 +114,7 @@ fn src_key(pool: &DecoderPool, s: &SrcAt, w: u32, q: Quality) -> SrcKey {
         (None, Some(sf)) => pool.clamp(&s.m, sf, q),
         (None, None) => -1,
     };
-    (s.m.id.clone(), n, w, q.scaler(), s.m.proxy_for(q).is_some(), s.m.grid.to_bits(), s.m.look())
+    (s.m.id.clone(), n, w, q.scaler(), s.m.proxy_for(q).is_some(), s.m.grid.to_bits(), look)
 }
 
 /// The real `Sources`: source cache, then stills or the decoder pool.
@@ -150,7 +154,7 @@ impl Live<'_> {
             self.err.get_or_insert_with(|| format!("{}: {why}", s.m.path.file_name().unwrap_or_default().to_string_lossy()));
             return None;
         }
-        let key = src_key(self.pool, s, w, self.q);
+        let key = src_key(self.pool, s, w, h, self.q);
         if let Some(img) = self.sources.get(&key) {
             return Some(img);
         }
@@ -230,7 +234,7 @@ impl Sources for Live<'_> {
             // GPU upload: a CPU step needs the pixels of a frame decoded as planes: converted once, and the cache counts
             // the RGBA it now holds too.
             let rgba = img.rgba();
-            let key = src_key(self.pool, s, w, self.q);
+            let key = src_key(self.pool, s, w, h, self.q);
             if self.sources.touch(&key).is_some() {
                 self.sources.insert(key, img.clone(), img.bytes());
             }
@@ -268,12 +272,17 @@ impl Worker {
             render: false,
         };
         w.pool.set_rate(w.plan.fps, &w.plan.fps_str);
+        // GPU upload: the preview's scaled Draft and Preview pictures stream planes too (`MediaRef::preview_planes_at`).
+        w.pool.scaled = true;
         w
     }
 
     /// For a render: every frame is new, so there is no composite cache (sources stay cached for stills).
     pub fn for_render() -> Self {
-        Self { composites: ByteLru::new(0), render: true, ..Self::new() }
+        let mut w = Self { composites: ByteLru::new(0), render: true, ..Self::new() };
+        // GPU upload: a render's pictures stream planes only where they convert exactly (`MediaRef::planes_at`).
+        w.pool.scaled = false;
+        w
     }
 
     pub fn set_plan(&mut self, p: Arc<VideoPlan>) {
@@ -467,7 +476,7 @@ impl Worker {
     /// Start every decoder frame `fp` needs (and background still decodes when playing), so they open in parallel.
     fn warm(&mut self, fp: &plan::FramePlan, w: u32, h: u32, q: Quality, play: bool) {
         for (src, dw, dh) in composite::requests(fp, w as usize, h as usize) {
-            let key = src_key(&self.pool, src, dw, q);
+            let key = src_key(&self.pool, src, dw, dh, q);
             // Generated media render when drawn; there is nothing to open ahead.
             if src.generator.is_some() || self.sources.touch(&key).is_some() || self.failed.get(&src.m.id).is_some_and(|(_, at)| at.elapsed() < RETRY)
             {
@@ -494,7 +503,7 @@ impl Worker {
             }
             let back = next.iter().find(|n| n.0.m.id == src.m.id && (n.1, n.2) == (dw, dh) && n.0.sf.is_some_and(|b| b < sf && sf - b <= reach));
             // Already decoded (a loop's second pass): nothing to read.
-            if let Some((b, ..)) = back.filter(|n| self.sources.touch(&src_key(&self.pool, n.0, dw, q)).is_none()) {
+            if let Some((b, ..)) = back.filter(|n| self.sources.touch(&src_key(&self.pool, n.0, dw, dh, q)).is_none()) {
                 self.pool.prewarm_back(&b.m, b.sf.unwrap_or_default(), dw, dh, q);
             }
         }
@@ -790,7 +799,7 @@ pub(crate) mod tests {
         let pool = DecoderPool::default();
         let base = crate::composite::tests::media(64, 36);
         let at = |m: plan::MediaRef| SrcAt { m: Arc::new(m), sf: None, generator: None, nested: None };
-        let key = |m: plan::MediaRef| src_key(&pool, &at(m), 64, Quality::Good);
+        let key = |m: plan::MediaRef| src_key(&pool, &at(m), 64, 36, Quality::Good);
         let k0 = key((*base).clone());
         assert_eq!(k0, key((*base).clone()));
         for m in [
@@ -804,13 +813,56 @@ pub(crate) mod tests {
         }
     }
 
+    /// GPU upload: once the GPU composes, a preview worker's pool streams scaled Draft and Preview pictures as planes and
+    /// a render's never (both stream the exact planes of a picture at its own size); such a picture is keyed apart from
+    /// its RGBA, in the source and the disk caches, where exact planes share RGBA's key.
+    #[test]
+    fn preview_planes_are_the_previews_alone_and_cached_apart() {
+        use crate::yuv::{Matrix, Sub, Yuv};
+        struct Gpu;
+        impl composite::Compositor for Gpu {
+            fn compose(&self, _: &plan::FramePlan, _: &mut dyn Sources, _: usize, _: usize, _: bool, _: usize) -> Option<Picture> {
+                None
+            }
+            fn name(&self) -> String {
+                "planes".into()
+            }
+            fn planes(&self) -> bool {
+                true
+            }
+        }
+        let y = Yuv { sub: Sub::S420, full: false, matrix: Matrix::Bt709 };
+        let m = Arc::new(plan::MediaRef { planes: Some(y), ..(*crate::composite::tests::media(1920, 1080)).clone() });
+        let at = SrcAt { m: m.clone(), sf: Some(3), generator: None, nested: None };
+        let (mut preview, mut render) = (Worker::new(), Worker::for_render());
+        preview.sync_planes(&Gpu);
+        render.sync_planes(&Gpu);
+        assert_eq!(preview.pool.want(&m, 960, 540, Quality::Preview), Some(y.preview()));
+        assert_eq!(preview.pool.want(&m, 480, 270, Quality::Draft), Some(y.preview()));
+        assert_eq!(render.pool.want(&m, 960, 540, Quality::Preview), None, "a render's pictures are exact");
+        assert_eq!(render.pool.want(&m, 480, 270, Quality::Draft), None);
+        for wk in [&preview, &render] {
+            assert_eq!(wk.pool.want(&m, 1920, 1080, Quality::Best), Some(y));
+            assert_eq!(wk.pool.want(&m, 960, 540, Quality::Best), None);
+        }
+        let key = |wk: &Worker, w, h, q| src_key(&wk.pool, &at, w, h, q);
+        let disk = |k: &SrcKey| disk_key(k, 960, 540, None);
+        assert_ne!(key(&preview, 960, 540, Quality::Preview), key(&render, 960, 540, Quality::Preview));
+        assert_ne!(disk(&key(&preview, 960, 540, Quality::Preview)), disk(&key(&render, 960, 540, Quality::Preview)));
+        assert_eq!(key(&preview, 1920, 1080, Quality::Preview), key(&render, 1920, 1080, Quality::Preview), "exact planes are RGBA's picture");
+        assert_eq!(key(&preview, 960, 540, Quality::Good), key(&render, 960, 540, Quality::Good));
+        // The CPU compositor takes RGBA: the preview's key is RGBA's again.
+        preview.sync_planes(&composite::CpuCompositor);
+        assert_eq!(key(&preview, 960, 540, Quality::Preview), key(&render, 960, 540, Quality::Preview));
+    }
+
     /// A frame of a file rewritten on disk (another modified time) has another disk cache key, so the disk cache, which
     /// outlives the session, never serves the old file's frames.
     #[test]
     fn the_disk_cache_key_follows_the_file_time() {
         let pool = DecoderPool::default();
         let m = crate::composite::tests::media(64, 36);
-        let key = src_key(&pool, &SrcAt { m, sf: None, generator: None, nested: None }, 64, Quality::Good);
+        let key = src_key(&pool, &SrcAt { m, sf: None, generator: None, nested: None }, 64, 36, Quality::Good);
         let t = SystemTime::now();
         assert_eq!(disk_key(&key, 64, 36, Some(t)), disk_key(&key, 64, 36, Some(t)));
         assert_ne!(disk_key(&key, 64, 36, Some(t)), disk_key(&key, 64, 36, Some(t + Duration::from_secs(1))));
@@ -942,7 +994,7 @@ pub(crate) mod tests {
         let (mut pool, mut sources, mut failed) = (DecoderPool::default(), ByteLru::new(1 << 20), HashMap::new());
         let (tx, rx) = mpsc::channel();
         // The still is already loading in the background: the layers are late.
-        let mut stills = Stills { tx, rx, pending: HashSet::from([src_key(&pool, &at, 4, Quality::Good)]) };
+        let mut stills = Stills { tx, rx, pending: HashSet::from([src_key(&pool, &at, 4, 4, Quality::Good)]) };
         let mut live = Live {
             pool: &mut pool,
             sources: &mut sources,
@@ -1247,6 +1299,97 @@ pub(crate) mod tests {
                 let rate = (240 * n) as f64 / at.elapsed().as_secs_f64();
                 let format = if planes { "planes" } else { "rgba" };
                 println!("BENCH decode streams={n} format={format} fps={rate:.1} mb_per_frame={:.2}", bytes as f64 / 1e6);
+            }
+        }
+    }
+
+    /// Needs ffmpeg and a Vulkan adapter. GPU upload at the preview's sizes: the four layers of the playback benches at
+    /// Preview (Auto) 960x540 and Draft 480x270, their pictures decoded as RGBA (as a render decodes them, and the
+    /// preview did before) and as the preview's 4:2:2 planes: the decoders' rate (four streams at once, 240 frames each,
+    /// unpaced, start-up included) and the bytes of a frame, the GPU's compose of the four decoded pictures (upload
+    /// included, median of 30 after a warm-up), and the worker's unpaced frame rate composing on the GPU (decoding and
+    /// composing, `bench_playback`'s unpaced figure). `cargo test --release -p milan-engine -- --ignored --nocapture bench_preview_upload`
+    #[test]
+    #[ignore]
+    fn bench_preview_upload() {
+        use crate::composite::Compositor;
+        use crate::yuv::Decoded;
+        /// Each media's decoded picture, as decoded once.
+        struct Pics(HashMap<Arc<str>, Decoded>);
+        impl Sources for Pics {
+            fn get(&mut self, s: &SrcAt, _: u32, _: u32) -> Option<Arc<Rgba8Image>> {
+                self.0.get(&s.m.id).map(|d| d.rgba())
+            }
+            fn get_upload(&mut self, s: &SrcAt, _: u32, _: u32) -> Option<Decoded> {
+                self.0.get(&s.m.id).cloned()
+            }
+        }
+        let Some(g) = crate::gpu::tests::gpu_or_skip("bench_preview_upload") else { return };
+        let p = bench_project(4, 12);
+        for m in &p.media_pool {
+            let _ = std::fs::read(&m.path); // the files in the OS cache for every run alike
+        }
+        let plan = Arc::new(plan::compile(&p));
+        assert!(p.media_pool.iter().all(|m| plan::source_ref(m, &p.settings).is_some_and(|r| r.planes.is_some())), "the bench clips stream planes");
+        let fps = crate::project::exact_fps(p.settings.frame_rate);
+        for (name, q, w, h) in [("preview", Quality::Preview, 960u32, 540u32), ("draft", Quality::Draft, 480, 270)] {
+            let fp = plan::frame_plan(&plan, 10);
+            let reqs = composite::requests(&fp, w as usize, h as usize);
+            for planes in [false, true] {
+                let pool = || {
+                    let mut pool = DecoderPool::default();
+                    pool.set_rate(fps, &crate::render::fps_str(fps));
+                    (pool.planes, pool.scaled) = (true, planes);
+                    pool
+                };
+                // The decoders.
+                let (mut dp, at, mut bytes) = (pool(), Instant::now(), 0);
+                for sf in 0..240 {
+                    for (src, dw, dh) in &reqs {
+                        match dp.frame(&src.m, sf, *dw, *dh, q, None) {
+                            Pull::Exact(d) => bytes = d.bytes(),
+                            _ => panic!("frame {sf}"),
+                        }
+                    }
+                }
+                let decode_fps = (240 * reqs.len()) as f64 / at.elapsed().as_secs_f64();
+                drop(dp);
+                // The compose of one frame's four decoded pictures.
+                let mut dp = pool();
+                let mut pics = Pics(HashMap::new());
+                for (src, dw, dh) in &reqs {
+                    let Pull::Exact(d) = dp.frame(&src.m, src.sf.unwrap_or(0), *dw, *dh, q, None) else { panic!("a picture") };
+                    assert_eq!(matches!(d, Decoded::Yuv(_)), planes, "{name}");
+                    pics.0.insert(src.m.id.clone(), d);
+                }
+                drop(dp);
+                let k = composite::stripes();
+                let mut once = || std::hint::black_box(g.compose(&fp, &mut pics, w as usize, h as usize, q != Quality::Draft, k).expect("composed"));
+                once();
+                let mut t: Vec<f64> = (0..30)
+                    .map(|_| {
+                        let at = Instant::now();
+                        once();
+                        at.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                let compose_ms = percentiles(&mut t)[0];
+                // The worker, decoding and composing on the GPU.
+                crate::gpu::force_for_tests(Some(g.clone()));
+                let mut wk = Worker::new();
+                wk.pool.scaled = planes;
+                wk.set_plan(plan.clone());
+                let at = Instant::now();
+                for n in 0..240 {
+                    assert!(wk.frame(n, w, h, q, None).1.is_none());
+                }
+                let unpaced = 240.0 / at.elapsed().as_secs_f64();
+                crate::gpu::unforce();
+                let format = if planes { "planes" } else { "rgba" };
+                println!(
+                    "BENCH preview_upload quality={name} size={w}x{h} format={format} decode_fps={decode_fps:.1} mb_per_frame={:.2} compose_ms={compose_ms:.2} unpaced_fps={unpaced:.1}",
+                    bytes as f64 / 1e6
+                );
             }
         }
     }
@@ -1643,6 +1786,107 @@ pub(crate) mod tests {
         for (a, b) in on_gpu.iter().zip(&on_cpu) {
             assert!(a == b, "the GPU's frame is the CPU's");
         }
+    }
+
+    /// Needs ffmpeg and a Vulkan adapter. GPU upload: the quality switched while playing on the GPU (Preview, Draft,
+    /// Best, Preview, Good, Draft, as the Video Preview restarts playback at each), each run for about 15 frames: every
+    /// frame shown is the size asked for, and the layers it holds are pictures of that size and kind (a scaled Preview
+    /// or Draft one as 4:2:2 planes, Best's at the source's own size as its exact 4:2:0 planes, Good's as RGBA), never
+    /// another setting's. Afterwards, paused, the worker's Best frame is the render's and the CPU's bit for bit, and
+    /// its Preview frame a fresh preview worker's, within the preview tolerance of a render's.
+    #[test]
+    #[ignore]
+    fn quality_switches_while_playing_keep_plane_sizes_apart() {
+        use crate::yuv::{
+            Sub,
+            tests::{PREVIEW_MAX, PREVIEW_MEAN, lsb},
+        };
+        let Some(g) = crate::gpu::tests::gpu_or_skip("quality_switches_while_playing_keep_plane_sizes_apart") else { return };
+        let dir = std::env::temp_dir().join("milan-agent").join("planes").join(format!("qswitch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("clip.mp4");
+        let ok = crate::proc::ffmpeg()
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=4"])
+            .args(["-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p"])
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let m = crate::media::probe_media(&src).unwrap();
+        let mut p = Project::new("switch");
+        (p.settings.width, p.settings.height, p.settings.frame_rate) = (1280, 720, 30.0);
+        p.timeline.video_tracks[0].clips.push(Clip::from_media(&m, 0.0));
+        assert!(plan::source_ref(&m, &p.settings).is_some_and(|r| r.planes.is_some()), "the clip streams planes");
+        p.media_pool.push(m);
+        let plan = Arc::new(plan::compile(&p));
+        crate::gpu::force_for_tests(Some(g));
+        let mut wk = Worker::new();
+        wk.set_plan(plan.clone());
+        let fps = plan.fps;
+        let mut from = 0;
+        for (q, w, h) in [
+            (Quality::Preview, 640, 360),
+            (Quality::Draft, 320, 180),
+            (Quality::Best, 1280, 720),
+            (Quality::Preview, 640, 360),
+            (Quality::Good, 640, 360),
+            (Quality::Draft, 320, 180),
+        ] {
+            let (tx, frames) = mpsc::sync_channel::<crate::Played>(4);
+            let (cmd_tx, cmd_rx) = mpsc::channel();
+            let (clock, stats) = (Arc::new(AtomicI64::new(from)), Arc::new(Stats::default()));
+            let c2 = clock.clone();
+            // The Video Preview: takes each frame once it is due, and after 15 switches the quality (Stop, then Play).
+            let ui = std::thread::spawn(move || {
+                let (start, mut sizes) = (Instant::now(), Vec::new());
+                while sizes.len() < 15 && start.elapsed() < Duration::from_secs(20) {
+                    c2.store(from + (start.elapsed().as_secs_f64() * fps) as i64, Relaxed);
+                    if let Ok((u, pic, _)) = frames.recv_timeout(Duration::from_millis(5)) {
+                        sizes.push((u, pic.size));
+                    }
+                }
+                let _ = cmd_tx.send(VCmd::Stop);
+                drop(frames);
+                sizes
+            });
+            // It ends on the Stop, or on the frames' receiver going away just after it.
+            assert!(matches!(wk.play(from, w, h, q, None, &tx, &cmd_rx, &clock, &stats), Some(VCmd::Stop) | None));
+            let sizes = ui.join().unwrap();
+            assert!(sizes.len() >= 15, "{q:?}: {} frames", sizes.len());
+            assert!(sizes.iter().all(|s| s.1 == [w as usize, h as usize]), "{q:?} {w}x{h}: {sizes:?}");
+            from = sizes.last().unwrap().0 + 1;
+            // The layer the last frame showed (and holds while its decoder is late).
+            let held: Vec<(&HeldKey, &Decoded)> = wk.held.iter().collect();
+            assert_eq!(held.len(), 1, "{q:?}");
+            let (k, d) = held[0];
+            assert_eq!((k.1, k.2, d.size()), (w, h, [w as usize, h as usize]), "{q:?}");
+            match (q, d) {
+                (Quality::Preview | Quality::Draft, Decoded::Yuv(y)) => assert_eq!(y.img.yuv.sub, Sub::S422, "{q:?}: preview planes"),
+                (Quality::Best, Decoded::Yuv(y)) => assert_eq!(y.img.yuv.sub, Sub::S420, "Best: the source's own planes"),
+                (Quality::Good, Decoded::Rgba(_)) => {}
+                (q, d) => panic!("{q:?} {w}x{h}: held {:?}", matches!(d, Decoded::Yuv(_))),
+            }
+        }
+        let n = from + 3;
+        let best = wk.frame(n, 1280, 720, Quality::Best, None).0.image();
+        let preview = wk.frame(n, 640, 360, Quality::Preview, None).0.image();
+        let mut fresh = Worker::new();
+        fresh.set_plan(plan.clone());
+        assert!(fresh.frame(n, 640, 360, Quality::Preview, None).0.image() == preview, "Preview: a fresh preview worker's frame");
+        let mut render = Worker::for_render();
+        render.set_plan(Arc::new((*plan).clone().without_proxies()));
+        assert!(render.frame(n, 1280, 720, Quality::Best, None).0.image() == best, "Best: the render's frame");
+        let (max, mean) = lsb(&render.frame(n, 640, 360, Quality::Preview, None).0.image(), &preview);
+        assert!(max <= PREVIEW_MAX && mean < PREVIEW_MEAN, "Preview against a render at Preview quality: {max} {mean}");
+        crate::gpu::force_for_tests(None);
+        let mut cpu = Worker::new();
+        cpu.set_plan(plan);
+        assert!(cpu.frame(n, 1280, 720, Quality::Best, None).0.image() == best, "Best: the CPU's frame");
+        crate::gpu::unforce();
+        println!("quality_switches_while_playing_keep_plane_sizes_apart: Preview frame within {max} (mean {mean:.3}) of the render's");
+        drop((wk, fresh, render, cpu)); // their decoders hold the file
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Needs ffmpeg. R23: a RAM preview of 2 s of the bench clip plays with no decoder at all.

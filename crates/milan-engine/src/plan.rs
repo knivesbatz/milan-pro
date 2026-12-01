@@ -100,6 +100,22 @@ impl MediaRef {
         self.planes.filter(|_| (w, h) == (self.w, self.h) && self.proxy_for(q).is_none())
     }
 
+    /// GPU upload, preview only: the planes a scaled Draft or Preview picture of this source (`w` x `h` other than the
+    /// size of the file read: the source, or at those qualities its proxy, which keeps the source's layout, range and
+    /// matrix) decodes to: 4:2:2 at the picture's size (`yuv::Yuv::preview`), scaled by the quality's scaler, which
+    /// converts within a few in 255 of the RGBA decoder's picture, not exactly. None: RGBA, or `planes_at`'s exact
+    /// planes. Never for a render (`DecoderPool::scaled`).
+    pub fn preview_planes_at(&self, w: u32, h: u32, q: Quality) -> Option<crate::yuv::Yuv> {
+        let read = match self.proxy_for(q) {
+            // `proxy::args`: at most 1280 wide; a source with planes is shown at its coded size.
+            Some(_) => self.w.min(1280),
+            None => self.w,
+        };
+        let scaled = w != read || (self.proxy_for(q).is_none() && h != self.h);
+        let y = self.planes.filter(|_| matches!(q, Quality::Draft | Quality::Preview) && scaled && w >= 2 && w % 2 == 0 && h >= 1)?;
+        Some(y.preview())
+    }
+
     /// How the file is decoded besides its id (the file, deinterlace filter, view transform, colour matrix and input
     /// options), which change in an 8-bit project without the id: decoders and cached frames are told apart by it.
     /// FNV-1a, stable across builds (the disk cache keeps it).
@@ -2195,6 +2211,35 @@ mod tests {
         // R11: a render never decodes the proxy, whatever its quality.
         let vp = vp.without_proxies();
         assert!(vp.tracks.iter().flat_map(|t| &t.events).all(|e| e.m.proxy.is_none()));
+    }
+
+    /// GPU upload: a source with planes streams its exact planes at its own size (any quality, never from a proxy), and
+    /// for the preview its scaled Draft and Preview pictures (an even width) as 4:2:2 planes of its range and matrix,
+    /// from the source or its proxy (except at the proxy's own width, which converts unscaled); Good and Best, and
+    /// sources without planes, never.
+    #[test]
+    fn preview_planes_are_for_scaled_draft_and_preview_pictures() {
+        use crate::yuv::{Matrix, Sub, Yuv};
+        let y = Yuv { sub: Sub::S420, full: true, matrix: Matrix::Bt601 };
+        let m = MediaRef { planes: Some(y), ..(*crate::composite::tests::media(1920, 1080)).clone() };
+        let pre = Yuv { sub: Sub::S422, ..y };
+        for q in Quality::ALL {
+            assert_eq!(m.planes_at(1920, 1080, q), Some(y), "{q:?}");
+            assert_eq!(m.preview_planes_at(1920, 1080, q), None, "{q:?}: the exact planes");
+            assert_eq!(m.planes_at(960, 540, q), None, "{q:?}");
+            let scaled = matches!(q, Quality::Draft | Quality::Preview).then_some(pre);
+            for (w, h) in [(960, 540), (480, 270), (864, 487), (1920, 1078)] {
+                assert_eq!(m.preview_planes_at(w, h, q), scaled, "{q:?} {w}x{h}");
+            }
+            assert_eq!(m.preview_planes_at(961, 540, q), None, "{q:?}: an odd width");
+            assert_eq!(MediaRef { planes: None, ..m.clone() }.preview_planes_at(960, 540, q), None);
+        }
+        let px = MediaRef { proxy: Some("p.proxy.mp4".into()), ..m.clone() };
+        assert_eq!(px.planes_at(1920, 1080, Quality::Preview), None, "a proxy is another picture");
+        assert_eq!(px.preview_planes_at(1920, 1080, Quality::Preview), Some(pre), "scaled up from the proxy");
+        assert_eq!(px.preview_planes_at(960, 540, Quality::Draft), Some(pre));
+        assert_eq!(px.preview_planes_at(1280, 720, Quality::Preview), None, "the proxy's own width");
+        assert_eq!(px.preview_planes_at(960, 540, Quality::Good), None, "Good reads the source, exactly");
     }
 
     /// R11: Adjust source media keeps a square-pixel source's shape in a project of wide pixels and deinterlaces

@@ -117,6 +117,11 @@ the minor number for feature releases, the patch number for fixes.
   Four full 1080p layers now compose under the 4 ms gate (5.0 to 2.6 ms in an A/B on this machine; 4K 29 to 9 ms), and
   the decoders deliver such frames 2.5 times as fast (`docs/PERFORMANCE.md`). The CPU compositor, scaled pictures and
   float projects decode RGBA as before; frame caches, held layers and the disk cache keep and count planes.
+- **GPU upload at the preview's sizes:** in the preview at Draft and Preview quality (the default Preview (Auto)), such
+  a source's scaled pictures (picture-in-pictures and proxies too) stream as 4:2:2 planes at their size, half the
+  bytes of RGBA, within 6 in 255 of the RGBA picture (mean under 1). Four 1080p layers at Preview (Auto) compose in
+  about 0.56 ms instead of 0.8-0.9 and the worker makes 170 frames/s unpaced instead of 132 (Draft: about 239
+  instead of 213). Renders, Good and Best are unchanged, bit for bit.
 - Plug-ins are always listed alphabetically, built-in and third-party together: the Video FX, Transitions and Media
   Generators windows, the Audio FX menu and its vendor submenus, the timeline's Transition menu, the slideshow's
   effects, the command palette, the Plug-In Manager (by name within each kind) and FX Packages.

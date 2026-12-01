@@ -1,8 +1,9 @@
 //! GPU upload: a picture decoded as planes (`engine/yuv.rs`) goes up as they are (1.5 or 2 bytes a pixel) into one
 //! `R8Uint` texture, and `yuv.wgsl` converts each texel the draw reads, the RGBA its decoder would have given, bit for
-//! bit. A source drawn as it was decoded (no resampling, flicker filter or FX before the draw: the common case) is
-//! drawn straight from its planes (`draw_planes`), so it never exists as RGBA on the GPU; any other step gets the
-//! planes converted into a picture first (`upload_decoded`).
+//! bit (a preview's scaled 4:2:2 planes: what `YuvImage::to_rgba` gives, within a few in 255 of that RGBA). A source
+//! drawn as it was decoded (no resampling, flicker filter or FX before the draw: the common case) is drawn straight from
+//! its planes (`draw_planes`), so it never exists as RGBA on the GPU; any other step gets the planes converted into a
+//! picture first (`upload_decoded`).
 use super::{Frame, GpuCompositor, Tex, lock};
 use crate::composite::Affine;
 use crate::yuv::{Decoded, Sub, YuvImage};

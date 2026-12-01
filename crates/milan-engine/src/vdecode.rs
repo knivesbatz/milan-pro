@@ -3,7 +3,9 @@
 //! R20: a picture read backwards (reversed events, J shuttle, dragging left) comes from chunks decoded forward that
 //! end at the frame asked for, kept while they are read, with the chunks before them decoding ahead.
 //! GPU upload: while the GPU compositor composes (`DecoderPool::planes`), a source picture at its own size that
-//! converts exactly (`MediaRef::planes_at`) streams as its planar YUV instead (`yuv`).
+//! converts exactly (`MediaRef::planes_at`) streams as its planar YUV instead (`yuv`); for the preview (not a render,
+//! `DecoderPool::scaled`), so does a scaled Draft or Preview picture, as 4:2:2 planes at its size that convert within a
+//! few in 255 (`MediaRef::preview_planes_at`).
 use crate::{Rgba8, Rgba8Image};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -73,7 +75,8 @@ pub struct DecSpec<'a> {
     /// R40b: what the frames come out as (`wide::Depth`): 8-bit `rgba`, or for a float project's 16-bit and float
     /// sources `rgba64le` and `gbrapf32le`.
     pub depth: Depth,
-    /// GPU upload: the frames come out as these planes (unscaled, the source's own layout) instead.
+    /// GPU upload: the frames come out as these planes instead: unscaled in the source's own layout, or (preview) scaled
+    /// by `scaler` as 4:2:2.
     pub planes: Option<Yuv>,
 }
 
@@ -112,9 +115,10 @@ pub fn args(s: &DecSpec) -> Vec<String> {
     let rate = if s.flow { format!("minterpolate=fps={}:mi_mode=mci", s.fps_str) } else { format!("fps={}:round=up:start_time=0", s.fps_str) };
     // The transform runs after the rate filter, so only frames on the grid are converted.
     // R40b: 16-bit and float output (`Depth::scale`) keep 10-bit and wider sources' precision.
-    // GPU upload: the planes as decoded (the scaler only keeps the size, which is the picture's own).
+    // GPU upload: the planes as decoded (the scaler only keeps the size, which is the picture's own), or a preview
+    // picture's scaled by the quality's scaler as the RGBA conversion scales them.
     let out = match s.planes {
-        Some(y) => format!("scale={}:{},format={}", s.w, s.h, y.pix_fmt()),
+        Some(y) => format!("scale={}:{}:flags={},format={}", s.w, s.h, s.scaler, y.pix_fmt()),
         None => s.depth.scale(s.w, s.h, s.scaler, s.matrix),
     };
     a.push(format!("{}{rate},{trim}{}{out}", s.deint, s.pre));
@@ -284,6 +288,10 @@ pub struct DecoderPool {
     /// GPU upload: the GPU compositor composes the frames asked for, so a source that can (`MediaRef::planes_at`)
     /// streams its planes.
     pub planes: bool,
+    /// GPU upload: with `planes`, the frames are for the preview, never a render (`Worker::for_render` leaves this
+    /// off): scaled Draft and Preview pictures stream planes too (`MediaRef::preview_planes_at`), within a few in 255 of
+    /// RGBA rather than exactly.
+    pub scaled: bool,
 }
 
 fn end_key(m: &MediaRef, q: Quality) -> (Arc<str>, bool, u64) {
@@ -339,8 +347,17 @@ impl DecoderPool {
     }
 
     /// GPU upload: the planes a `w` x `h` picture of `m` streams as now (None: RGBA).
-    fn want(&self, m: &MediaRef, w: u32, h: u32, q: Quality) -> Option<Yuv> {
-        m.planes_at(w, h, q).filter(|_| self.planes)
+    pub(crate) fn want(&self, m: &MediaRef, w: u32, h: u32, q: Quality) -> Option<Yuv> {
+        if !self.planes {
+            return None;
+        }
+        m.planes_at(w, h, q).or_else(|| m.preview_planes_at(w, h, q).filter(|_| self.scaled))
+    }
+
+    /// GPU upload: a `w` x `h` picture of `m` streams now as a preview's scaled planes (`want`), which convert to
+    /// within a few in 255 of its RGBA rather than exactly.
+    pub(crate) fn approx(&self, m: &MediaRef, w: u32, h: u32, q: Quality) -> bool {
+        self.want(m, w, h, q).is_some() && m.planes_at(w, h, q).is_none()
     }
 
     /// A stream decoding the picture `q` asks for: this media, size, scaler, file (proxy or source), grid and output
@@ -732,6 +749,38 @@ mod tests {
             a.contains(r"-ss 2.969633 -f image2 -pattern_type sequence -start_number 1 -framerate 24 -i C:\shots\shot_%04d.png -map 0:v:0 "),
             "{a}"
         );
+    }
+
+    /// GPU upload: planes come out of the scaler with the quality's flags: a picture at its own size as the source's
+    /// layout (the scaler passes it through), a preview's scaled one as 4:2:2. Only a preview's pool (`scaled`) streams
+    /// the scaled ones, and only while the GPU composes (`planes`).
+    #[test]
+    fn preview_planes_are_scaled_4_2_2_for_the_preview_only() {
+        use crate::yuv::{Matrix, Sub};
+        let p = Path::new("a.mp4");
+        let y = Yuv { sub: Sub::S420, full: false, matrix: Matrix::Bt709 };
+        let a = args(&DecSpec { planes: Some(y), w: 1920, h: 1080, scaler: "lanczos", ..spec(p) }).join(" ");
+        assert!(a.ends_with("start_time=0,scale=1920:1080:flags=lanczos,format=yuv420p -f rawvideo -"), "{a}");
+        let a = args(&DecSpec { planes: Some(y.preview()), ..spec(p) }).join(" ");
+        assert!(a.ends_with("start_time=0,scale=960:540:flags=fast_bilinear,format=yuv422p -f rawvideo -"), "{a}");
+        let m = MediaRef { planes: Some(y), ..crate::composite::tests::media(1920, 1080).as_ref().clone() };
+        let mut pool = DecoderPool::default();
+        for (planes, scaled, own, preview) in
+            [(false, false, None, None), (false, true, None, None), (true, false, Some(y), None), (true, true, Some(y), Some(y.preview()))]
+        {
+            (pool.planes, pool.scaled) = (planes, scaled);
+            assert_eq!(pool.want(&m, 1920, 1080, Quality::Preview), own);
+            assert_eq!(pool.want(&m, 960, 540, Quality::Preview), preview);
+            assert_eq!(pool.want(&m, 480, 270, Quality::Draft), preview);
+            assert_eq!(pool.approx(&m, 960, 540, Quality::Preview), preview.is_some());
+            assert!(!pool.approx(&m, 1920, 1080, Quality::Preview), "the exact planes");
+            assert_eq!(pool.want(&m, 960, 540, Quality::Good), None);
+            assert_eq!(pool.want(&m, 960, 540, Quality::Best), None);
+        }
+        // Bytes a frame: 4:2:2 at 960x540 is half its RGBA.
+        assert_eq!(pool.frame_bytes(&m, 960, 540, Quality::Preview), 960 * 540 * 2);
+        pool.scaled = false;
+        assert_eq!(pool.frame_bytes(&m, 960, 540, Quality::Preview), 960 * 540 * 4);
     }
 
     /// R20: a chunk is 1 s of frames, or fewer when the chunk and those decoding ahead would pass `BACK_BYTES`.

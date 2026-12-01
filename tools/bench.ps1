@@ -40,6 +40,7 @@ $tests = @(
     'aplug::tests::bench_vst3_block_overhead',
     'gpu::tests::bench_compose',
     'worker::tests::bench_decode',
+    'worker::tests::bench_preview_upload',
     'mvfx::temporal_tests::bench_mvfx_1080p',
     'gpu::film::tests::bench_film',
     'worker::tests::bench_ram_preview',
@@ -227,6 +228,14 @@ foreach ($n in @('1', '4')) {
     $y = Rows 'decode' | Where-Object { $_.streams -eq $n -and $_.format -eq 'planes' } | Select-Object -First 1
     if ($r -and $y) { L "| $n | $($r.fps) frames/s | $($y.fps) frames/s | $($r.mb_per_frame) / $($y.mb_per_frame) MB |" }
 }
+L ''
+L '### At the preview''s sizes'
+L ''
+L 'The four layers at Preview (Auto), 960x540, and Draft, 480x270 (`bench_preview_upload`): each picture decoded as RGBA, as a render decodes it (and the preview did before), or as the 4:2:2 planes at the picture''s size the preview''s decoders give while the GPU composes, within 6 in 255 of that RGBA. *Decoders*: four streams at once, 240 frames each, unpaced. *Compose*: the four decoded pictures composed on the GPU, uploads included (median of 30). *Unpaced*: the worker''s frames per second composing on the GPU, decoding included.'
+L ''
+L '| Quality (size) | Pictures | Decoders | Bytes a picture | Compose | Unpaced |'
+L '|---|---|---|---|---|---|'
+foreach ($r in Rows 'preview_upload') { L "| $(if ($r.quality -eq 'preview') { 'Preview' } else { 'Draft' }) ($($r.size)) | $(if ($r.format -eq 'planes') { '4:2:2 planes' } else { 'RGBA' }) | $($r.decode_fps) frames/s | $($r.mb_per_frame) MB | $($r.compose_ms) ms | $($r.unpaced_fps) fps |" }
 L ''
 L '## Float compositor (4 layers, 32-bit floating point, R40b)'
 L ''
