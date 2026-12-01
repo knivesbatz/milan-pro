@@ -1,7 +1,8 @@
 //! Options › Preferences (VEGAS_UI_SPEC.md §5.15.1): three rows of tabs. Every page is live or says why a control is
 //! not (R49): General, Video, Preview Device, Audio, Audio Device, VST Effects, Editing, Display and Milan Pro's Update;
-//! File I/O and Deprecated Features hold VEGAS switches for readers and plug-ins Milan Pro does not have; MIDI, CD
-//! Settings, Sync and External Control & Automation are not planned (R59).
+//! File I/O and Deprecated Features hold VEGAS switches for readers and plug-ins Milan Pro does not have. R59: MIDI (the
+//! ports Milan Pro may use), CD Settings (burning) and Sync (MIDI timecode and clock); External Control & Automation is
+//! not planned (R59).
 use eframe::egui::{self, *};
 use crate::ui::widgets;
 use crate::settings::Prefs;
@@ -24,9 +25,12 @@ pub const VIDEO: usize = 1;
 pub const PREVIEW_DEVICE: usize = 2;
 pub const AUDIO: usize = 3;
 pub const AUDIO_DEVICE: usize = 4;
+pub const MIDI: usize = 5;
 pub const VST_EFFECTS: usize = 6;
 const EDITING: usize = 7;
 pub const DISPLAY: usize = 8;
+pub const CD_SETTINGS: usize = 9;
+pub const SYNC: usize = 10;
 const FILE_IO: usize = 12;
 const DEPRECATED: usize = 13;
 
@@ -43,12 +47,16 @@ pub struct PrefsDialog {
     /// R49: the Display page's Envelope Type and Snap Type choices.
     env_kind: usize,
     snap_kind: usize,
+    /// R59: the MIDI (output, input) ports, listed once per opening of the MIDI or Sync page, and only with `devices`
+    /// (never in tests or the screenshot harness).
+    midi_ports: Option<(Vec<String>, Vec<String>)>,
+    pub devices: bool,
 }
 
 impl PrefsDialog {
     pub fn open(&mut self, prefs: &Prefs) {
         self.draft = Some(prefs.clone());
-        (self.inputs, self.outputs, self.monitors) = (None, None, None);
+        (self.inputs, self.outputs, self.monitors, self.midi_ports) = (None, None, None, None);
     }
 
     /// Open on page `tab` (`DISPLAY`, `AUDIO_DEVICE`, `PREVIEW_DEVICE`; screenshot harness).
@@ -80,6 +88,14 @@ impl PrefsDialog {
         let (tab, track, inputs, outputs) = (&mut self.tab, &mut self.track, &mut self.inputs, &mut self.outputs);
         let monitors = &mut self.monitors;
         let kinds = (&mut self.env_kind, &mut self.snap_kind);
+        let devices = self.devices;
+        let midi_ports = &mut self.midi_ports;
+        let ports = |p: &mut Option<(Vec<String>, Vec<String>)>| {
+            p.get_or_insert_with(
+                || if devices { (crate::engine::midi::output_ports(), crate::engine::midi::input_ports()) } else { Default::default() },
+            )
+            .clone()
+        };
         let (hit, close) = super::modal(ctx, "preferences", "Preferences", vec2(433.0, 670.0), |ui| {
             super::tabs(ui, rows, tab);
             super::page(ui, 540.0, |ui| match *tab {
@@ -97,6 +113,13 @@ impl PrefsDialog {
                 VST_EFFECTS => vst_effects(ui, d),
                 EDITING => editing(ui, d),
                 DISPLAY => display(ui, d, track, kinds),
+                MIDI => {
+                    if midi(ui, d, &ports(midi_ports), devices) {
+                        *midi_ports = None;
+                    }
+                }
+                CD_SETTINGS => cd_settings(ui, d),
+                SYNC => sync(ui, d, &ports(midi_ports)),
                 FILE_IO => file_io(ui),
                 DEPRECATED => deprecated(ui),
                 k if k == update_tab() => update(ui, d),
@@ -136,8 +159,131 @@ fn tidy(p: &mut Prefs) {
 
 /// Why a Preferences page has no settings yet.
 fn page_why(_page: &str) -> Why {
-    // MIDI, CD Settings, Sync, External Control & Automation.
+    // External Control & Automation: control surfaces (Mackie Control and the like) are not built (REMAINING.md R59).
     NotPlanned("R59")
+}
+
+/// R59: the MIDI page: which MIDI ports Milan Pro may use (the Sync page offers those). True when Refresh was pressed.
+fn midi(ui: &mut Ui, d: &mut Prefs, (outs, ins): &(Vec<String>, Vec<String>), devices: bool) -> bool {
+    ui.label("Milan Pro has no MIDI tracks: its MIDI ports carry MIDI timecode and clock (Preferences › Sync).");
+    ui.add_space(4.0);
+    let none = if devices { "None found." } else { "None listed (devices are off in this run)." };
+    for (title, ports, off) in [
+        ("Make these MIDI output ports available:", outs, &mut d.midi.off_outputs),
+        ("Make these MIDI input ports available:", ins, &mut d.midi.off_inputs),
+    ] {
+        ui.label(title);
+        super::field_box(ui, 4, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(16.0 * 5.0);
+            if ports.is_empty() {
+                ui.label(none);
+            }
+            for p in ports {
+                let mut on = !off.contains(p);
+                if widgets::checkbox(ui, &mut on, p.as_str()).changed() {
+                    off.retain(|x| x != p);
+                    if !on {
+                        off.push(p.clone());
+                    }
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+    devices && widgets::push_button(ui, "Refresh").on_hover_text("List the MIDI ports again").clicked()
+}
+
+/// A port combo of the Sync page: None or one of `ports` (a saved port no longer there is shown as such).
+fn port_combo(ui: &mut Ui, id: &str, value: &mut Option<String>, ports: &[String]) {
+    let shown = match value {
+        None => "None".to_string(),
+        Some(p) if ports.contains(p) => p.clone(),
+        Some(p) => format!("{p} (not connected)"),
+    };
+    widgets::combo(ui, id, COMBO_W, shown, |ui| {
+        ui.selectable_value(value, None, "None");
+        for p in ports {
+            ui.selectable_value(value, Some(p.clone()), p.as_str());
+        }
+    });
+}
+
+/// R59: the Sync page: Options › Timecode's ports, MIDI timecode's frame rate and the chase's freewheel.
+fn sync(ui: &mut Ui, d: &mut Prefs, (outs, ins): &(Vec<String>, Vec<String>)) {
+    use crate::engine::midi::MtcRate;
+    let avail = |ports: &[String], off: &[String]| ports.iter().filter(|p| !off.contains(p)).cloned().collect::<Vec<_>>();
+    let (outs, ins) = (avail(outs, &d.midi.off_outputs), avail(ins, &d.midi.off_inputs));
+    let m = &mut d.midi;
+    ui.label("Generate MIDI Timecode settings (Options › Timecode, while the timeline plays):");
+    super::field_box(ui, 4, |ui| {
+        ui.set_width(ui.available_width());
+        super::row(ui, "Output device:", LABEL_W, true, |ui| port_combo(ui, "sync_mtc_out", &mut m.mtc_out, &outs));
+        super::row(ui, "Frame rate:", LABEL_W, true, |ui| {
+            widgets::combo(ui, "sync_mtc_rate", COMBO_W, m.mtc_rate.name(), |ui| {
+                for r in MtcRate::ALL {
+                    ui.selectable_value(&mut m.mtc_rate, r, r.name());
+                }
+            });
+        });
+    });
+    ui.add_space(6.0);
+    ui.label("Generate MIDI Clock settings (24 clocks a beat at the ruler's tempo):");
+    super::field_box(ui, 4, |ui| {
+        ui.set_width(ui.available_width());
+        super::row(ui, "Output device:", LABEL_W, true, |ui| port_combo(ui, "sync_clock_out", &mut m.clock_out, &outs));
+    });
+    ui.add_space(6.0);
+    ui.label("Trigger from MIDI Timecode settings (the timeline chases the timecode in):");
+    super::field_box(ui, 4, |ui| {
+        ui.set_width(ui.available_width());
+        super::row(ui, "Input device:", LABEL_W, true, |ui| port_combo(ui, "sync_mtc_in", &mut m.mtc_in, &ins));
+        super::row(ui, "Freewheel (frames):", LABEL_W, true, |ui| {
+            widgets::spin(ui, &mut m.freewheel_frames, 1.0, |s| s.range(1..=120))
+                .on_hover_text("How long playback goes on when the timecode stops, before it stops too")
+        });
+        ui.label(RichText::new("The frame rate of incoming timecode is read from the timecode itself.").small());
+    });
+    if default_all(ui) {
+        let keep = (m.off_outputs.clone(), m.off_inputs.clone(), m.generate_mtc, m.generate_clock, m.trigger_mtc);
+        *m = Default::default();
+        (m.off_outputs, m.off_inputs, m.generate_mtc, m.generate_clock, m.trigger_mtc) = keep;
+    }
+}
+
+/// R59: the CD Settings page: how Tools › Burn Disc writes an audio CD, and Add as CD Track's gap.
+fn cd_settings(ui: &mut Ui, d: &mut Prefs) {
+    let c = &mut d.cd;
+    ui.label("Audio CD burning:");
+    super::field_box(ui, 4, |ui| {
+        ui.set_width(ui.available_width());
+        super::row(ui, "Write speed:", LABEL_W, true, |ui| {
+            let name = |x: u32| if x == 0 { "Maximum".to_string() } else { format!("{x}x") };
+            widgets::combo(ui, "cd_speed", COMBO_W, name(c.write_speed), |ui| {
+                for x in [0, 1, 2, 4, 8, 16, 24, 32, 48] {
+                    ui.selectable_value(&mut c.write_speed, x, name(x));
+                }
+            });
+        });
+        widgets::checkbox(ui, &mut c.underrun_protection, "Buffer underrun protection (when the drive has it)");
+        widgets::checkbox(ui, &mut c.close_disc, "Close the disc after a Track-at-Once burn (CD players read only closed discs)");
+    });
+    ui.add_space(6.0);
+    ui.label("Audio CD layout:");
+    super::field_box(ui, 4, |ui| {
+        ui.set_width(ui.available_width());
+        super::row(ui, "Gap before a track Add as CD Track adds (seconds):", 300.0, true, |ui| {
+            widgets::spin(ui, &mut c.track_gap, 0.1, |s| s.range(0.0..=10.0).max_decimals(1))
+        });
+    });
+    ui.label(
+        RichText::new("Disc-at-Once burns keep the layout's own gaps; Track-at-Once burns have the drive's 2 seconds before each track.").small(),
+    );
+    if default_all(ui) {
+        let keep = (c.burn_drive.clone(), c.extract_drive.clone());
+        *c = Default::default();
+        (c.burn_drive, c.extract_drive) = keep;
+    }
 }
 
 fn general(ui: &mut Ui, d: &mut Prefs) {

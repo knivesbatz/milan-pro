@@ -9,8 +9,9 @@ use crate::history::History;
 use crate::project::*;
 use crate::ui::{EnvSel, Selection};
 use super::super::keymap::Command::*;
-use super::super::menus::{self, Fixed, M, M::*, Mark, NotPlanned, cmd, entry, off, sep, sub};
+use super::super::menus::{self, Fixed, M, M::*, Mark, cmd, entry, off, sep, sub};
 use super::super::theme;
+use crate::settings::TimeShown;
 use super::ruler::band_rows;
 use super::{FADE_PX, GROUP_H, Geo, Head, Rename, Row, TlState, envelopes};
 
@@ -1222,11 +1223,13 @@ const LOOP_BAR: &[M] = &[
     C("Selectively Prerender V&ideo...", Prerender),
 ];
 
+// R59: what the time display shows: the cursor, or (Preferences › Sync's ports) the MIDI timecode coming in, the timecode
+// going out, the clock going out.
 const TIME_DISPLAY: &[M] = &[
-    R("Time at Cursor", true, Fixed("the only mode until MIDI timecode (VEGAS long tail R59)")),
-    X("MIDI Timecode In", NotPlanned("R59")),
-    X("MIDI Timecode Out", NotPlanned("R59")),
-    X("MIDI Clock Out", NotPlanned("R59")),
+    C("Time at &Cursor", TimeDisplayShows(TimeShown::Cursor)),
+    C("MIDI Timecode &In", TimeDisplayShows(TimeShown::MidiIn)),
+    C("MIDI Timecode &Out", TimeDisplayShows(TimeShown::MidiOut)),
+    C("MIDI Cl&ock Out", TimeDisplayShows(TimeShown::ClockOut)),
     S,
     Sub("Time Format", menus::RULER_FORMATS),
     S,

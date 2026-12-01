@@ -53,7 +53,7 @@ re-checked on 2026-11-26.
 | Colour management | `OpenColorIO.dll`, `OpenColorIO\` (empty on this machine: the ACES configs are fetched or installed separately) | VEGAS 15 ships OCIO for its ACES mode. Milan Pro composites in sRGB 8-bit (32-bit float is R40b) and has no OCIO. |
 | Error reporting | `ErrorReport.dll`, `ErrorReportClient.exe`, `ErrorReportLauncher.exe`, `ErrorReportConfig.xml`, `CreateMinidumpx64.exe`, `dbghelp.dll` | A crash-report pipeline with minidumps. Milan Pro's R44 diagnostic report and crash offer follow the same shape (a report file the user can read before sending). |
 | Layouts | `Standard Layouts\Audio Mixing.VegasWindowLayout`, `Color Correction.VegasWindowLayout`, `Default Expanded Edit Mode.VegasWindowLayout`, `Vegas 14 Default.VegasWindowLayout` | The four built-in window layouts VEGAS 15 ships. Milan Pro's built-ins (`src/ui/dock.rs`, `Builtin`) add VEGAS 23's Source and Timeline Top layouts. |
-| Disc authoring | `sfdvd.dll`, `bdmux\`, `ProDiscAPI.dll`, `sfcd.cdd.dll`, `sfcdfs.dll`, `sfcdix.dll`, `sfcdsim.cdd.dll`, `sfld.ldd.dll`, `sfldsim.ldd.dll`, `sfscsi.dll`, `sfspti.dll`, `discdrv.dll`, `ScriptPortal.MediaSoftware.SfBdMuxCom.dll` | Audio CD, DVD and Blu-ray burning. Not planned in Milan Pro except an audio/data CD path if asked (R59). |
+| Disc authoring | `sfdvd.dll`, `bdmux\`, `ProDiscAPI.dll`, `sfcd.cdd.dll`, `sfcdfs.dll`, `sfcdix.dll`, `sfcdsim.cdd.dll`, `sfld.ldd.dll`, `sfldsim.ldd.dll`, `sfscsi.dll`, `sfspti.dll`, `discdrv.dll`, `ScriptPortal.MediaSoftware.SfBdMuxCom.dll` | Audio CD, DVD and Blu-ray burning. Milan Pro burns audio CDs (Track-at-Once and Disc-at-Once) and extracts them through Windows IMAPI2 and the CD-ROM IOCTLs (R59); DVD and Blu-ray are not planned. |
 | Online services | `Online\` (MAGIX account, YouTube, Vimeo, Facebook upload DLLs, OAuth), `sfmarket2.dll` | Upload from the Render dialog. Not in Milan Pro. |
 | Music identification | `gnsdk_*.dll` + `gnsdk_license.txt` (Gracenote) | Used by the Audio CD features. Not in Milan Pro. |
 | Stabiliser | `proDADMercalli20.dll` | The third-party library behind the Stabilize OFX plug-in; the plug-in cannot load without it (section 6.1). |
@@ -324,8 +324,8 @@ Control surfaces (Mackie Control, PreSonus FaderPort, Frontier TranzPort, a gene
 driver) plug into VEGAS through the DLLs in `External Control Drivers\`, configured on the Preferences › External
 Control & Automation page; Contour ShuttlePRO/Xpress profiles are `.pref` files for the Contour driver. Video devices
 (AJA, Decklink, FireWire DV) and audio devices (ASIO, DirectSound) are driver DLLs of the same kind. None of these
-interfaces is public. Milan Pro's position: control surfaces and MIDI are the R59 long tail (a `midir`-based path is
-feasible if asked), ASIO is not shipped for licensing reasons, SDI output is not planned.
+interfaces is public. Milan Pro's position: MIDI timecode and clock are built on `midir` (R59); control surfaces stay
+not planned (R59), ASIO is not shipped for licensing reasons, SDI output is not planned.
 
 ---
 
@@ -384,12 +384,12 @@ Deprecated Features, and Options › Export / Import Preferences.
 | Preview Device | The external monitor device (Windows secondary display, AJA, Decklink, DV) and its options | The second-window external preview (R14); the device list is R49 |
 | Audio | Metering, recording defaults, downmix | R8/R9 options; the page goes live in R49 |
 | Audio Device | Device type (Sound Mapper, Classic Wave, ASIO), playback and record devices, buffering | Live, with WASAPI Exclusive as Milan's own type and no ASIO ([COMPATIBILITY.md](COMPATIBILITY.md)) |
-| MIDI | MIDI in/out devices | Labelled "not planned" (R59) |
+| MIDI | MIDI in/out devices | Live (R59): the ports Milan Pro may use, for MIDI timecode and clock |
 | VST Effects | Search folders, rescan | Milan Pro's VST3/CLAP folders and rescan live on the Plug-In Manager and the VST page (R34, R35) |
 | Editing | Cut-to-overlap, quick fade lengths, still image length, Auto Crossfade and ripple defaults, JKL speeds | Live (R1 to R4) |
 | Display | Track, envelope and snap colours, icon colour strength, button highlight colour, interface type, docking options | Live: the colours are the look's tokens; the docking checkboxes drive `src/ui/dock.rs` |
-| CD Settings | Burn drive and speed | Labelled "not planned" (R59) |
-| Sync | MIDI timecode and clock generation / triggering | Labelled "not planned" (R59) |
+| CD Settings | Burn drive and speed | Live (R59): write speed, buffer underrun protection, close the disc, Add as CD Track's gap |
+| Sync | MIDI timecode and clock generation / triggering | Live (R59): MTC out and its rate, clock out, MTC in and freewheel |
 | External Control & Automation | Control surfaces, automation recording options | The automation options are live (R8c); control surfaces are R59 |
 | File I/O (23) | Decoder choices per format, proxy settings | Decoder choices are FFmpeg's; proxies in Project Media |
 | Deprecated Features (23) | Re-enable features VEGAS removed | No equivalent |

@@ -2,6 +2,8 @@
 //! title tabs, 75×23 push buttons) and the dialogs themselves.
 mod about;
 mod archive;
+// R59: Burn Disc › Audio CD and Extract Audio from CD.
+pub mod audio_cd;
 mod audio_transition;
 pub mod button_set;
 pub mod command_props;
@@ -38,6 +40,7 @@ mod welcome;
 pub use about::about;
 pub use button_set::ButtonSet;
 pub use archive::ArchiveDlg;
+pub use audio_cd::{BurnAnswer, BurnDialog, ExtractAnswer, ExtractDialog};
 pub use audio_transition::AudioTransition;
 pub use command_props::CommandProps;
 pub use customize_keys::CustomizeKeys;

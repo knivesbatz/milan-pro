@@ -1288,7 +1288,7 @@ pub fn draw_timeline(
     tracks::paint(&painter, &g, &rows, &heads, project, sel);
     tracks::paint_reorder(&painter, &g, &rows, &st);
     let display = Rect::from_min_size(rect.min, vec2(header_w, t.m.time_display_h.min(t.m.band_h)));
-    ruler::draw_time_display(&painter, display, project, crumbs.len() > 1, opts.time_colors);
+    ruler::draw_time_display(&painter, display, project, crumbs.len() > 1, opts.time_colors, crate::ui::time_text(ui.ctx()).as_deref());
     if crumbs.len() > 1 {
         breadcrumb(ui, display, crumbs);
     }

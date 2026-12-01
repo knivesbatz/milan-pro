@@ -10,7 +10,8 @@ use super::{Geo, Rename, TlState, SNAP_PX};
 /// Time display at the top of the track list (§5.9.1): the cursor timecode right-aligned with 8 px padding.
 /// `crumbs`: R6b's breadcrumb runs along the top, so the time sits lower.
 /// R58: `colors` are the time display menu's Text Color and Background Color (None: the look's).
-pub(super) fn draw_time_display(p: &Painter, r: Rect, project: &Project, crumbs: bool, colors: [Option<[u8; 3]>; 2]) {
+/// `text`: R59's MIDI timecode or clock in place of the cursor time.
+pub(super) fn draw_time_display(p: &Painter, r: Rect, project: &Project, crumbs: bool, colors: [Option<[u8; 3]>; 2], text: Option<&str>) {
     let t = theme::get();
     // The big LCD (UI_SPEC.md §5): a navy read-out well with its dot grid on the chrome, segmented digits.
     crate::ui::widgets::metal(p, r, &t.metal);
@@ -24,7 +25,7 @@ pub(super) fn draw_time_display(p: &Painter, r: Rect, project: &Project, crumbs:
         None => crate::ui::widgets::lcd_well(p, well, true, true),
     }
     let cy = r.center().y.round();
-    let tc = project.settings.ruler_time(project.timeline.cursor_position);
+    let tc = text.map_or_else(|| project.settings.ruler_time(project.timeline.cursor_position), str::to_string);
     let (y, h) = if crumbs { (cy + 7.0, 13.0) } else { (cy, (well.height() - 12.0).clamp(11.0, 22.0)) };
     let at = pos2(well.max.x - 8.0, y);
     match colors[0] {

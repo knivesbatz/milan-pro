@@ -31,6 +31,16 @@ the minor number for feature releases, the patch number for fixes.
   undo step.
 - **Red Eye Reduction:** a video FX (one or two keyframable eye circles), added by the video event menu's Red Eye
   Reduction... with its FX window open.
+- **Audio CD (R59):** Tools › Lay Out Audio CD from Events (a CD track region over each run of audio events) and
+  Project Media's Add as CD Track; Project Properties › Audio CD (UPC/MCN, first track number); Tools › Burn Disc ›
+  Track-at-Once and Disc-at-Once Audio CD, rendered at 44.1 kHz/16-bit and written through Windows IMAPI2 (Disc-at-Once
+  with the layout's gaps, indexes, ISRCs, emphasis, copy protection and UPC); File › Extract Audio from CD (the chosen
+  tracks to WAV files in the project's folder, added to Project Media); Preferences › CD Settings. The dialogs list the
+  drives in the background and say when there is no writable drive or no disc.
+- **MIDI timecode and clock (R59):** Options › Timecode › Generate MIDI Timecode (24, 25, 29.97 drop-frame or 30 fps),
+  Generate MIDI Clock (at the ruler's tempo, with Song Position Pointer) and Trigger from MIDI Timecode (the timeline
+  chases incoming MTC, with a freewheel); Preferences › MIDI and › Sync choose the ports; the time display can show the
+  timecode in or out and the clock out. Through the `midir` crate (MIT).
 - **Media analysis in the background (14.14):** the loudness of every audio stream of imported media is measured on
   a worker thread with the Loudness Meters' meter (EBU R 128 / BS.1770-4: integrated loudness, loudness range, true
   peak, sample peak; within 0.01 LU of FFmpeg's `ebur128`), kept with the media, shown in Media Properties and as

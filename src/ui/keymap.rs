@@ -419,6 +419,13 @@ pub enum Command {
     StopPreview,
     AutoPreview(bool),
     MasterSolo,
+    /// R59: Tools › Lay Out Audio CD from Events; Tools › Burn Disc › Track-at-Once (false) / Disc-at-Once (true) Audio
+    /// CD...; File › Extract Audio from CD...; what the time display shows (Time at Cursor, MIDI Timecode In / Out, MIDI
+    /// Clock Out). Options › Timecode's three switches are `MidiTimecode`, `MidiClock` and `MidiTrigger`.
+    LayOutAudioCd,
+    BurnAudioCd(bool),
+    ExtractAudioCd,
+    TimeDisplayShows(crate::settings::TimeShown),
 }
 
 use Command::*;

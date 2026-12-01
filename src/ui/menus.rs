@@ -190,6 +190,12 @@ pub struct CmdState {
     /// R58: Options › Slip All Takes; the time display's Text Color and Background Color (None: Default).
     pub slip_all_takes: bool,
     pub time_colors: [Option<[u8; 3]>; 2],
+    /// R59: the project has audio events (Lay Out Audio CD from Events) / Audio CD track regions (Burn Disc); Options ›
+    /// Timecode's Generate MIDI Timecode, Generate MIDI Clock and Trigger from MIDI Timecode; what the time display shows.
+    pub audio_events: bool,
+    pub cd_layout: bool,
+    pub midi: [bool; 3],
+    pub time_shown: crate::settings::TimeShown,
     /// R57: the focus video event's media takes Media FX; the focus event's media is a subclip (Open Parent Media in
     /// Trimmer); it has sound Beat Detection can read; View › Mixer Preview Fader; a preview plays; Auto Preview of
     /// Project Media and of the Explorer; the master's Solo.
@@ -380,6 +386,10 @@ impl CmdState {
             BeatDetection => self.sound_clip,
             StopPreview => self.previewing,
             ImportBwf | PreviewFader | AutoPreview(_) | MasterSolo => true,
+            // R59.
+            LayOutAudioCd => self.audio_events,
+            BurnAudioCd(_) => self.cd_layout,
+            ExtractAudioCd | MidiTimecode | MidiClock | MidiTrigger | TimeDisplayShows(_) => true,
             ExportSubtitles => self.subtitle_tracks,
             Window(_) | ShowWindow(_) => true,
             _ => false,
@@ -449,6 +459,10 @@ impl CmdState {
             PreviewFader => self.preview_fader,
             AutoPreview(explorer) => self.auto_preview[explorer as usize],
             MasterSolo => self.master_solo,
+            MidiTimecode => self.midi[0],
+            MidiClock => self.midi[1],
+            MidiTrigger => self.midi[2],
+            TimeDisplayShows(k) => self.time_shown == k,
             Multicam => self.multicam,
             MulticamAudio => self.multicam_audio,
             MulticamFullFrame => self.multicam_full,
@@ -524,7 +538,7 @@ pub fn unfinished(c: Command) -> Option<Why> {
     Some(match c {
         // Shift+F1 context help: every control already says what it does (and why it is greyed) when hovered.
         WhatsThis => Fixed("hover text does its job: every control says what it does, and why, when it is greyed"),
-        DeviceExplorer | Dashboard | MotionTracking | TextToSpeech | MidiTimecode | MidiClock | MidiTrigger => NotPlanned("R59"),
+        DeviceExplorer | Dashboard | MotionTracking | TextToSpeech => NotPlanned("R59"),
         SnapMarkers | Waveforms | EventButtons | FadeLengths | EdgeFrames | TakeInfo | EventHeaders => ALWAYS_ON,
         _ => return None,
     })
@@ -640,6 +654,7 @@ pub fn cmd(ui: &mut Ui, label: &str, c: Command) {
             | SetChannels(_)
             | SetStream(_)
             | SetPair(_)
+            | TimeDisplayShows(_)
             | Loudness(super::loudness::LoudCmd::Mode(_) | super::loudness::LoudCmd::Range(_) | super::loudness::LoudCmd::Wide(_))
     );
     let mark = match st.checked(c) {
@@ -686,9 +701,8 @@ pub enum M {
     C(&'static str, Command),
     /// Not available: greyed out, saying why on hover.
     X(&'static str, Why),
-    /// Not available, shown with a fixed check / radio state.
+    /// Not available, shown with a fixed check state. (R59 made the time display's last fixed radio row live.)
     K(&'static str, bool, Why),
-    R(&'static str, bool, Why),
     S,
     Sub(&'static str, &'static [M]),
     /// Items shown in place (shared blocks).
@@ -715,7 +729,6 @@ fn show_item(ui: &mut Ui, item: &M) {
         C(l, c) => cmd(ui, l, *c),
         X(l, w) => off(ui, l, *w),
         K(l, on, w) => inert(ui, l, Mark::Check(*on), *w),
-        R(l, on, w) => inert(ui, l, Mark::Radio(*on), *w),
         S => sep(ui),
         Sub(l, items) => sub(ui, l, true, |ui| show(ui, items)),
         Inline(items) => show(ui, items),
@@ -799,7 +812,7 @@ pub const FILE: &[M] = &[
     S,
     Sub("&Import", IMPORT),
     Sub("E&xport", EXPORT),
-    X("&Extract Audio from CD...", NotPlanned("R59")),
+    C("&Extract Audio from CD...", ExtractAudioCd),
     S,
     C("Welcome Screen", Welcome),
     C("&Properties...", Properties),
@@ -1178,12 +1191,12 @@ pub const TOOLS: &[M] = &[
     C("Build Dynamic RAM Previe&w", RamPreview),
     C("Clear Dynamic RAM Preview", ClearRamPreview),
     S,
-    X("&Lay Out Audio CD from Events", NotPlanned("R59")),
+    C("&Lay Out Audio CD from Events", LayOutAudioCd),
     Sub(
         "&Burn Disc",
         &[
-            X("&Track-at-Once Audio CD...", NotPlanned("R59")),
-            X("&Disc-at-Once Audio CD...", NotPlanned("R59")),
+            C("&Track-at-Once Audio CD...", BurnAudioCd(false)),
+            C("&Disc-at-Once Audio CD...", BurnAudioCd(true)),
             X("&DVD...", NotPlanned("R59")),
             X("&Blu-ray Disc...", Fixed("not feasible: needs AACS licensing (VEGAS long tail R59)")),
         ],
@@ -1425,7 +1438,7 @@ pub fn greyed(items: &[M], out: &mut Vec<(String, Why)>) {
     for item in items {
         let row = match item {
             C(l, c) => unfinished(*c).map(|w| (*l, w)),
-            X(l, w) | K(l, _, w) | R(l, _, w) => Some((*l, *w)),
+            X(l, w) | K(l, _, w) => Some((*l, *w)),
             Sub(_, items) | Inline(items) => {
                 greyed(items, out);
                 None
@@ -2280,6 +2293,9 @@ mod tests {
             parent_media: true,
             sound_clip: true,
             previewing: true,
+            // R59.
+            audio_events: true,
+            cd_layout: true,
             ..Default::default()
         };
         let mut cmds: Vec<Command> = keymap::TABLE.iter().map(|r| r.0).collect();
@@ -2291,7 +2307,7 @@ mod tests {
             let live = everything.enabled(c);
             assert_eq!(live, unfinished(c).is_none(), "{c:?}: live {live}, reason {:?}", unfinished(c));
         }
-        // Every greyed menu row has a reason by construction (`X`, `K`, `R` carry one); the list has them all.
+        // Every greyed menu row has a reason by construction (`X`, `K` carry one); the list has them all.
         let mut rows = Vec::new();
         greyed(MENUS[5].1, &mut rows);
         // R58 built Slip All Takes and the rest of the event long tail: nothing waits on it any more.
