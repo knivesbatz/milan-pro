@@ -98,7 +98,7 @@ plan::compile ───────────────► Plan (pure number
    │ plan::compile_audio            │ plan::frame_plan(n) once per frame
    ▼                                ▼
 AudioPlan ──► mix::Mixer ──►    worker ("milan-video")
-              ("milan-mix")       ├─ vdecode: ffmpeg streams → RGBA frames (+ proxies, prerendered sections, disk cache)
+              ("milan-mix")       ├─ vdecode: ffmpeg streams → RGBA frames, or planes for the GPU (+ proxies, prerendered sections, disk cache)
               afx chains,         ├─ generate / OFX host for generated and plug-in pictures
               aplug (VST3/CLAP)   └─ Compositor: CpuCompositor (composite.rs) or GpuCompositor (gpu/)
                   │                                │
@@ -122,7 +122,18 @@ preview, playback and render all read the same plan, what is seen is what is ren
 the size the frame needs. A request near a stream's position reads on; anything else starts a new stream. Reverse
 playback decodes forward in chunks that end at the wanted frame. Draft and Preview quality read the proxy when there is
 one; prerendered sections and the optional disk cache for heavy sources (HEVC, AV1, 4K) stand in for decoding when they
-match the plan's hash.
+match the plan's hash. While the GPU compositor composes an 8-bit project, a source drawn at its own size streams its
+decoder's planes instead (GPU upload, `engine/yuv.rs`): 8-bit 4:2:0 or 4:2:2 (`yuv420p`, `yuv422p`; 1.5 or 2 bytes a
+pixel instead of 4), even-sized, square-pixel, opaque, without a view transform, with a known matrix (the import probe
+notes `MediaItem::planes`; `MediaRef::planes`). FFmpeg converts exactly such a picture to RGBA with swscale's unscaled
+SIMD converter (nearest chroma, 16-bit fixed point), which `YuvImage::to_rgba` and `gpu/yuv.wgsl` repeat bit for bit,
+so the picture is the RGBA decoder's whichever converts it. The GPU uploads the planes into one `R8Uint` texture and
+draws straight from them (composite.wgsl's draw over yuv.wgsl's `texel`), or converts them first when a step reads the
+source more than once (resampling, FX, transitions); a CPU step converts once, and the frame keeps its RGBA beside its
+planes (the source cache counts both). A hardware-decoded stream's planes are the software decoder's (NV12 repacked),
+so the GPU shows what a software-decoded render shows. Scaled pictures, odd sizes, other layouts and depths and float
+projects stay RGBA: swscale's filtered paths interpolate chroma and round differently, which planes cannot reproduce
+within the parity tolerance.
 
 **Compositor** (`engine/composite.rs`, `engine/gpu/`). A `Compositor` trait with two implementations. The CPU one
 blends premultiplied 8-bit layers bottom to top in row stripes. A 32-bit floating point project (R40b, `engine/wide`) runs the same steps in f32 (`wide/compose.rs`, and `gpu/wide.rs` on `Rgba16Float` textures) in its working space (video-coded or linear Rec.709, or an ACES color space), from sources decoded at 16 bits or in float, and renders through its view transform at 16 bits. The GPU one (wgpu on Vulkan, R21) gives the same

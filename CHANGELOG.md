@@ -35,6 +35,12 @@ the minor number for feature releases, the patch number for fixes.
   small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
 
 ### Changed
+- **GPU upload:** while the GPU composes, a source drawn at its own size from an 8-bit 4:2:0 or 4:2:2 picture streams
+  from its decoder as its planes (1.5 or 2 bytes a pixel instead of 4) and is drawn straight from them on the GPU,
+  converted exactly as FFmpeg converts it (bit-exact on BT.601/709/2020, SMPTE 240M and FCC, limited and full range).
+  Four full 1080p layers now compose under the 4 ms gate (5.0 to 2.6 ms in an A/B on this machine; 4K 29 to 9 ms), and
+  the decoders deliver such frames 2.5 times as fast (`docs/PERFORMANCE.md`). The CPU compositor, scaled pictures and
+  float projects decode RGBA as before; frame caches, held layers and the disk cache keep and count planes.
 - **VST3 and CLAP effects on mono, 5.1 and 7.1 tracks and busses:** an effect runs in the layout of the event, track,
   bus or master it is on when it takes it (VST3 `setBusArrangements` with mono, stereo, 5.1 and 7.1 arrangements;
   CLAP configurable audio ports or port configurations with the surround channel map), its channels matched to
