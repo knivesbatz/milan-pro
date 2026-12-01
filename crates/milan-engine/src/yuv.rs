@@ -329,8 +329,7 @@ pub(crate) mod tests {
             ("smptebars", "641x361", "yuv422p", "tv", "bt709", "ffv1", false),
             ("testsrc2", "640x360", "yuv444p", "tv", "bt709", "ffv1", false),
         ];
-        let mut ps = ProjectSettings::default();
-        ps.frame_rate = 25.0;
+        let ps = ProjectSettings { frame_rate: 25.0, ..Default::default() };
         let mut worst = 0;
         for (n, (src, size, pix, range, cs, codec, eligible)) in cases.into_iter().enumerate() {
             let path = dir.join(format!("{n}-{src}-{size}-{pix}-{range}-{cs}.mkv"));
