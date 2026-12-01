@@ -8,6 +8,17 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **Media long tail (R57):** Media FX on a file of Project Media (run before every event's Event FX; Video FX, or
+  Audio FX on sound-only media), from Project Media, the video event menu and Tools › Video; Rotate 90° Clockwise /
+  Counterclockwise; Add at Project Frame Rate, Select Timeline Events, Match Project Video Settings, Rename, Refresh,
+  Open Parent Media in Trimmer and View › Auto-Size Columns in Project Media's item menu. Every edit is one undo step.
+- **The preview bus:** Project Media's and the Explorer's Start Preview, Stop Preview and Auto Preview play media
+  beside the timeline (the picture in the Video Preview); the Trimmer plays its sound there, with Loop Playback and
+  Show Video in Preview; View › Mixer Preview Fader adds its strip (Mute, Solo, meter, fader) to the Mixing Console;
+  the Master Bus's Solo solos against it. The Explorer's Favorites.
+- **Tempo Detection and Beat Detection** (VEGAS 23): the tempo of a file's sound (onset envelope and
+  autocorrelation) kept with the media; Beat Detection marks the beats on its events.
+- **File › Import › Broadcast Wave Format...:** WAV files placed at their `bext` time reference.
 - **Event long tail (R58):** Edit › Editing Tool › Shuffle (drag an event past others to change places with them),
   Split Trim (click to split, drag to split and trim the dragged side) and Zoom (drag a band to zoom to it, click to
   zoom in), also on the transport; Options › Slip All Takes; the fade handle menu's Fade In from 6.0 dB / 0 dB /

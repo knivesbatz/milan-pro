@@ -94,8 +94,13 @@ impl MeridianApp {
     }
 
     /// Each frame: where the preview is (what the preview bus has played, else the wall clock), its picture decoded for
-    /// the Video Preview, and its end. A preview with neither sound nor picture (an unreadable file) ends at once.
+    /// the Video Preview, and its end. A preview with neither sound nor picture (an unreadable file) ends at once, and the
+    /// timeline's playback ends it.
     pub(super) fn tick_media_preview(&mut self, ctx: &egui::Context) {
+        // The timeline playing takes the Video Preview back: the preview stops.
+        if self.playing && self.previewing.is_some() {
+            self.stop_media_preview();
+        }
         let Some(p) = &mut self.previewing else { return };
         if let Some(rx) = &p.probe {
             match rx.try_recv() {
