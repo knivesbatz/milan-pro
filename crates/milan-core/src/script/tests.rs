@@ -259,7 +259,8 @@ fn scan_lists_scripts_by_name() {
 #[test]
 fn the_documented_examples_run() {
     let (p, id) = project();
-    let doc = include_str!("../../../../docs/SCRIPTING.md");
+    // A Windows checkout (core.autocrlf) has CRLF line endings.
+    let doc = include_str!("../../../../docs/SCRIPTING.md").replace("\r\n", "\n");
     let blocks: Vec<&str> = doc.split("```rhai\n").skip(1).map(|b| &b[..b.find("```").unwrap()]).collect();
     assert_eq!(blocks.len(), 5);
     // The language tour ends in a throw.

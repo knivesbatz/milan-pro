@@ -249,6 +249,14 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
     super::aplug::set_registry(cache, prefs);
 }
 
+/// Tests that replace the process-wide plug-in registry (`set_registry`) hold this, so tests running in parallel do not
+/// see each other's registry.
+#[cfg(test)]
+pub(crate) fn registry_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// The registry from now on, published to the one in `milan-core` too (R50), which `plugins::find` and
 /// `plugins::catalog` read.
 fn install(r: Registry) {

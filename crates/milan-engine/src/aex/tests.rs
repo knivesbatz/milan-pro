@@ -79,6 +79,7 @@ fn aex_files_are_found_as_after_effects_finds_them() {
 /// is loaded to find this out.
 #[test]
 fn adobe_match_names_are_blocked() {
+    let _registry = crate::ofx::registry_test_lock();
     assert!(blocked(Path::new(r"D:\fx\a.aex"), "ADBE Gaussian Blur 2").is_some());
     assert!(
         blocked(Path::new(r"C:\Program Files\Adobe\Adobe After Effects 2025\Support Files\Plug-ins\Effects\x.aex"), "VEND X")
@@ -147,6 +148,7 @@ pub fn test_plugin_dir() -> PathBuf {
 #[test]
 #[ignore]
 fn aex_scan_lists_the_test_plugin() {
+    let _registry = crate::ofx::registry_test_lock();
     let dir = test_plugin_dir();
     let prefs = AexPrefs { enabled: true, folders: vec![dir.clone()] };
     let only_mine = folders(&prefs).into_iter().filter(|f| f.starts_with(&dir)).collect::<Vec<_>>();
@@ -297,6 +299,7 @@ fn max_diff(a: &Rgba8Image, b: &Rgba8Image) -> u8 {
 #[test]
 #[ignore]
 fn aex_test_plugin_describes() {
+    let _registry = crate::ofx::registry_test_lock();
     let cache = registered();
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
@@ -351,6 +354,7 @@ fn aex_test_plugin_describes() {
 #[test]
 #[ignore]
 fn a_plugin_that_crashes_in_global_setup_is_contained() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let e = ofx::entries().into_iter().find(|e| e.id == CRASH_SETUP).unwrap();
     assert!(matches!(&e.status, Status::Failed(w) if w.contains("crashed")), "{:?}", e.status);
@@ -369,6 +373,7 @@ fn a_plugin_that_crashes_in_global_setup_is_contained() {
 #[test]
 #[ignore]
 fn aex_callbacks_match_a_rust_reference() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let src = opaque(3);
     let out = run(&new_fx(CALLBACKS), &src, 0.0);
@@ -394,6 +399,7 @@ fn aex_callbacks_match_a_rust_reference() {
 #[test]
 #[ignore]
 fn aex_invert_matches_the_builtin_invert() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let src = picture();
     let mut builtin = src.clone();
@@ -408,6 +414,7 @@ fn aex_invert_matches_the_builtin_invert() {
 #[test]
 #[ignore]
 fn aex_gain_is_keyframed_at_t() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let mut fx = new_fx(GAIN);
     fx.params.insert(
@@ -426,6 +433,7 @@ fn aex_gain_is_keyframed_at_t() {
 #[test]
 #[ignore]
 fn row_order_and_channel_order_marker() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let out = run(&new_fx(MARKER), &Rgba8Image::new([8, 6], Rgba8::TRANSPARENT), 0.0);
     assert!(ofx::failure(MARKER).is_none(), "{:?}", ofx::failure(MARKER));
@@ -441,6 +449,7 @@ fn row_order_and_channel_order_marker() {
 #[test]
 #[ignore]
 fn sequence_data_survives_save_and_load() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::project::{Clip, Project};
     registered();
     let fx = new_fx(COUNTER);
@@ -480,6 +489,7 @@ fn sequence_data_survives_save_and_load() {
 #[test]
 #[ignore]
 fn aex_crash_and_hang_are_contained() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     ofx::client::RENDER_TIMEOUT_MS.store(3000, std::sync::atomic::Ordering::Relaxed);
     let _ = ofx::take_events();
@@ -504,6 +514,7 @@ fn aex_crash_and_hang_are_contained() {
 #[test]
 #[ignore]
 fn layer_param_none_is_transparent() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let src = opaque(1);
     let mut fx = new_fx(LAYER);
@@ -518,6 +529,7 @@ fn layer_param_none_is_transparent() {
 #[test]
 #[ignore]
 fn supervised_param_disables_its_sibling() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let src = opaque(2);
     let mut fx = new_fx(SUPERVISOR);
@@ -543,6 +555,7 @@ fn supervised_param_disables_its_sibling() {
 #[test]
 #[ignore]
 fn checkout_at_other_time_returns_that_frame() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let (now, before) = (opaque(5), std::sync::Arc::new(opaque(4)));
     let mut asked = Vec::new();
@@ -566,6 +579,7 @@ fn checkout_at_other_time_returns_that_frame() {
 #[test]
 #[ignore]
 fn echo_style_plugin_does_not_deadlock() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let src = opaque(0);
     let frames: Vec<std::sync::Arc<Rgba8Image>> = (0..10).map(|k| std::sync::Arc::new(opaque(k + 10))).collect();
@@ -589,6 +603,7 @@ fn echo_style_plugin_does_not_deadlock() {
 #[test]
 #[ignore]
 fn render_matches_preview_with_aex_plugins() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::{plan, worker::Worker};
     use crate::project::{Clip, Project};
     registered();
@@ -714,6 +729,7 @@ fn open_source_plugins_describe() {
 #[test]
 #[ignore]
 fn ntsc_rs_aex_matches_ntsc_rs_ofx() {
+    let _registry = crate::ofx::registry_test_lock();
     let ofx_dir = std::env::var_os("MILAN_OFX_TEST_DIR").map(PathBuf::from).expect("set MILAN_OFX_TEST_DIR to ntsc-rs's OFX bundle folder");
     let cache = scan::scan_all(&[ofx_dir], &[open_source_dir()], &ScanCache::default(), false, &scan::describe_binary);
     ofx::set_registry(&cache, &Default::default());
@@ -731,6 +747,7 @@ fn ntsc_rs_aex_matches_ntsc_rs_ofx() {
 #[test]
 #[ignore]
 fn crate_examples_checkout_and_supervisor_render() {
+    let _registry = crate::ofx::registry_test_lock();
     let cache = scan::scan_all(&[], &[open_source_dir()], &ScanCache::default(), false, &scan::describe_binary);
     ofx::set_registry(&cache, &Default::default());
     for want in ["checkout", "supervisor"] {

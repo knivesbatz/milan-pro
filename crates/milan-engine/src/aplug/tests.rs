@@ -29,6 +29,7 @@ fn desc() -> AudioDesc {
 /// are plain.
 #[test]
 fn parameters_map_both_ways() {
+    let _registry = crate::ofx::registry_test_lock();
     let d = desc();
     let sp = specs(&d);
     assert_eq!(sp.iter().map(|s| s.1.key).collect::<Vec<_>>(), ["p7", "p8", "p9"]);
@@ -258,6 +259,7 @@ fn fx_of(id: &str, vals: &[(&str, f32)]) -> Fx {
 #[test]
 #[ignore]
 fn vst3_and_clap_modules_are_scanned() {
+    let _registry = crate::ofx::registry_test_lock();
     let cache = registered();
     let vst3 = cache.binaries.iter().find(|b| scan::kind_of(&b.path) == "vst3").expect("the VST3 module");
     assert!(vst3.errors.is_empty(), "{:?}", vst3.errors);
@@ -310,6 +312,7 @@ fn vst3_and_clap_modules_are_scanned() {
 #[test]
 #[ignore]
 fn vst3_gain_applies_to_a_sine() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let [g, ..] = ids();
     // Gain 0.75 (normalized) is 1.5x; Wet 0 means the dry path.
@@ -337,6 +340,7 @@ fn vst3_gain_applies_to_a_sine() {
 #[test]
 #[ignore]
 fn pdc_aligns_a_latent_plug_in_with_a_dry_track() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::mix::tests::{fake_mixer, mix_frames, two_tracks};
     registered();
     let [g, _, _, cl] = ids();
@@ -370,6 +374,7 @@ fn pdc_aligns_a_latent_plug_in_with_a_dry_track() {
 #[test]
 #[ignore]
 fn preset_round_trip_restores_parameters() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let [g, ..] = ids();
     let dir = scan::tests::temp("preset");
@@ -415,6 +420,7 @@ fn preset_round_trip_restores_parameters() {
 #[test]
 #[ignore]
 fn crash_and_hang_are_contained() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     client::RENDER_TIMEOUT_MS.store(3000, Ordering::Relaxed);
     let _ = take_events();
@@ -448,6 +454,7 @@ fn crash_and_hang_are_contained() {
 #[test]
 #[ignore]
 fn clap_plug_in_processes_audio() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let [_, _, _, cl] = ids();
     let fx = fx_of(&cl, &[("p0", 1.5)]);
@@ -517,6 +524,7 @@ fn assert_channels(what: &str, input: &[f32], out: &[f32], ch: usize, delay: usi
 #[test]
 #[ignore]
 fn every_layout_processes_each_channel_in_milans_order() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     for (name, delay) in [("Milan Test Surround", 32), ("Milan Test CLAP Surround", 16), ("Milan Test CLAP Configs", 16)] {
         let id = by_name(name);
@@ -539,6 +547,7 @@ fn every_layout_processes_each_channel_in_milans_order() {
 #[test]
 #[ignore]
 fn a_stereo_only_plug_in_on_surround_takes_the_front_pair() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let [g, _, _, cl] = ids();
     for (id, vals, ch, delay) in [(&g, [("p0", 0.75), ("p1", 1.0)], 6, 64), (&cl, [("p0", 1.5), ("p1", 0.0)], 8, 32)] {
@@ -562,6 +571,7 @@ fn a_stereo_only_plug_in_on_surround_takes_the_front_pair() {
 #[test]
 #[ignore]
 fn a_mono_only_plug_in_runs_once_per_channel() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let (mono, cmono) = (by_name("Milan Test Mono"), by_name("Milan Test CLAP Mono"));
     for ch in [2, 6] {
@@ -589,6 +599,7 @@ fn a_mono_only_plug_in_runs_once_per_channel() {
 #[test]
 #[ignore]
 fn pdc_with_a_latent_surround_plug_in_is_sample_exact() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::mix::tests::{fake_wide, mix_frames_wide, two_tracks};
     use crate::project::{AudioLayout, BusMode};
     registered();
@@ -621,6 +632,7 @@ fn pdc_with_a_latent_surround_plug_in_is_sample_exact() {
 #[test]
 #[ignore]
 fn render_matches_preview_with_a_5_1_vst3_fx() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::mix::{BLOCK as MB, Mixer};
     use crate::project::{AudioLayout, BusMode, Clip, Project};
     registered();
@@ -686,6 +698,7 @@ fn render_matches_preview_with_a_5_1_vst3_fx() {
 #[test]
 #[ignore]
 fn editor_opens_off_screen_and_closes_with_the_host() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let [g, ..] = ids();
     let fx = fx_of(&g, &[]);
@@ -756,6 +769,7 @@ fn editor_scale(scale: Option<&str>) {
 #[test]
 #[ignore]
 fn vst3_editor_scales_and_takes_keys() {
+    let _registry = crate::ofx::registry_test_lock();
     editor_scale(Some("1.5"));
     registered();
     let [g, ..] = ids();
@@ -782,6 +796,7 @@ fn vst3_editor_scales_and_takes_keys() {
 #[test]
 #[ignore]
 fn clap_editor_opens_resizes_and_reports_its_edits() {
+    let _registry = crate::ofx::registry_test_lock();
     editor_scale(Some("1.25"));
     registered();
     let [_, _, _, cl] = ids();
@@ -849,6 +864,7 @@ fn clap_editor_opens_resizes_and_reports_its_edits() {
 #[test]
 #[ignore]
 fn render_matches_preview_with_a_vst3_fx() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::mix::{BLOCK as MB, Mixer};
     use crate::project::{Clip, Project};
     registered();
@@ -917,6 +933,7 @@ fn render_matches_preview_with_a_vst3_fx() {
 #[test]
 #[ignore]
 fn bench_vst3_block_overhead() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let [g, ..] = ids();
     let fx = fx_of(&g, &[("p0", 0.75), ("p1", 0.0)]);

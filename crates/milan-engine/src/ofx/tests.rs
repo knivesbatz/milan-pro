@@ -199,6 +199,7 @@ fn max_diff(a: &Rgba8Image, b: &Rgba8Image) -> u8 {
 #[test]
 #[ignore]
 fn describe_through_the_host() {
+    let _registry = crate::ofx::registry_test_lock();
     let cache = registered();
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
@@ -241,6 +242,7 @@ fn describe_through_the_host() {
 #[test]
 #[ignore]
 fn invert_matches_the_builtin_invert() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let src = picture();
     let mut builtin = src.clone();
@@ -273,6 +275,7 @@ fn invert_matches_the_builtin_invert() {
 #[test]
 #[ignore]
 fn gain_is_keyframed_at_t() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let mut fx = plugins::new_fx(plugins::find(GAIN).unwrap(), None);
     fx.params.insert(
@@ -345,6 +348,7 @@ fn frames(p: &crate::project::Project, ns: &[i64]) -> Vec<Rgba8Image> {
 #[test]
 #[ignore]
 fn temporal_plugins_get_milans_own_frames() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let dir = scan::tests::temp("temporal");
     let m = moving_media(&dir);
@@ -390,6 +394,7 @@ fn temporal_plugins_get_milans_own_frames() {
 #[test]
 #[ignore]
 fn temporal_render_matches_preview() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let dir = scan::tests::temp("temporal-render");
     let m = moving_media(&dir);
@@ -424,6 +429,7 @@ fn temporal_render_matches_preview() {
 #[test]
 #[ignore]
 fn parameter_values_at_other_times_follow_the_keyframes() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let mut fx = plugins::new_fx(plugins::find(GAIN_AHEAD).unwrap(), None);
     fx.params.insert(
@@ -460,6 +466,7 @@ fn parameter_values_at_other_times_follow_the_keyframes() {
 #[test]
 #[ignore]
 fn overlay_draws_and_a_pen_drag_moves_the_center() {
+    let _registry = crate::ofx::registry_test_lock();
     use overlay::{OverlayOp, OverlayView, PenPhase, Target};
     registered();
     let _ = take_edits();
@@ -520,6 +527,7 @@ fn overlay_draws_and_a_pen_drag_moves_the_center() {
 #[test]
 #[ignore]
 fn crash_and_hang_are_contained() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     client::RENDER_TIMEOUT_MS.store(3000, Ordering::Relaxed);
     let _ = take_events();
@@ -565,6 +573,7 @@ fn a_panicking_host_is_reported() {
 #[test]
 #[ignore]
 fn render_matches_preview_with_ofx_plugins() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::{plan, worker::Worker};
     use crate::project::{Clip, Project};
     registered();
@@ -622,6 +631,7 @@ fn render_matches_preview_with_ofx_plugins() {
 /// parameters left out, a transition's own progress parameter never shown) and the run-time state when there is one.
 #[test]
 fn layout_follows_pages_groups_and_state() {
+    let _registry = crate::ofx::registry_test_lock();
     let mut d = desc();
     d.params[0].children = vec!["tint".into(), "grp".into(), "nope".into()];
     d.params.push(ParamDesc { children: vec!["flag".into()], ..param("page2", "Page", &[]) });
@@ -717,6 +727,7 @@ fn layout_follows_pages_groups_and_state() {
 #[test]
 #[ignore]
 fn transition_and_generator_render_through_the_host() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let a = Rgba8Image::new([16, 8], Rgba8::from_rgba_premultiplied(200, 100, 0, 255));
     let b = Rgba8Image::new([16, 8], Rgba8::from_rgba_premultiplied(0, 100, 200, 255));
@@ -763,6 +774,7 @@ fn wait_idle(id: &str) {
 #[test]
 #[ignore]
 fn plug_in_edits_buttons_state_and_messages() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let _ = take_edits();
     let info = plugins::find(PARAMS).unwrap();
@@ -861,6 +873,7 @@ fn plug_in_edits_buttons_state_and_messages() {
 #[test]
 #[ignore]
 fn bench_ofx_roundtrip_1080p() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let (w, h) = (1920usize, 1080usize);
     let src = Rgba8Image {
@@ -935,6 +948,7 @@ fn the_host_can_make_a_vulkan_device() {
 #[test]
 #[ignore]
 fn vegas15_compat_report() {
+    let _registry = crate::ofx::registry_test_lock();
     let dir =
         std::env::var_os("MILAN_VEGAS_OFX").map_or_else(|| PathBuf::from(r"C:\Program Files\VEGAS\VEGAS Pro 15.0\OFX Video Plug-Ins"), PathBuf::from);
     if !dir.is_dir() {

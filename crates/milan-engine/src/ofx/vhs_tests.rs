@@ -160,6 +160,7 @@ fn max_diff(a: &Rgba8Image, b: &Rgba8Image) -> u8 {
 #[test]
 #[ignore]
 fn vhs_plugin_describes_through_the_host() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let p = find(VHS).expect("usable");
     assert_eq!((p.desc.label.as_str(), p.desc.group.as_str(), p.depth), ("VHS", "Milan", Depth::Float));
@@ -191,6 +192,7 @@ fn vhs_plugin_describes_through_the_host() {
 #[test]
 #[ignore]
 fn vhs_plugin_matches_its_own_cpu_output() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     cargo(&["build", "--example", "render_raw"]);
     let src = picture(320, 180);
@@ -227,6 +229,7 @@ fn vhs_plugin_matches_its_own_cpu_output() {
 #[test]
 #[ignore]
 fn vhs_plugin_render_matches_preview() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::project::{Clip, Project};
     use crate::{plan, worker::Worker};
     registered();
@@ -293,6 +296,7 @@ fn vhs_plugin_render_matches_preview() {
 #[test]
 #[ignore]
 fn vhs_plugin_runs_a_vhs_classic_project() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     let o = crate::project::Project::open(&repo().join("tests").join("fixtures").join("vhs-classic-format1.mnle")).unwrap();
     let fx = &o.project.timeline.video_tracks[0].clips[0].fx[0];
@@ -322,6 +326,7 @@ fn vhs_plugin_runs_a_vhs_classic_project() {
 #[test]
 #[ignore]
 fn vhs_plugin_camcorder_package() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::mvfx::packages;
     registered();
     let cam = packages::builtins().into_iter().find(|p| p.name == "Camcorder 2003").unwrap();
@@ -346,6 +351,7 @@ fn vhs_plugin_camcorder_package() {
 #[test]
 #[ignore]
 fn vhs_plugin_thumbnails_render_in_the_background_and_cache() {
+    let _registry = crate::ofx::registry_test_lock();
     use crate::mvfx::packages;
     use crate::thumbs::{self, hosted};
     use std::time::Duration;
@@ -400,6 +406,7 @@ fn vhs_plugin_thumbnails_render_in_the_background_and_cache() {
 #[test]
 #[ignore]
 fn bench_vhs_plugin_1080p() {
+    let _registry = crate::ofx::registry_test_lock();
     registered();
     for (w, h) in [(1920, 1080), (960, 540)] {
         let src = picture(w, h);

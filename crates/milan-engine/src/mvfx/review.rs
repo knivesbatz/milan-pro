@@ -203,6 +203,7 @@ fn mvfx_contact_sheets() {
 #[test]
 #[ignore]
 fn vhs_plugin_contact_sheets() {
+    let _registry = crate::ofx::registry_test_lock();
     crate::ofx::vhs_tests::registered();
     let dir = std::env::temp_dir().join("milan-review").join("vhs-plugin");
     let work = std::env::temp_dir().join("milan-agent").join("vhs-plugin").join("sheets");
