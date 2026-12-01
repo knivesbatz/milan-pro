@@ -336,7 +336,7 @@ pub fn parse_toc(buf: &[u8]) -> Result<Vec<DiscTrack>, String> {
     if buf.len() < 4 {
         return Err("the table of contents is empty".into());
     }
-    let len = (u16::from_be_bytes([buf[0], buf[1]]) as usize + 2).min(buf.len());
+    let len = (u16::from_be_bytes([buf[0], buf[1]]) as usize + 2).clamp(4, buf.len());
     let descs: Vec<(u8, u8, u32)> = buf[4..len].chunks_exact(8).map(|d| (d[2], d[1] & 0x0F, u32::from_be_bytes([d[4], d[5], d[6], d[7]]))).collect();
     let Some(&(_, _, lead_out)) = descs.iter().find(|d| d.0 == 0xAA) else {
         return Err("the table of contents has no lead-out".into());
@@ -512,6 +512,17 @@ mod tests {
         let mut padded = toc(&[(1, 0, 0), (0xAA, 0, 900)]);
         padded.extend_from_slice(&[0xFF; 16]);
         assert_eq!(parse_toc(&padded).unwrap()[0].sectors, 900);
+    }
+
+    /// A drive that answers with a header whose data length is under the header's own (0 or 1: no descriptors) gets an
+    /// error, not a panic.
+    #[test]
+    fn toc_with_a_short_data_length_is_refused() {
+        for head in [[0u8, 0, 1, 1], [0, 1, 1, 1]] {
+            let mut b = head.to_vec();
+            b.extend_from_slice(&[0, 0x10, 0xAA, 0, 0, 0, 3, 0x84]);
+            assert!(parse_toc(&b).is_err(), "{head:?}");
+        }
     }
 
     #[test]

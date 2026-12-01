@@ -290,6 +290,8 @@ the minor number for feature releases, the patch number for fixes.
 - Generate MIDI Clock: starting playback past the Song Position Pointer's range (about 34 minutes at 120 bpm, so
   anywhere under a one-hour ruler offset) no longer sends a burst of tens of thousands of clocks that ran clocked
   devices far ahead; the clock starts where playback is.
+- File › Extract Audio from CD: a drive that reports an empty table of contents gets "the table of contents has no
+  lead-out" instead of crashing Milan Pro.
 
 ## 0.14.0
 
