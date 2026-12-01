@@ -35,6 +35,9 @@ the minor number for feature releases, the patch number for fixes.
   small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
 
 ### Changed
+- Plug-ins are always listed alphabetically, built-in and third-party together: the Video FX, Transitions and Media
+  Generators windows, the Audio FX menu and its vendor submenus, the timeline's Transition menu, the slideshow's
+  effects, the command palette, the Plug-In Manager (by name within each kind) and FX Packages.
 - **VST3 and CLAP effects on mono, 5.1 and 7.1 tracks and busses:** an effect runs in the layout of the event, track,
   bus or master it is on when it takes it (VST3 `setBusArrangements` with mono, stereo, 5.1 and 7.1 arrangements;
   CLAP configurable audio ports or port configurations with the surround channel map), its channels matched to

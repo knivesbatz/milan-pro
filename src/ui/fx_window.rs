@@ -411,6 +411,7 @@ impl FxWindow {
                                 }
                                 // R34a: VST3 and CLAP effects under their vendor.
                                 let mut vendors: Vec<&str> = all.iter().filter(|i| aplug::is_ext(i.id)).map(|i| i.group).collect();
+                                vendors.sort_by_cached_key(|v| plugins::alphabetical(v));
                                 vendors.dedup();
                                 if !vendors.is_empty() {
                                     ui.separator();

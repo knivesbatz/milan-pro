@@ -911,7 +911,17 @@ pub fn builtins() -> impl Iterator<Item = &'static PluginInfo> {
 /// The built-ins of `kind`, then the OFX plug-ins found (video FX, transitions and generators) and the VST3 and CLAP
 /// effects (audio FX).
 pub fn catalog(kind: PluginKind) -> impl Iterator<Item = &'static PluginInfo> {
-    builtins().filter(move |p| p.kind == kind).chain(hosted(Hosted::Ofx).catalog(kind)).chain(hosted(Hosted::Audio).catalog(kind))
+    let mut all: Vec<&'static PluginInfo> =
+        builtins().filter(move |p| p.kind == kind).chain(hosted(Hosted::Ofx).catalog(kind)).chain(hosted(Hosted::Audio).catalog(kind)).collect();
+    // Plug-ins are always listed alphabetically, built-in and third-party together (case does not matter; the id
+    // breaks a tie between two of the same name).
+    all.sort_by_cached_key(|p| (alphabetical(p.name), p.id));
+    all.into_iter()
+}
+
+/// The key plug-in lists sort by: the name as Windows lists it, ignoring case.
+pub fn alphabetical(name: &str) -> String {
+    name.to_lowercase()
 }
 
 /// Every kind, for the hosts' catalogs (`HostedSet`).
@@ -1190,6 +1200,18 @@ fn rewrite(path: &Path, f: impl FnOnce(&mut Vec<UserPreset>)) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every chooser, menu and the command palette list plug-ins from `catalog`: alphabetical, built-in and
+    /// third-party together.
+    #[test]
+    fn plug_ins_are_listed_alphabetically() {
+        for kind in KINDS {
+            let names: Vec<String> = catalog(kind).map(|p| alphabetical(p.name)).collect();
+            let mut sorted = names.clone();
+            sorted.sort();
+            assert_eq!(names, sorted, "{kind:?}");
+        }
+    }
     use std::collections::HashSet;
 
     #[test]
