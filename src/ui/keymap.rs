@@ -280,6 +280,9 @@ pub enum Command {
     EventLoop,
     InsertEmptyEvent,
     CreateSubclip,
+    /// 14.14: the event menu's Detect Scenes and Split (VEGAS 23): the selected video events split at their media's scene
+    /// changes, found by FFmpeg's scene detector in the background (the Detect Scenes dialog first).
+    DetectScenesSplit,
     PasteAttributes,
     PasteAttributesSelect,
     GroupCut,

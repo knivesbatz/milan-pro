@@ -1130,7 +1130,9 @@ pub fn draw_timeline(
                 offset: media.map_or(0.0, |m| m.file_time(0.0)),
                 empty: clip.media_id.is_none() && !clip.adjustment,
                 offline: media.is_some_and(|m| m.generator.is_none() && m.offline()),
-                marks: media.filter(|m| opts.media_markers && !m.markers.is_empty()).map_or(Vec::new(), |m| events::media_marks(clip, m)),
+                marks: media
+                    .filter(|m| opts.media_markers && (!m.markers.is_empty() || m.scenes.is_some()))
+                    .map_or(Vec::new(), |m| events::media_marks(clip, m)),
                 labels: opts.marker_labels,
                 length: opts.event_length.then(|| ruler::short_tc(clip.duration, fps)),
             };

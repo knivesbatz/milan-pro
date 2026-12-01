@@ -296,8 +296,12 @@ fn audio(ui: &mut Ui, d: &mut Prefs) {
     });
     ui.add_space(8.0);
     widgets::checkbox(ui, &mut d.loudness.open_editor, "Open editor when new loudness log is generated");
+    // 14.14: the background loudness analysis of Project Media.
+    widgets::checkbox(ui, &mut d.analyze_loudness, "Measure the loudness of imported media in the background").on_hover_text(
+        "Integrated loudness, loudness range and true peak of each audio stream (EBU R 128), shown in Media Properties and searchable in Project Media",
+    );
     if default_all(ui) {
-        (d.normalize_peak_db, d.audio_editor, d.loudness.open_editor) = (crate::edit::NORMALIZE_PEAK_DB, None, true);
+        (d.normalize_peak_db, d.audio_editor, d.loudness.open_editor, d.analyze_loudness) = (crate::edit::NORMALIZE_PEAK_DB, None, true, true);
     }
 }
 

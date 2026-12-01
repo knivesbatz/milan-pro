@@ -1302,6 +1302,22 @@ impl Normalizer {
                 done = true;
             }
         }
+        // 14.14: an event that plays a whole analysed stream takes its peak from the media's analysis.
+        let known: Vec<(String, NormSpan, f32)> = p
+            .timeline
+            .audio_tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter(|c| edit::needs_normalize(c))
+            .filter_map(|c| Some((c.id.clone(), edit::norm_span(c), edit::analysed_peak(p, c)?)))
+            .collect();
+        for (id, span, peak) in known {
+            self.pending.remove(&id);
+            if let Some(r) = p.find_clip(&id) {
+                p.timeline.tracks_mut(r.is_video)[r.track_idx].clips[r.clip_idx].normalized = Some(Normalized { db: edit::normalize_db(peak), span });
+                done = true;
+            }
+        }
         let pending = &mut self.pending;
         for c in p.timeline.audio_tracks.iter().flat_map(|t| &t.clips).filter(|c| edit::needs_normalize(c)) {
             if pending.contains(&c.id) {

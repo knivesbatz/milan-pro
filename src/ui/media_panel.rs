@@ -18,6 +18,7 @@ use super::menus::{self, Fixed, M::*, NotPlanned, pick_media};
 use super::toolbar::{arrow_menu, inert_button, split_button, tool_button};
 use super::widgets::{self, ROW_H};
 use super::{MediaDrag, WinAction, theme};
+use crate::engine::analysis::Follow;
 
 #[derive(Clone, PartialEq, Debug)]
 enum Node {
@@ -73,6 +74,8 @@ pub struct MediaView {
     anchor: Option<usize>,
     /// R45a: the list background's Media Tags: each tile shows its tags.
     show_tags: bool,
+    /// The details view's columns shown (`DETAIL_COLS`; item menu › View; 14.14's loudness columns start hidden).
+    cols: [bool; DETAIL_COLS.len()],
     cache: Option<Cache>,
     dlg: Option<Dlg>,
 }
@@ -93,6 +96,7 @@ impl Default for MediaView {
             sel: Vec::new(),
             anchor: None,
             show_tags: false,
+            cols: DETAIL_COLS.map(|c| !LOUDNESS_COLS.contains(&c.0)),
             cache: None,
             dlg: None,
         }
@@ -197,6 +201,9 @@ impl MediaView {
             .enumerate()
             .filter(|(_, m)| m.offline())
             .fold(0xcbf2_9ce4_8422_2325u64, |h, (i, _)| (h ^ i as u64).wrapping_mul(0x100_0000_01b3));
+        // 14.14: loudness measured in the background (no undo step either) for the lufs/lra/tp searches.
+        let measured = project.media_pool.iter().filter(|m| !m.loudness.is_empty()).count() as u64;
+        let offline = offline ^ measured.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let key = (generation, project.media_pool.len(), project.bins.len(), self.node.clone(), search, offline);
         if self.cache.as_ref().is_none_or(|c| c.key != key) {
             let items = evaluate(project, &key.3, &key.4);
@@ -228,6 +235,16 @@ impl MediaView {
             self.open_bins.extend(b.parent.iter().cloned().chain([b.id.clone()]));
         }
         self.show_tags = true;
+    }
+
+    /// 14.14 review: the details view, with the loudness columns shown (`loudness`).
+    pub fn harness_details(&mut self, loudness: bool) {
+        self.mode = Mode::Details;
+        for (k, c) in DETAIL_COLS.iter().enumerate() {
+            if LOUDNESS_COLS.contains(&c.0) {
+                self.cols[k] = loudness;
+            }
+        }
     }
 
     /// R45a review: Search Media Bins open on `query`.
@@ -329,7 +346,7 @@ pub fn draw_media_toolbar(
     if tool_button(
         ui,
         Icon::Search,
-        "Search (name, path, codec, tags, frame size; type:, tag:, res>=, fps:, length<, is:unused)",
+        "Search (name, path, codec, tags, frame size; type:, tag:, res>=, fps:, length<, is:unused, lufs<, lra>, tp>)",
         true,
         view.search.is_some(),
     )
@@ -378,7 +395,7 @@ pub fn draw_media_browser(
         let rest = ui.interact(ui.clip_rect(), ui.id().with("media_bg"), Sense::click());
         let resps = match view.mode {
             Mode::Thumbnails => thumbnails(ui, project, &items, &view.sel, thumbs, view.show_tags),
-            Mode::Details => details(ui, project, &items, &view.sel),
+            Mode::Details => details(ui, project, &items, &view.sel, &view.cols),
             Mode::List => list(ui, project, &items, &view.sel),
         };
         let in_bin = view.current_bin(project).is_some();
@@ -387,7 +404,10 @@ pub fn draw_media_browser(
             let timecode = || targets(view, &items, i).iter().any(|&k| project.media_pool[k].timecode.is_some());
             let file = !project.media_pool[i].path.as_os_str().is_empty() && project.media_pool[i].generator.is_none();
             let generated = project.media_pool[i].generator.is_some();
-            let caps = Caps { selected: view.sel.contains(&i), video, nested, in_bin, file, generated };
+            let details = (view.mode == Mode::Details).then_some(view.cols);
+            let audio = crate::engine::analysis::wants_loudness(&project.media_pool[i]);
+            let scenes = video && !project.media_pool[i].offline();
+            let caps = Caps { selected: view.sel.contains(&i), video, nested, in_bin, file, generated, details, audio, scenes };
             item_interaction(ui, &r, i, caps, &timecode, &mut cmd);
             // The payload is every selected item when the grabbed one is selected, so they are added across time.
             if r.drag_started() {
@@ -530,6 +550,14 @@ pub fn draw_media_browser(
             }
         }
         Some((_, ItemCmd::Replace)) => {}
+        Some((i, ItemCmd::DetectScenes(f))) => {
+            // "from Cursor": the cursor now.
+            let f = if let Follow::AddToTimeline(Some(_)) = f { Follow::AddToTimeline(Some(project.timeline.cursor_position)) } else { f };
+            let ids = targets(view, &items, i).into_iter().filter_map(|k| project.media_pool.get(k)).filter(|m| crate::proxy::is_video(m));
+            actions.push(WinAction::DetectScenes(ids.map(|m| m.id.clone()).collect(), f));
+        }
+        Some((i, ItemCmd::MeasureLoudness)) => actions.push(WinAction::MeasureLoudness(ids(view, i))),
+        Some((_, ItemCmd::Column(k))) => view.cols[k] = !view.cols[k],
         Some((i, ItemCmd::Properties)) => {
             (*selected, *sel_clips) = (Some(i), Vec::new());
             properties(ui.ctx(), project.media_pool.get(i), actions);
@@ -569,6 +597,13 @@ enum ItemCmd {
     Search,
     /// R45b: File Format Properties.
     FileProps,
+    /// 14.14: Detect Scenes... (Milan Pro) and VEGAS 23's Detect Scenes and Add to Timeline (from Cursor) / Create
+    /// Subclips.
+    DetectScenes(crate::engine::analysis::Follow),
+    /// 14.14: measure the loudness again (after a Cancel, or a file changed on disk).
+    MeasureLoudness,
+    /// View › a details column shown or hidden.
+    Column(usize),
 }
 
 /// The list background's menu.
@@ -591,6 +626,11 @@ struct Caps {
     file: bool,
     /// Generated media (no file to replace).
     generated: bool,
+    /// The details view's columns, in the details view (View › offers them there only, as in VEGAS).
+    details: Option<[bool; DETAIL_COLS.len()]>,
+    /// 14.14: sound the loudness analysis reads; a picture Detect Scenes reads.
+    audio: bool,
+    scenes: bool,
 }
 
 /// Whether the item menu offers `c` for an item with `caps`.
@@ -603,6 +643,9 @@ fn enabled(c: &ItemCmd, caps: &Caps) -> bool {
         ItemCmd::Proxy => caps.video,
         ItemCmd::RemoveFromBin => caps.in_bin,
         ItemCmd::FileProps => caps.file,
+        ItemCmd::DetectScenes(_) => caps.scenes,
+        ItemCmd::MeasureLoudness => caps.audio,
+        ItemCmd::Column(_) => caps.details.is_some(),
         _ => true,
     }
 }
@@ -632,6 +675,7 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
         item(ui, "Edit Source Pro&ject", ItemCmd::EditSource, enabled(&ItemCmd::EditSource, &caps));
         item(ui, "Explore &Containing Folder", ItemCmd::Explore, enabled(&ItemCmd::Explore, &caps));
         item(ui, "Create Video Pro&xy", ItemCmd::Proxy, enabled(&ItemCmd::Proxy, &caps));
+        item(ui, "Measure Lou&dness", ItemCmd::MeasureLoudness, enabled(&ItemCmd::MeasureLoudness, &caps));
         menus::sep(ui);
         item(ui, "Remove from Current &Bin", ItemCmd::RemoveFromBin, enabled(&ItemCmd::RemoveFromBin, &caps));
         item(ui, "&Remove from Project", ItemCmd::Remove, true);
@@ -647,10 +691,31 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
         item(ui, "Lay Out Tracks Using Media &Timecode", ItemCmd::LayOut(By::Timecode), timecode());
         item(ui, "Lay Out Tracks Using Media &Date/Time Stamp", ItemCmd::LayOut(By::Date), true);
         item(ui, "Use Media Timecode as Ruler Sta&rt", ItemCmd::RulerTimecode, timecode());
+        // View ▸: the details view's column checklist (VEGAS: details view only).
+        menus::sep(ui);
+        let mut column = None;
+        menus::sub(ui, "V&iew", caps.details.is_some(), |ui| {
+            for (k, (name, _)) in DETAIL_COLS.iter().enumerate().skip(1) {
+                let on = caps.details.is_some_and(|c| c[k]);
+                if menus::entry(ui, name, "", true, menus::Mark::Check(on)) {
+                    column = Some(k);
+                }
+            }
+        });
         menus::show(ui, ITEM_VIEW);
         item(ui, "File Format Pr&operties...", ItemCmd::FileProps, enabled(&ItemCmd::FileProps, &caps));
         item(ui, "&Properties...", ItemCmd::Properties, true);
+        // VEGAS 23, with Milan Pro's Detect Scenes... (the scene changes kept as media markers) first.
+        menus::sep(ui);
         menus::show(ui, ITEM_V23);
+        let on = enabled(&ItemCmd::DetectScenes(Follow::Markers), &caps);
+        item(ui, "Detect Sce&nes...", ItemCmd::DetectScenes(Follow::Markers), on);
+        item(ui, "Detect Scenes and Add to Timeline", ItemCmd::DetectScenes(Follow::AddToTimeline(None)), on);
+        item(ui, "Detect Scenes and Add to Timeline from Cursor", ItemCmd::DetectScenes(Follow::AddToTimeline(Some(0.0))), on);
+        item(ui, "Detect Scenes and Create Subclips", ItemCmd::DetectScenes(Follow::Subclips), on);
+        if let Some(k) = column {
+            *cmd = Some((i, ItemCmd::Column(k)));
+        }
     });
 }
 
@@ -676,15 +741,9 @@ const ITEM_TAIL: &[menus::M] = &[
     S,
 ];
 
-const ITEM_VIEW: &[menus::M] = &[S, Sub("V&iew", &[X("Columns", NotPlanned("R57"))]), X("&Auto-Size Columns", NotPlanned("R57")), S];
+const ITEM_VIEW: &[menus::M] = &[X("&Auto-Size Columns", NotPlanned("R57")), S];
 
-const ITEM_V23: &[menus::M] = &[
-    S,
-    X("Tempo Detection", NotPlanned("R57")),
-    X("Detect Scenes and Add to Timeline", NotPlanned("R57")),
-    X("Detect Scenes and Add to Timeline from Cursor", NotPlanned("R57")),
-    X("Detect Scenes and Create Subclips", NotPlanned("R57")),
-];
+const ITEM_V23: &[menus::M] = &[X("Tempo Detection", NotPlanned("R57"))];
 
 /// The Project Media item menu's tables, for the Unfinished Features list.
 pub const ITEM_MENUS: &[&[menus::M]] = &[ITEM_TOP, ITEM_ADD, ITEM_DELETE, ITEM_RENAME, ITEM_TAIL, ITEM_VIEW, ITEM_V23];
@@ -975,6 +1034,9 @@ const FIELDS: &[(&str, Field, u8)] = &[
     ("Height", Field::Height, 2),
     ("Frame rate", Field::Fps, 2),
     ("Length", Field::Length, 2),
+    ("Loudness (LUFS)", Field::Lufs, 2),
+    ("Loudness range (LU)", Field::Lra, 2),
+    ("True peak (dBTP)", Field::TruePeak, 2),
     ("Status", Field::Is, 3),
 ];
 
@@ -1350,16 +1412,33 @@ fn badges(p: &Painter, m: &MediaItem, project: &Project, at: Pos2, dir: f32) {
     }
 }
 
-const DETAIL_COLS: [(&str, f32); 8] = [
+const DETAIL_COLS: [(&str, f32); 11] = [
     ("Name", 180.0),
     ("Use Count", 70.0),
     ("Type", 60.0),
     ("Length", 90.0),
     ("Frame Rate", 80.0),
     ("Frame Size", 90.0),
+    ("Loudness", 80.0),
+    ("Loudness Range", 100.0),
+    ("True Peak", 80.0),
     ("Tags", 140.0),
     ("Path", 400.0),
 ];
+
+/// 14.14: the optional columns of the loudness analysis (hidden until View › shows them).
+const LOUDNESS_COLS: [&str; 3] = ["Loudness", "Loudness Range", "True Peak"];
+
+/// 14.14: a loudness cell (0 integrated, 1 range, 2 true peak): the first audio stream's value; blank until measured.
+fn loudness_cell(m: &MediaItem, k: usize) -> String {
+    let Some(l) = m.first_loudness() else { return String::new() };
+    let v = |x: Option<f64>, unit: &str| x.map_or("-Inf".to_string(), |x| format!("{x:.1} {unit}"));
+    match k {
+        0 => v(l.integrated, "LUFS"),
+        1 => format!("{:.1} LU", l.range),
+        _ => v(l.true_peak, "dBTP"),
+    }
+}
 
 /// A row of the list or details view at row `k` below `top`: its response, the selection bar when selected.
 fn row_at(ui: &Ui, top: Pos2, width: f32, k: usize, i: usize, selected: bool) -> Response {
@@ -1371,10 +1450,11 @@ fn row_at(ui: &Ui, top: Pos2, width: f32, k: usize, i: usize, selected: bool) ->
     ui.interact(rect, ui.id().with(("media_row", i)), Sense::click_and_drag())
 }
 
-fn details(ui: &mut Ui, project: &Project, items: &[usize], sel: &[usize]) -> Vec<(usize, Response)> {
-    widgets::header_row(ui, &DETAIL_COLS);
+fn details(ui: &mut Ui, project: &Project, items: &[usize], sel: &[usize], shown: &[bool; DETAIL_COLS.len()]) -> Vec<(usize, Response)> {
+    let cols: Vec<(&str, f32)> = DETAIL_COLS.iter().zip(shown).filter(|(_, s)| **s).map(|(c, _)| *c).collect();
+    widgets::header_row(ui, &cols);
     let fps = project.settings.frame_rate;
-    let width = ui.available_width().max(DETAIL_COLS.iter().map(|c| c.1).sum());
+    let width = ui.available_width().max(cols.iter().map(|c| c.1).sum());
     let (area, _) = ui.allocate_exact_size(vec2(width, items.len() as f32 * ROW_H), Sense::hover());
     let mut out = Vec::new();
     for k in visible(ui, area.min.y, ROW_H, items.len()) {
@@ -1392,10 +1472,14 @@ fn details(ui: &mut Ui, project: &Project, items: &[usize], sel: &[usize]) -> Ve
             if m.media_type == MediaType::Image { String::new() } else { format_timecode(m.duration, fps) },
             m.frame_rate.map(|f| format!("{f:.3}")).unwrap_or_default(),
             size,
+            loudness_cell(m, 0),
+            loudness_cell(m, 1),
+            loudness_cell(m, 2),
             m.tags.join(", "),
             if m.missing { format!("{} (offline)", m.path.display()) } else { m.path.display().to_string() },
         ];
-        widgets::row_cells(ui, r.rect, &DETAIL_COLS, &values, widgets::list_ink(ui, sel.contains(&i)));
+        let values: Vec<String> = values.into_iter().zip(shown).filter(|(_, s)| **s).map(|(v, _)| v).collect();
+        widgets::row_cells(ui, r.rect, &cols, &values, widgets::list_ink(ui, sel.contains(&i)));
         badges(ui.painter(), m, project, pos2(r.rect.min.x + DETAIL_COLS[0].1 - 6.0, r.rect.min.y + 2.0), -1.0);
         out.push((i, r));
     }
@@ -1486,11 +1570,28 @@ mod tests {
     /// be replaced.
     #[test]
     fn replace_and_explore_are_greyed_without_a_file() {
-        let caps = |file: bool, generated: bool| Caps { selected: true, video: false, nested: false, in_bin: false, file, generated };
+        let caps = |file: bool, generated: bool| Caps {
+            selected: true,
+            video: false,
+            nested: false,
+            in_bin: false,
+            file,
+            generated,
+            details: None,
+            audio: false,
+            scenes: false,
+        };
         let on = |c: ItemCmd, caps: Caps| enabled(&c, &caps);
         assert!(!on(ItemCmd::Replace, caps(false, true)) && !on(ItemCmd::Explore, caps(false, true)), "generated media");
         assert!(on(ItemCmd::Replace, caps(false, false)) && !on(ItemCmd::Explore, caps(false, false)), "an item without a path yet");
         assert!(on(ItemCmd::Replace, caps(true, false)) && on(ItemCmd::Explore, caps(true, false)));
+        // 14.14: Detect Scenes needs a picture, Measure Loudness sound, and View › the details view.
+        let c = Caps { scenes: true, audio: false, details: Some([true; DETAIL_COLS.len()]), ..caps(true, false) };
+        assert!(on(ItemCmd::DetectScenes(Follow::Subclips), c) && !on(ItemCmd::MeasureLoudness, caps(true, false)));
+        assert!(
+            on(ItemCmd::Column(6), Caps { details: Some([true; DETAIL_COLS.len()]), ..caps(true, false) })
+                && !on(ItemCmd::Column(6), caps(true, false))
+        );
     }
 
     /// The criteria rows make the query, and a query reads back into the same rows.

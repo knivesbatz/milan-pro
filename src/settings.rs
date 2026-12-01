@@ -189,6 +189,10 @@ pub struct Prefs {
     pub new_project: Option<ProjectSettings>,
     /// R49: Preferences › Audio › "Normalize peak level (dB)" (VEGAS's -0.1).
     pub normalize_peak_db: f32,
+    /// 14.14: Preferences › Audio › "Measure the loudness of imported media" (on): the background analysis.
+    pub analyze_loudness: bool,
+    /// 14.14: the Detect Scenes dialog's threshold (percent), as last used.
+    pub scene_threshold: f32,
     /// R49: the track headers' Edit Visible Button Set (VEGAS 19 on).
     pub header_buttons: HeaderButtons,
     /// R49: Preferences › Display › Envelope Colors and Snap Colors the user changed (by `theme::ENVELOPE_TYPES` /
@@ -450,6 +454,8 @@ impl Default for Prefs {
             temp_folder: None,
             new_project: None,
             normalize_peak_db: crate::edit::NORMALIZE_PEAK_DB,
+            analyze_loudness: true,
+            scene_threshold: crate::ui::dialogs::SCENE_THRESHOLD,
             header_buttons: HeaderButtons::default(),
             envelope_colors: BTreeMap::new(),
             snap_colors: BTreeMap::new(),
@@ -1336,6 +1342,8 @@ mod tests {
             temp_folder: Some(r"D:\Temp".into()),
             new_project: Some(ProjectSettings { width: 1280, height: 720, ..Default::default() }),
             normalize_peak_db: -1.0,
+            analyze_loudness: false,
+            scene_threshold: 25.0,
             header_buttons: HeaderButtons { video_hidden: vec!["mute".into()], audio_hidden: vec!["solo".into()] },
             envelope_colors: BTreeMap::from([("Volume".to_string(), [1, 2, 3])]),
             snap_colors: BTreeMap::from([("Cursor".to_string(), [4, 5, 6])]),
@@ -1375,7 +1383,7 @@ mod tests {
         // Old preferences: the new R49 fields take VEGAS's defaults.
         let d = serde_json::from_str::<Prefs>("{}").unwrap();
         assert!(!d.open_last && d.temp_folder.is_none() && d.new_project.is_none() && d.header_buttons == HeaderButtons::default());
-        assert_eq!((d.normalize_peak_db, d.icon_strength, d.ui_scale), (-0.1, 75, None));
+        assert_eq!((d.normalize_peak_db, d.icon_strength, d.ui_scale, d.analyze_loudness), (-0.1, 75, None, true));
         assert_eq!(d.theme, crate::ui::theme::ThemeKind::Silver, "older preferences load as Silver");
     }
 

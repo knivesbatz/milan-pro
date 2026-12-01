@@ -14,6 +14,7 @@
 //! | `width`, `height`, `fps` | numbers (`fps:25` is within 0.01) |
 //! | `length` (`dur`) | seconds, or `m:ss` / `h:mm:ss` |
 //! | `is` | `used`, `unused`, `offline`, `online`, `tagged` |
+//! | `lufs` (`loudness`), `lra`, `tp` (`truepeak`) | 14.14: integrated loudness (LUFS), loudness range (LU), true peak (dBTP) of any audio stream, once measured (`lufs<-20`) |
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
@@ -83,6 +84,10 @@ pub enum Field {
     Fps,
     Length,
     Is,
+    /// 14.14: the measured loudness of any audio stream.
+    Lufs,
+    Lra,
+    TruePeak,
 }
 
 impl Field {
@@ -99,6 +104,9 @@ impl Field {
             "fps" | "rate" => Field::Fps,
             "length" | "len" | "dur" | "duration" => Field::Length,
             "is" | "status" | "usage" => Field::Is,
+            "lufs" | "loudness" => Field::Lufs,
+            "lra" => Field::Lra,
+            "tp" | "truepeak" | "dbtp" => Field::TruePeak,
             _ => return None,
         })
     }
@@ -117,6 +125,9 @@ impl Field {
             Field::Fps => "fps",
             Field::Length => "length",
             Field::Is => "is",
+            Field::Lufs => "lufs",
+            Field::Lra => "lra",
+            Field::TruePeak => "tp",
         }
     }
 }
@@ -139,7 +150,9 @@ impl Term {
 
     /// The term as query text (`-tag:"b roll"`).
     pub fn text(&self) -> String {
-        let v = if self.value.is_empty() || self.value.contains([' ', '"', ':', '<', '>', '=']) || self.value.starts_with('-') {
+        // A leading `-` negates a plain word only: `lufs<-20` needs no quotes.
+        let dash = self.value.starts_with('-') && self.field == Field::Any;
+        let v = if self.value.is_empty() || self.value.contains([' ', '"', ':', '<', '>', '=']) || dash {
             format!("\"{}\"", self.value.replace('"', ""))
         } else {
             self.value.clone()
@@ -336,6 +349,17 @@ impl Term {
             Field::Height => m.height.zip(self.value.parse::<f64>().ok()).is_some_and(|(h, v)| cmp(h as f64, self.op, v, 0.0)),
             Field::Fps => m.frame_rate.zip(self.value.parse::<f64>().ok()).is_some_and(|(f, v)| cmp(f, self.op, v, 0.01)),
             Field::Length => parse_seconds(&self.value).is_some_and(|v| m.media_type != MediaType::Image && cmp(m.duration, self.op, v, 1e-6)),
+            // Unmeasured media (and silence) match no loudness term; values compare at the one decimal they show.
+            Field::Lufs | Field::Lra | Field::TruePeak => self.value.parse::<f64>().is_ok_and(|v| {
+                m.loudness.iter().any(|l| {
+                    let x = match self.field {
+                        Field::Lufs => l.integrated,
+                        Field::Lra => l.integrated.map(|_| l.range),
+                        _ => l.true_peak,
+                    };
+                    x.is_some_and(|x| cmp(x, self.op, v, 0.05))
+                })
+            }),
             Field::Is => match self.lower.as_str() {
                 "used" => cx.used.contains(&m.id),
                 "unused" => !cx.used.contains(&m.id),
@@ -852,6 +876,30 @@ mod tests {
         p2.timeline.video_tracks[0].clips[0].media_id = Some("s".into());
         let cx3 = Ctx::of(&p2);
         assert!(cx3.used.contains("s") && cx3.used.contains("a") && !cx3.used.contains("c"));
+    }
+
+    /// 14.14: `lufs`, `lra` and `tp` search the measured loudness of any audio stream; unmeasured media and silence
+    /// match none of them, and the terms round-trip as text.
+    #[test]
+    fn loudness_searches() {
+        use crate::project::Loudness;
+        let (mut p, cx) = library();
+        let l = |i: f64, r: f64, tp: f64| Loudness { integrated: Some(i), range: r, true_peak: Some(tp), peak: Some(tp - 0.1) };
+        p.media_pool[0].loudness = vec![l(-23.04, 6.5, -1.5)];
+        p.media_pool[1].loudness = vec![l(-31.0, 2.0, -9.0), l(-14.2, 12.0, 0.4)];
+        p.media_pool[2].loudness = vec![Loudness::default()]; // silence
+        assert_eq!(hits(&p, &cx, "lufs<-20"), ["a", "b"]);
+        assert_eq!(hits(&p, &cx, "lufs>-16"), ["b"], "the second stream");
+        assert_eq!(hits(&p, &cx, "loudness:-23"), ["a"], "within the decimal shown");
+        assert_eq!(hits(&p, &cx, "lra>=6.5"), ["a", "b"]);
+        assert_eq!(hits(&p, &cx, "tp>-1"), ["b"]);
+        assert_eq!(hits(&p, &cx, "truepeak<=-1.5 type:video"), ["a", "b"]);
+        assert_eq!(hits(&p, &cx, "-lufs<-20"), ["c", "d"], "negated: unmeasured and silent media too");
+        assert!(hits(&p, &cx, "lufs<x").is_empty());
+        let q = Query::parse("lufs<-20 lra>=3 tp:-1");
+        assert_eq!((q.terms[0].field.clone(), q.terms[0].op, q.terms[0].value.as_str()), (Field::Lufs, Op::Lt, "-20"));
+        assert_eq!(q.text(), "lufs<-20 lra>=3 tp:-1");
+        assert_eq!(Query::parse(&q.text()), q);
     }
 
     #[test]

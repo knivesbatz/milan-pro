@@ -54,6 +54,7 @@ impl MeridianApp {
             || self.recorded.is_some()
             || self.paste_repeat.is_some()
             || self.paste_attrs.is_some()
+            || self.scenes_dlg.is_some()
             || self.remove_fx.is_some()
             || self.expand_ask.is_some()
             || self.command_props.is_some()
@@ -1328,6 +1329,7 @@ impl MeridianApp {
                     None => "Only an event with video or audio media can make a subclip.".into(),
                 });
             }
+            DetectScenesSplit => self.ask_scenes_split(),
             PasteAttributes => {
                 let (clips, ids) = (self.clipboard.clone(), self.sel.clips.clone());
                 self.edit(|p| edit::paste_attrs(p, &clips, &ids, edit::Attrs::ALL));
@@ -2362,6 +2364,9 @@ impl MeridianApp {
         self.importer = crate::media::Importer::new();
         // Files dropped on the old project's timeline are not placed in this one.
         self.file_drop.reset();
+        // 14.14: what was queued for the old project's media (its results are kept by file).
+        self.analyzer.reset();
+        self.scenes_dlg = None;
         self.drag_state = None;
         self.env_drag = None;
         self.event_props = None;
@@ -2472,6 +2477,7 @@ impl MeridianApp {
         self.show_update(ctx);
         self.show_reliability(ctx);
         self.show_library(ctx);
+        self.show_scenes_dialog(ctx);
         self.show_render_dialogs(ctx);
         if self.about {
             self.about = !dialogs::about(ctx);
@@ -3098,6 +3104,33 @@ impl MeridianApp {
                     self.project.modified = false;
                     self.open_fx(target);
                 }
+            }
+            // 14.14 review: Media Properties of the first demo media with sound, measured (and its scene changes found)
+            // here at once rather than in the background, with Project Media in its details view showing the loudness
+            // columns; "detect-scenes": the Detect Scenes dialog for the first video media.
+            "media-loudness" => {
+                let no = std::sync::atomic::AtomicBool::new(false);
+                let i = self.project.media_pool.iter().position(|m| crate::engine::analysis::wants_loudness(m) && crate::proxy::is_video(m));
+                if let Some(i) = i.or_else(|| self.project.media_pool.iter().position(crate::engine::analysis::wants_loudness)) {
+                    for m in self.project.media_pool.iter_mut().filter(|m| crate::engine::analysis::wants_loudness(m)) {
+                        let span = crate::engine::analysis::span_of(m);
+                        m.loudness =
+                            (0..m.audio_streams.max(1)).filter_map(|k| crate::engine::analysis::measure(&m.path, k, span, &no).ok()).collect();
+                    }
+                    let m = &mut self.project.media_pool[i];
+                    if crate::proxy::is_video(m) {
+                        let cuts = crate::engine::analysis::detect_scenes(&m.path, None, m.duration, 10.0, &no, &Default::default());
+                        m.scenes = cuts.ok().map(|cuts| crate::project::Scenes { threshold: 10.0, cuts });
+                    }
+                    (self.selected_media, self.sel.clips) = (Some(i), Vec::new());
+                    self.media_view.harness_details(true);
+                    self.dock.open(crate::ui::dock::Panel::ProjectMedia);
+                    self.dock.open(crate::ui::dock::Panel::Properties);
+                }
+            }
+            "detect-scenes" => {
+                let ids = self.project.media_pool.iter().filter(|m| crate::proxy::is_video(m)).map(|m| m.id.clone()).take(1).collect();
+                self.ask_scenes(ids, crate::engine::analysis::Follow::Markers);
             }
             // R33a review: the FX window on the focus video event with an OFX plug-in from MILAN_OFX_DIR (the test
             // bundle's "Test Params", else the first OFX video FX) and a missing OFX plug-in behind it (the bypassed

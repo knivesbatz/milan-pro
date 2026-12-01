@@ -253,6 +253,7 @@ impl CmdState {
             ClearHistory => self.can_undo || self.can_redo,
             TrimStart | TrimEnd | EventLock | SelEventStart | SelEventEnd | EventOpenInTrimmer | EventSelectInMedia | EventProperties
             | EventReverse | EventMute | RenameEvent | EventLoop | CreateSubclip => self.clip,
+            DetectScenesSplit => self.video_clip,
             PasteAttributes | PasteAttributesSelect => self.clipboard && self.n_sel > 0,
             InsertEmptyEvent => self.selection,
             GroupCut | GroupCopy | GroupDelete => self.in_group,
@@ -923,6 +924,7 @@ pub const EDIT: &[M] = &[
     C("Trim &End", TrimEnd),
     C("Spl&it", Split),
     C("Smart Split", SmartSplit),
+    C("Detect Scenes and Split...", DetectScenesSplit),
     S,
     Sub("Na&vigate", NAVIGATE),
     Sub("P&ost-Edit Ripple", RIPPLE),

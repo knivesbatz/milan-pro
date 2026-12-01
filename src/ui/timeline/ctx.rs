@@ -1059,6 +1059,7 @@ const VIDEO_EVENT: &[M] = &[
     X("Red E&ye Reduction...", NotPlanned("R58")),
     Inline(EVENT_SHARED),
     C("Create Su&bclip", CreateSubclip),
+    C("Detect Scenes and Split...", DetectScenesSplit),
     C("Rever&se", EventReverse),
     S,
     C("Select Events to E&nd", SelectEventsToEnd),
