@@ -3,6 +3,9 @@ pub mod automation;
 mod choosers;
 pub mod chrome;
 mod color_grading;
+// R59: View › Window › Dashboard, Device Explorer and Text to Speech.
+mod dashboard;
+mod device_explorer;
 pub mod dialogs;
 pub mod dock;
 mod edit_details;
@@ -32,6 +35,7 @@ mod scopes;
 pub mod splash;
 pub(crate) mod status;
 mod surround;
+mod text_to_speech;
 #[allow(dead_code)] // full token set from the spec; later stages use the rest
 pub mod theme;
 mod timeline;
@@ -49,6 +53,8 @@ pub use choosers::{Chooser, draw_chooser, draw_chooser_toolbar};
 pub use edit_details::{EditDetails, edit_details, edit_details_toolbar};
 pub use project_notes::project_notes;
 pub use color_grading::{ColorGrading, color_grading_toolbar, draw_color_grading};
+pub use dashboard::{DashInfo, PlayFigures, dashboard};
+pub use device_explorer::{DeviceAction, DeviceView, device_explorer, device_explorer_toolbar};
 pub use fx_window::{FxWindow, set_num as set_fx_num};
 pub use keyframes::set_at as set_key_at;
 pub use explorer::{Explorer, draw_explorer, draw_explorer_toolbar, is_media};
@@ -73,6 +79,7 @@ pub use timeline::{
 pub use toolbar::{Bar, draw_main_toolbar};
 pub use trackmotion::TrackMotionWin;
 pub use surround::{SurroundWin, key_pan};
+pub use text_to_speech::{TtsAction, TtsView, text_to_speech};
 pub use transport::{Cmd, Playback, TransportState, add_region, draw_rate, draw_transport, run as run_cmd};
 pub use trimmer::{EditSide, Trimmer, draw_trimmer, draw_trimmer_toolbar};
 

@@ -10,6 +10,7 @@ mod nested;
 mod prefs_io;
 mod reliability;
 mod scripting;
+mod services;
 mod sync;
 
 use eframe::egui;
@@ -289,6 +290,8 @@ pub struct MeridianApp {
     extract: Option<crate::ui::dialogs::ExtractDialog>,
     extract_imported: bool,
     midi: hardware::MidiLink,
+    /// R59 (app/services.rs): Text to Speech, the Dashboard and Device Explorer.
+    services: services::Services,
     /// R30: Export > Archive Project and Import > Media from Project, open.
     archive: Option<crate::ui::dialogs::ArchiveDlg>,
     media_from: Option<crate::ui::dialogs::MediaFromProject>,
@@ -701,6 +704,7 @@ impl MeridianApp {
             extract: None,
             extract_imported: false,
             midi: Default::default(),
+            services: Default::default(),
         };
         app.rescan_scripts();
         // R43: autosave and session markers run outside the harness, or in it when MILAN_APPDATA points them at a test folder.
@@ -1064,6 +1068,9 @@ impl eframe::App for MeridianApp {
             let (modal, float_dock) = (self.modal_open(), self.prefs.float_dock());
             // R16a: Edit Details edits as the timeline does; its last edit's ripple, for Post-Edit Ripple.
             let (details_opts, mut details_edit) = (self.edit_opts(), None);
+            // R59: the Dashboard's figures, and what Text to Speech and Device Explorer ask for.
+            let dash = self.dock.is_open(Panel::Dashboard).then(|| self.dash_info());
+            let (mut dash_shown, mut tts_acts, mut dev_acts) = (false, Vec::new(), Vec::new());
             let mut content = |panel, bar: &mut egui::Ui, body: &mut egui::Ui| {
                 // R14: keys pressed in a floating window work as in the main window.
                 let vctx = bar.ctx().clone();
@@ -1221,12 +1228,36 @@ impl eframe::App for MeridianApp {
                         plugin_rescan |= a.rescan || b.rescan;
                         ofx_changed |= a.prefs_changed || b.prefs_changed;
                     }
+                    Panel::TextToSpeech => {
+                        let running = self.services.tts_running();
+                        tts_acts.extend(ui::text_to_speech(body, &mut self.services.tts, running, self.devices));
+                    }
+                    Panel::Dashboard => {
+                        dash_shown = true;
+                        if let Some(d) = &dash {
+                            ui::dashboard(body, d);
+                        }
+                    }
+                    Panel::DeviceExplorer => {
+                        let import = self.services.import_progress();
+                        dev_acts.extend(ui::device_explorer_toolbar(bar, &mut self.services.devx, self.devices, import.is_some()));
+                        dev_acts.extend(ui::device_explorer(body, &mut self.services.devx, &mut self.thumbs, self.devices, import));
+                    }
                 }
             };
             self.dock.show(ui, a.dock, &mut content);
             self.dock.show_floating(ctx, self.offscreen, float_dock, &mut content);
             if let Some(ops) = details_edit {
                 self.last_edit = (self.history.generation(), ops);
+            }
+            for a in tts_acts {
+                self.tts_action(ctx, a);
+            }
+            for a in dev_acts {
+                self.device_action(ctx, a);
+            }
+            if dash_shown {
+                self.want_dashboard(ctx);
             }
             // R31: Rescan reads every OFX plug-in again; a plug-in turned on or off changes what the choosers offer and
             // what renders; a folder added or removed is searched.
@@ -1520,6 +1551,7 @@ impl eframe::App for MeridianApp {
         self.apply_tempos();
         self.tick_renders(ctx);
         self.tick_cd(ctx);
+        self.tick_services(ctx);
         self.render.quickfade = self.prefs.quickfade;
         if self.render.show(ctx, &self.project, &mut self.prefs, &mut self.queue) {
             self.save_prefs();
@@ -2107,6 +2139,139 @@ o such folder\clip.mp4"
             assert!(texts.iter().any(|t| t == text), "{text}: {texts:?}");
         }
         assert_eq!(app.history.lens().0, 2, "preferences and dialogs are no undo steps");
+    }
+
+    /// R59: Text to Speech, the Dashboard and Device Explorer in the headless app, which has no devices: each opens from
+    /// its command (View › Window's rows toggle and show a check), says why nothing is listed or read, and starts no
+    /// thread; Generate, Refresh and Import do nothing; the no-voice cases grey Generate with their reason. Then, with
+    /// devices let on for a stand-in listing of a temp folder (nothing is enumerated: the listing is given), Import
+    /// copies the checked clip beside the project and hands it to Project Media's import. None of it is an undo step.
+    #[test]
+    fn r59_service_windows_without_devices() {
+        use crate::engine::device;
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let st = app.cmd_state();
+        for c in [Command::TextToSpeech, Command::Dashboard, Command::DeviceExplorer] {
+            assert!(st.enabled(c) && ui::menus::unfinished(c).is_none(), "{c:?}");
+        }
+        assert_eq!((st.checked(Command::Dashboard), st.checked(Command::DeviceExplorer)), (Some(false), Some(false)));
+        // Text to Speech: no voice is listed, Generate is greyed with the reason and does nothing.
+        app.exec(&ctx, Command::TextToSpeech);
+        assert!(app.dock.is_open(Panel::TextToSpeech));
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|t| t.starts_with("Text to Speech is off in this run")), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Not listed in this run"), "{texts:?}");
+        app.services.tts.text = "Hello there".into();
+        app.tts_action(&ctx, ui::TtsAction::Generate);
+        assert!(app.services.tts.voices.is_none() && !app.services_busy(), "no voice listed, nothing spoken");
+        let tts = &mut app.services.tts;
+        tts.voices = Some(Ok(Vec::new()));
+        assert_eq!(tts.blocked(true).as_deref(), Some("No speech voice (SAPI 5) is installed on this computer"));
+        tts.voices = Some(Err("Windows speech (SAPI) is not available: Class not registered".into()));
+        assert!(tts.blocked(true).is_some_and(|w| w.contains("Class not registered")));
+        tts.voices = Some(Ok(vec![crate::engine::tts::Voice { id: "v1".into(), name: "Voice One".into() }]));
+        assert!(tts.blocked(true).is_none() && tts.chosen().is_some_and(|v| v.id == "v1"));
+        tts.text = "  ".into();
+        assert_eq!(tts.blocked(true).as_deref(), Some("Type the text to speak first"));
+        tts.voices = None;
+        // The Dashboard: nothing of the machine is read here; the playback and caches still show.
+        app.exec(&ctx, Command::Dashboard);
+        assert_eq!(app.cmd_state().checked(Command::Dashboard), Some(true));
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|t| t.starts_with("System readings are off in this run")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("stopped (target")), "{texts:?}");
+        assert_eq!(app.services.dash.snapshot().count, 0, "no reading taken");
+        app.exec(&ctx, Command::Dashboard);
+        assert!(!app.dock.is_open(Panel::Dashboard));
+        // Device Explorer: nothing listed or opened; Refresh and Import do nothing.
+        app.exec(&ctx, Command::DeviceExplorer);
+        assert_eq!(app.cmd_state().checked(Command::DeviceExplorer), Some(true));
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|t| t.contains("Devices are off in this run")), "{texts:?}");
+        app.device_action(&ctx, ui::DeviceAction::Refresh);
+        app.device_action(&ctx, ui::DeviceAction::Import);
+        assert!(!app.services_busy() && !app.services.devx.scanned && app.services.devx.listings.is_empty());
+        // A listing given by hand (a temp folder standing in for a card), imported beside the saved project.
+        let dir = std::env::temp_dir().join("milan-agent").join("r59b").join(format!("devx-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let card = dir.join("card");
+        std::fs::create_dir_all(card.join("DCIM").join("100CANON")).unwrap();
+        std::fs::write(card.join("DCIM").join("100CANON").join("MVI_0001.MP4"), [1u8; 4096]).unwrap();
+        let (files, _) = device::walk(&card, device::MAX_FILES);
+        let dev = device::Device { id: "Z:".into(), name: "EOS (Z:)".into(), kind: device::DeviceKind::Drive };
+        let clips = device::recognise(files, &|_| None);
+        app.services.devx.set(vec![device::Listing { device: dev, clips, error: None, truncated: false }], None);
+        app.services.devx.picked = vec![0];
+        app.project.path = Some(dir.join("Film.mnle"));
+        // With devices on, no window may be open that lists something by itself.
+        app.dock.toggle(Panel::DeviceExplorer);
+        app.dock.toggle(Panel::TextToSpeech);
+        assert!(!app.dock.is_open(Panel::DeviceExplorer) && !app.dock.is_open(Panel::TextToSpeech));
+        app.devices = true;
+        app.device_action(&ctx, ui::DeviceAction::Import);
+        let t0 = std::time::Instant::now();
+        while app.services.devx.status.is_none() && t0.elapsed().as_secs() < 30 {
+            app.tick_services(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app.devices = false;
+        let copy = dir.join("EOS (Z)").join("MVI_0001.MP4");
+        assert_eq!(app.services.devx.status, Some(format!("Imported 1 into {}.", dir.join("EOS (Z)").display())));
+        assert_eq!(std::fs::metadata(&copy).map(|m| m.len()).ok(), Some(4096));
+        assert!(app.services.devx.picked.is_empty() && !app.services_busy());
+        assert_eq!(app.history.lens().0, 0, "windows, listings and copies are no undo steps");
+        app.importer.cancel();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R59 acceptance (SAPI and FFmpeg's ffprobe; ignored: FFmpeg): Text to Speech for real. With the first installed
+    /// voice, Generate speaks into "Speech - ....wav" beside the saved project (nothing is played), and once the file is
+    /// probed it is on the selected audio track at the cursor, as one undo step that Undo takes back. Passes without
+    /// doing anything when this Windows has no SAPI voice.
+    /// `cargo test --release -- --ignored text_to_speech_generates_and_places_speech`
+    #[test]
+    #[ignore]
+    fn text_to_speech_generates_and_places_speech() {
+        let voices = match crate::engine::tts::voices() {
+            Ok(v) if !v.is_empty() => v,
+            other => {
+                println!("no SAPI voice here, skipped: {other:?}");
+                return;
+            }
+        };
+        let dir = std::env::temp_dir().join("milan-agent").join("r59b").join(format!("tts-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        app.project.path = Some(dir.join("Speech test.mnle"));
+        app.project.timeline.add_audio_track();
+        let a2 = app.project.timeline.audio_tracks[1].id.clone();
+        app.sel.tracks = vec![a2.clone()];
+        app.project.timeline.cursor_position = 3.0;
+        app.services.tts.voices = Some(Ok(voices));
+        app.services.tts.text = "Milan Pro, testing one two.".into();
+        // Devices on for the Generate only (the voices are given; no window lists anything).
+        app.devices = true;
+        app.tts_action(&ctx, ui::TtsAction::Generate);
+        app.devices = false;
+        let t0 = std::time::Instant::now();
+        while app.project.timeline.audio_tracks[1].clips.is_empty() && t0.elapsed().as_secs() < 60 {
+            frame_texts(&mut app, &ctx);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let wav = dir.join("Speech - Milan Pro testing one two.wav");
+        assert!(crate::engine::tts::wav_peak(&wav).is_some_and(|p| p > 1000), "{:?}", app.services.tts.status);
+        let c = &app.project.timeline.audio_tracks[1].clips[0];
+        assert!((c.position - 3.0).abs() < 1e-9 && c.duration > 0.5, "{} {}", c.position, c.duration);
+        assert_eq!((app.project.media_pool.len(), app.history.lens().0), (1, 1));
+        app.exec(&ctx, Command::Undo);
+        assert!(app.project.media_pool.is_empty() && app.project.timeline.audio_tracks[1].clips.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// R58 acceptance (needs FFmpeg): Apply Non-Real-Time Event FX renders an audio event with its FX (a 0.1 s delay,

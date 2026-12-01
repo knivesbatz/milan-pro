@@ -24,6 +24,8 @@ pub mod composite;
 #[cfg(test)]
 mod core_tests;
 pub mod decode;
+// R59: View › Device Explorer (removable drives and portable devices).
+pub mod device;
 pub mod diskcache;
 pub mod film;
 pub mod fonts;
@@ -56,9 +58,13 @@ pub mod scopes;
 pub mod subtitles;
 pub mod surround;
 pub mod sync;
+// R59: View › Window › Dashboard's system statistics.
+pub mod sysinfo;
 pub mod tempo;
 pub mod thumbs;
 pub mod transition;
+// R59: Text to Speech (SAPI).
+pub mod tts;
 pub mod vdecode;
 pub mod vfx;
 #[cfg(windows)]

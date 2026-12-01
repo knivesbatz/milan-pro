@@ -269,6 +269,33 @@ mod tests {
         assert_eq!(p.clip(&first).map(|c| (c.media_id.clone(), c.takes.len())), Some((Some("b.wav".into()), 1)));
     }
 
+    /// R59: Text to Speech's WAV goes through a drop at the cursor on the selected audio track (else the first; none: a
+    /// new track): imported and placed together, so the app's one undo step (`before`) takes both back.
+    #[test]
+    fn generated_speech_lands_at_the_cursor_on_the_selected_audio_track() {
+        use crate::app::services::speech_place;
+        let mut p = Project::new("t");
+        p.timeline.add_audio_track();
+        p.timeline.cursor_position = 2.5;
+        let (a1, a2) = (p.timeline.audio_tracks[0].id.clone(), p.timeline.audio_tracks[1].id.clone());
+        let place = speech_place(&p, Some(1));
+        assert_eq!(place, (Some(a2.clone()), 2.5, edit::DropMode::AcrossTime));
+        assert_eq!((speech_place(&p, None).0, speech_place(&p, Some(7)).0), (Some(a1.clone()), Some(a1)));
+        let mut fd = FileDrop::new();
+        fd.drop(vec!["Speech - Hi.wav".into()], Some(place));
+        fd.importer.sender().send(vec![probed("Speech - Hi.wav")]).unwrap();
+        let placed = fd.poll(&mut p, 5.0, false).expect("placed");
+        assert!(placed.ids.len() == 1 && placed.errors.is_empty() && !placed.refused);
+        let c = &p.timeline.audio_tracks[1].clips[0];
+        assert_eq!((c.position, c.duration, p.media_pool.len()), (2.5, 4.0, 1));
+        let before = placed.before.expect("one undo step");
+        assert!(before.media_pool.is_empty() && before.timeline.audio_tracks.iter().all(|t| t.clips.is_empty()));
+        // No audio track at all: the drop makes one.
+        let mut q = Project::new("q");
+        q.timeline.audio_tracks.clear();
+        assert_eq!(speech_place(&q, None).0, None);
+    }
+
     #[test]
     fn an_import_only_drop_reuses_the_probe_and_a_locked_track_is_reported() {
         let mut p = Project::new("t");

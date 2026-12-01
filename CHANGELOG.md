@@ -49,6 +49,21 @@ the minor number for feature releases, the patch number for fixes.
   Generate MIDI Clock (at the ruler's tempo, with Song Position Pointer) and Trigger from MIDI Timecode (the timeline
   chases incoming MTC, with a freewheel); Preferences › MIDI and › Sync choose the ports; the time display can show the
   timecode in or out and the clock out. Through the `midir` crate (MIT).
+- **Text to Speech (R59):** View › Window › Text to Speech (also Tools › Text to Speech...): type the text, choose an
+  installed Windows voice (SAPI 5), the rate and the volume; Generate speaks it into a WAV in the project's folder
+  (Documents\Milan Pro\Text to Speech for an unsaved project) on a background job with Cancel, never through the
+  speakers, then imports it and places it at the cursor on the selected audio track as one undo step.
+- **Dashboard (R59, VEGAS 23):** View › Window › Dashboard shows the processor's load and Milan Pro's share, memory in
+  use and Milan Pro's working set, the display adapter and what composes the video, each graphics adapter's memory and
+  what Milan Pro uses of it, free space on the project's and the temp folder's drives, the playback's frame rate and
+  dropped frames, and the RAM preview and disk cache use. Read about once a second on a thread of its own, only while
+  the window is open.
+- **Device Explorer (R59):** View › Window › Device Explorer lists the removable drives (camera cards) and portable
+  devices (phones and cameras over MTP, through Windows Portable Devices) with their video, audio and pictures as clips
+  (AVCHD, XDCAM, XAVC, P2, Canon XF and GoPro / DCIM folders recognised; a recording split into parts is one clip), with
+  thumbnails for files on a drive. Import copies the checked clips into the project's folder (Documents\Milan
+  Pro\Imported for an unsaved project), in a folder named after the device, with progress and Cancel, numbering names
+  already taken and reusing clips imported before, then adds them to Project Media. Nothing is written to a device.
 - **Media analysis in the background (14.14):** the loudness of every audio stream of imported media is measured on
   a worker thread with the Loudness Meters' meter (EBU R 128 / BS.1770-4: integrated loudness, loudness range, true
   peak, sample peak; within 0.01 LU of FFmpeg's `ebur128`), kept with the media, shown in Media Properties and as

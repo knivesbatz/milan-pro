@@ -368,7 +368,7 @@ impl MeridianApp {
     }
 
     /// The focus track of one kind: the last selected track of that kind.
-    fn focus_of(&self, video: bool) -> Option<usize> {
+    pub(super) fn focus_of(&self, video: bool) -> Option<usize> {
         self.sel.tracks.iter().rev().filter_map(|id| self.project.find_track(id)).find(|f| f.0 == video).map(|f| f.1)
     }
 
@@ -2366,6 +2366,10 @@ impl MeridianApp {
             LayOutAudioCd | BurnAudioCd(_) | ExtractAudioCd | MidiTimecode | MidiClock | MidiTrigger | TimeDisplayShows(_) => {
                 self.exec_hardware(ctx, c)
             }
+            // R59: the windows of app/services.rs (View › Window's rows toggle them; Text to Speech shows it).
+            DeviceExplorer => self.dock.toggle(Panel::DeviceExplorer),
+            Dashboard => self.dock.toggle(Panel::Dashboard),
+            TextToSpeech => self.dock.open(Panel::TextToSpeech),
             _ => {}
         }
     }
