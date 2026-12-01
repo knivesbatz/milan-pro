@@ -61,6 +61,9 @@ pub fn wgpu_options(choice: &str) -> eframe::egui_wgpu::WgpuConfiguration {
 pub fn attach(rs: &eframe::egui_wgpu::RenderState) {
     crate::engine::gpu::attach(&rs.adapter, &rs.device, &rs.queue, &rs.available_adapters);
     *lock(&RENDERER) = Some(rs.renderer.clone());
+    // R59: the Dashboard names the adapter the window is drawn on.
+    let info = rs.adapter.get_info();
+    crate::engine::sysinfo::set_display_adapter(format!("{} ({:?})", info.name, info.backend));
 }
 
 /// A frame the GPU composed, registered with the UI's painter as an egui texture; None when the UI does not paint

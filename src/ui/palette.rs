@@ -465,8 +465,11 @@ mod tests {
         }
         let undo = it.iter().find(|i| i.action == Action::Run(Command::Undo)).unwrap();
         assert_eq!((undo.group.as_str(), undo.enabled, undo.why.as_str()), ("Edit", false, "Nothing to undo"));
+        // R59 built Text to Speech: its row runs; a command greyed for good still says why.
         let tts = it.iter().find(|i| i.action == Action::Run(Command::TextToSpeech)).unwrap();
-        assert!(tts.why.contains("R59"), "{}", tts.why);
+        assert!(tts.enabled && tts.why.is_empty(), "{}", tts.why);
+        let wt = it.iter().find(|i| i.action == Action::Run(Command::WhatsThis)).unwrap();
+        assert!(!wt.enabled && wt.why.contains("every control says"), "{}", wt.why);
         for kind in [PluginKind::VideoFx, PluginKind::Transition, PluginKind::Generator, PluginKind::AudioFx] {
             let n = plugins::catalog(kind).count();
             assert_eq!(it.iter().filter(|i| matches!(i.action, Action::Plugin(p) if p.kind == kind)).count(), n);

@@ -656,7 +656,7 @@ mod tests {
         // Frame 20 against frame 15: the tracked centre moved 5 x (6, 2) source px = (45, 15) frame px; the title's
         // centre, offset from it, turns with it.
         let b = at(20.0 / 30.0);
-        let (s, rot) = ((1.20 / 1.15) as f64, 2.5);
+        let (s, rot): (f64, f64) = (1.20 / 1.15, 2.5);
         assert!(close(b.w as f64, 0.5 * s, 1e-4) && close(b.rot as f64, rot, 1e-3), "{b:?}");
         let tracked_a = [W / 2.0 + 15.0 * 6.0 * 1.5, H / 2.0 + 15.0 * 2.0 * 1.5];
         let tracked_b = [W / 2.0 + 20.0 * 6.0 * 1.5, H / 2.0 + 20.0 * 2.0 * 1.5];

@@ -102,8 +102,8 @@ fn expand(root: &Path, pattern: &[&str]) -> Vec<PathBuf> {
     out
 }
 
-/// ffprobe's start time and duration of a transport stream part (for span detection).
-fn ts_bounds(p: &Path) -> Option<(f64, f64)> {
+/// ffprobe's start time and duration of a transport stream part (for span detection; R59's Device Explorer too).
+pub fn ts_bounds(p: &Path) -> Option<(f64, f64)> {
     let mut cmd = crate::proc::ffprobe();
     cmd.args(["-v", "error", "-show_entries", "format=start_time,duration", "-of", "csv=p=0"]).arg(p);
     let out = crate::proc::output(&mut cmd).ok().filter(|o| o.status.success())?;

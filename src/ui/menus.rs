@@ -393,6 +393,7 @@ impl CmdState {
             BurnAudioCd(_) => self.cd_layout,
             ExtractAudioCd | MidiTimecode | MidiClock | MidiTrigger | TimeDisplayShows(_) => true,
             MotionTracking => self.video_clip,
+            DeviceExplorer | Dashboard | TextToSpeech => true,
             ExportSubtitles => self.subtitle_tracks,
             // R60.
             RunScript | RescanScripts => true,
@@ -469,6 +470,8 @@ impl CmdState {
             MidiClock => self.midi[1],
             MidiTrigger => self.midi[2],
             TimeDisplayShows(k) => self.time_shown == k,
+            DeviceExplorer => self.open_panels.contains(&Panel::DeviceExplorer),
+            Dashboard => self.open_panels.contains(&Panel::Dashboard),
             Multicam => self.multicam,
             MulticamAudio => self.multicam_audio,
             MulticamFullFrame => self.multicam_full,
@@ -544,7 +547,6 @@ pub fn unfinished(c: Command) -> Option<Why> {
     Some(match c {
         // Shift+F1 context help: every control already says what it does (and why it is greyed) when hovered.
         WhatsThis => Fixed("hover text does its job: every control says what it does, and why, when it is greyed"),
-        DeviceExplorer | Dashboard | TextToSpeech => NotPlanned("R59"),
         SnapMarkers | Waveforms | EventButtons | FadeLengths | EdgeFrames | TakeInfo | EventHeaders => ALWAYS_ON,
         _ => return None,
     })
@@ -1037,6 +1039,7 @@ const WINDOWS: &[M] = &[
     C("Device Exp&lorer", DeviceExplorer),
     C("Loudness Meters", Window(Panel::LoudnessMeters)),
     C("Dashboard", Dashboard),
+    C("Text to Speech", TextToSpeech),
     C("Color Grading", Window(Panel::ColorGrading)),
     S,
     // Milan Pro's own window (not in VEGAS).
@@ -2340,6 +2343,9 @@ mod tests {
             greyed(items, &mut all);
         }
         assert!(!all.iter().any(|(_, w)| *w == NotPlanned("R57")) && all.iter().any(|(_, w)| *w == NotPlanned("R59")), "{all:?}");
+        // R59 (branch wip-r59b) built View › Window › Device Explorer, Dashboard and Text to Speech: none is greyed.
+        assert!(!all.iter().any(|(l, _)| ["Device Exp&lorer", "Dashboard", "Text to Speech", "Text to Speech..."].contains(&l.as_str())), "{all:?}");
+        assert!([DeviceExplorer, Dashboard, TextToSpeech].into_iter().all(|c| unfinished(c).is_none() && everything.enabled(c)));
         // R60 built Tools › Scripting (Run Script..., Rescan Script Menu Folder and the script menu).
         assert!(!all.iter().any(|(l, w)| *w == NotPlanned("R60") || l.contains("Script")), "{all:?}");
         // R18a built the Metronome and the other commands it named: nothing waits on it any more.

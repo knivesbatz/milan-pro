@@ -36,10 +36,14 @@ pub enum Panel {
     PluginManager,
     /// Milan Pro's own overlay pack library (src/ui/overlays.rs), beside Media Generators.
     Overlays,
+    /// R59: View › Window › Text to Speech, Dashboard and Device Explorer (not in a default layout).
+    TextToSpeech,
+    Dashboard,
+    DeviceExplorer,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 18] = [
+    pub const ALL: [Panel; 21] = [
         Panel::Explorer,
         Panel::ProjectMedia,
         Panel::MediaGenerators,
@@ -58,6 +62,9 @@ impl Panel {
         Panel::LoudnessMeters,
         Panel::PluginManager,
         Panel::Overlays,
+        Panel::TextToSpeech,
+        Panel::Dashboard,
+        Panel::DeviceExplorer,
     ];
 
     pub fn title(self) -> &'static str {
@@ -80,6 +87,9 @@ impl Panel {
             Panel::LoudnessMeters => "Loudness Meters",
             Panel::PluginManager => "Plug-In Manager",
             Panel::Overlays => "Overlays",
+            Panel::TextToSpeech => "Text to Speech",
+            Panel::Dashboard => "Dashboard",
+            Panel::DeviceExplorer => "Device Explorer",
         }
     }
 }

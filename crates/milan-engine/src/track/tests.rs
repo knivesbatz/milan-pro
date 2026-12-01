@@ -163,7 +163,7 @@ fn tracks_a_translation_within_half_a_pixel() {
     let keys = j.keys();
     assert_eq!((keys.len(), j.stopped()), (40, None));
     let (rms, ds, dr) = errors(&keys, &poses, size);
-    eprintln!("motion tracking, translation: {rms:.3} px RMS");
+    println!("motion tracking, translation: {rms:.3} px RMS");
     assert!(rms < 0.5 && ds < 1e-6 && dr < 1e-6, "rms {rms} px, scale {ds}, rotation {dr}");
 }
 
@@ -178,7 +178,7 @@ fn tracks_scale_and_rotation() {
     let keys = j.keys();
     assert_eq!(keys.len(), 40, "{:?}", j.stopped());
     let (rms, ds, dr) = errors(&keys, &poses, size);
-    eprintln!("motion tracking, similarity: {rms:.3} px RMS, scale within {:.3} %, rotation within {dr:.3} deg", ds * 100.0);
+    println!("motion tracking, similarity: {rms:.3} px RMS, scale within {:.3} %, rotation within {dr:.3} deg", ds * 100.0);
     assert!(rms < 0.5 && ds < 0.01 && dr < 0.5, "rms {rms} px, scale {ds}, rotation {dr} deg");
 }
 
@@ -235,7 +235,7 @@ fn cancel_stops_the_worker() {
     assert_eq!(wait(&j, 5), Status::Cancelled);
     let n = j.keys().len();
     std::thread::sleep(Duration::from_millis(50));
-    assert!(n >= 3 && n < 100 && j.keys().len() == n, "{n}");
+    assert!((3..100).contains(&n) && j.keys().len() == n, "{n}");
 }
 
 /// Backward from the last frame: the same track, read the other way.
@@ -273,7 +273,7 @@ fn tracks_1080p_fast() {
         t.step(f).unwrap();
     }
     let fps = 30.0 / t0.elapsed().as_secs_f64();
-    eprintln!("motion tracking, 1080p, position only: {fps:.0} frames/s ({} corners)", t.features());
+    println!("motion tracking, 1080p, position only: {fps:.0} frames/s ({} corners)", t.features());
     assert!(fps >= 20.0, "{fps:.1} frames/s");
 }
 
@@ -432,7 +432,7 @@ fn tracks_an_encoded_clip() {
         .map(|(k, tp)| (tp.x as f64 * 1920.0 - c0[0] - 4.0 * *k as f64).powi(2) + (tp.y as f64 * 1080.0 - c0[1] - 2.0 * *k as f64).powi(2))
         .sum();
     let rms = (se / n as f64).sqrt();
-    eprintln!("motion tracking through the decoders, 1080p H.264: {n} frames in {secs:.2} s = {:.0} frames/s, {rms:.3} px RMS", n as f64 / secs);
+    println!("motion tracking through the decoders, 1080p H.264: {n} frames in {secs:.2} s = {:.0} frames/s, {rms:.3} px RMS", n as f64 / secs);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(rms < 0.5, "{rms} px");
 }
