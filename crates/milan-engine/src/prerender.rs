@@ -258,6 +258,68 @@ pub const DEFAULT_TEMPLATE: &str = "MOV ProRes 422";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::{find, new_fx};
+    use crate::project::{Clip, MediaItem, MediaType};
+
+    /// A 30 fps project whose second event (frames 60..120, an Invert on it) is worth prerendering, from `path`.
+    fn sectioned(path: &Path) -> Project {
+        let m = MediaItem {
+            id: "v".into(),
+            path: path.to_path_buf(),
+            media_type: MediaType::Video,
+            duration: 10.0,
+            width: Some(64),
+            height: Some(36),
+            frame_rate: Some(30.0),
+            ..Default::default()
+        };
+        let mut q = Project::new("v");
+        q.settings.frame_rate = 30.0;
+        let mut a = Clip::from_media(&m, 0.0);
+        (a.id, a.duration) = ("a".into(), 2.0);
+        let mut b = Clip::from_media(&m, 2.0);
+        (b.id, b.duration) = ("b".into(), 2.0);
+        b.fx.push(new_fx(find("milan.fx.invert").unwrap(), None));
+        q.timeline.video_tracks[0].clips = vec![a, b];
+        q.media_pool.push(m);
+        q
+    }
+
+    /// A section's hash is kept in `index.json` and compared after an update: it is the same in every build (a fixed,
+    /// versioned FNV-1a over the frames' plans; std's `DefaultHasher` may change between Rust releases), so the value of
+    /// a fixed project is pinned here. If a change to the frame plan moves it, bump `plan::SECTION_HASH_VERSION`.
+    #[test]
+    fn the_section_hash_is_the_same_in_every_build() {
+        let p = sectioned(Path::new(r"Z:\no such folder\v.mp4"));
+        let h = plan::range_hash(&canonical(&p), 60, 120);
+        assert_eq!(h, 0x7606_453c_9525_a840, "{h:#018x}");
+    }
+
+    /// A prerendered section is made from its source files as they were: a file changed on disk (another length, or
+    /// written again) makes the section inactive, as an edit inside it does.
+    #[test]
+    fn a_changed_source_file_makes_its_sections_inactive() {
+        let dir = std::env::temp_dir().join("milan-agent").join("bugs2").join(format!("prerender-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("v.mp4");
+        std::fs::write(&file, b"first take").unwrap();
+        let p = sectioned(&file);
+        let h = plan::range_hash(&canonical(&p), 60, 120);
+        assert_eq!(plan::range_hash(&canonical(&p), 60, 120), h, "the same files, the same hash");
+        std::fs::write(&file, b"second take, longer").unwrap();
+        let longer = plan::range_hash(&canonical(&p), 60, 120);
+        std::fs::write(&file, b"third take").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        let rewritten = plan::range_hash(&canonical(&p), 60, 120);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(longer, h, "a source file of another length kept the section active");
+        assert_ne!(rewritten, h, "a source file written again (same length, newer) kept the section active");
+    }
 
     #[test]
     fn project_folders_are_per_project_and_safe() {

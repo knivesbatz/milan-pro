@@ -907,13 +907,95 @@ pub fn key_with_subs(p: &VideoPlan, n: i64, fp: &FramePlan) -> u64 {
     fk
 }
 
-/// What a prerendered file of frames `a..b` must have been made from: the size, rate and every frame's key. An edit
-/// inside the range changes it; one outside does not.
+/// FNV-1a, 64 bits: the same in every build and on every run, unlike std's `DefaultHasher` (whose algorithm may change
+/// between Rust releases) and `RandomState` (seeded per run). What a hash kept on disk is taken with.
+pub struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+}
+
+/// The version of what a prerendered section's hash is made of (`range_hash`): bumped when that changes, so sections
+/// made under another scheme are inactive instead of matching by chance.
+pub const SECTION_HASH_VERSION: u32 = 2;
+
+/// Nanoseconds since 1970 of `p`'s modification time (0 when it cannot be read).
+fn mtime_ns(md: &std::fs::Metadata) -> u64 {
+    md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)
+}
+
+impl FramePlan {
+    /// The frame's description for a key kept on disk: its whole plan, and the LUT files it reads as they are now.
+    fn write_stable(&self, h: &mut Fnv) {
+        h.write(format!("{self:?}").as_bytes());
+        for p in self.fx().into_iter().flat_map(lut::paths) {
+            h.write(&std::fs::metadata(p).map_or(0, |m| mtime_ns(&m)).to_le_bytes());
+        }
+    }
+
+    /// The media files this frame reads, its nested timelines' too.
+    pub fn sources(&self, out: &mut std::collections::BTreeSet<PathBuf>) {
+        for i in self.layers.iter().flat_map(|l| &l.items) {
+            let evs: Vec<&EventPlan> = match i {
+                Item::Event(e) => vec![e],
+                Item::Mix { a, b, .. } => a.iter().chain(b).collect(),
+            };
+            for e in evs {
+                if !e.src.m.path.as_os_str().is_empty() && e.src.generator.is_none() {
+                    out.insert(e.src.m.path.clone());
+                }
+                if let Some(Nested::Frame(fs)) = e.src.nested.as_deref() {
+                    fs.iter().for_each(|f| f.0.sources(out));
+                }
+            }
+        }
+    }
+}
+
+/// What a prerendered file of frames `a..b` must have been made from: the size, rate, every frame's plan (with its
+/// motion blur and supersampling sub-frames and a float project's working space) and the identity of every source file
+/// they read (path, size, modification time), hashed the same way in every build (`Fnv`, `SECTION_HASH_VERSION`). An
+/// edit inside the range, or a source file changed on disk, changes it; an edit outside does not.
 pub fn range_hash(p: &VideoPlan, a: i64, b: i64) -> u64 {
-    let mut h = DefaultHasher::new();
-    (p.w, p.h, p.fps_str.as_str(), p.alpha, a, b).hash(&mut h);
+    let mut h = Fnv::default();
+    h.write(format!("milan-prerender {SECTION_HASH_VERSION}\n{}x{} {} alpha {} frames {a}..{b}\n", p.w, p.h, p.fps_str, p.alpha).as_bytes());
+    let mut files = std::collections::BTreeSet::new();
     for n in a..b {
-        frame_key(p, n).hash(&mut h);
+        let fp = frame_plan(p, n);
+        fp.write_stable(&mut h);
+        fp.sources(&mut files);
+        if let Some(wk) = &p.working {
+            h.write(format!("{wk:?}").as_bytes());
+        }
+        for s in &fp.samples {
+            let sub = frame_plan_at(p, n, s.0);
+            sub.write_stable(&mut h);
+            sub.sources(&mut files);
+        }
+    }
+    for f in &files {
+        h.write(f.to_string_lossy().to_lowercase().as_bytes());
+        match std::fs::metadata(f) {
+            Ok(md) => {
+                h.write(&md.len().to_le_bytes());
+                h.write(&mtime_ns(&md).to_le_bytes());
+            }
+            Err(_) => h.write(b"\0offline"),
+        }
     }
     h.finish()
 }

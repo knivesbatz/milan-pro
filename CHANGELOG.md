@@ -103,6 +103,10 @@ the minor number for feature releases, the patch number for fixes.
 - Project Media › Media Tags on several items: OK adds the tags added in the dialog to each item and takes off the ones
   removed, keeping each item's other tags (every item got the first one's tags); the box shows the tags all of them
   have, and the tags only some have are listed apart, each left alone unless set for all or none.
+- Selectively Prerender Video: a prerendered section becomes inactive when one of its source files changes on disk
+  (another length or modification time), and its hash is taken the same way in every build (a fixed, versioned FNV-1a
+  instead of Rust's DefaultHasher), so sections made by this version stay active after later updates. Sections made by
+  earlier versions show as inactive once.
 
 ## 0.14.0
 
