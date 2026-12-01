@@ -208,6 +208,10 @@ impl MeridianApp {
             ui_scale: self.prefs.ui_scale.unwrap_or(0),
             slip_all_takes: self.prefs.slip_all_takes,
             time_colors: self.prefs.time_display_colors,
+            audio_events: tl.audio_tracks.iter().any(|t| !t.clips.is_empty()),
+            cd_layout: !tl.cd_tracks.is_empty(),
+            midi: [self.prefs.midi.generate_mtc, self.prefs.midi.generate_clock, self.prefs.midi.trigger_mtc],
+            time_shown: self.prefs.time_shown,
             media_fx: self
                 .focus_clip(true)
                 .and_then(|id| self.project.clip(&id))
@@ -2358,6 +2362,10 @@ impl MeridianApp {
             }
             MuteAllAudio => self.mute_audio = !self.mute_audio,
             MuteAllVideo => self.mute_video = !self.mute_video,
+            // R59.
+            LayOutAudioCd | BurnAudioCd(_) | ExtractAudioCd | MidiTimecode | MidiClock | MidiTrigger | TimeDisplayShows(_) => {
+                self.exec_hardware(ctx, c)
+            }
             _ => {}
         }
     }

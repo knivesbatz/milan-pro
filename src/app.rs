@@ -2,6 +2,7 @@ mod analysis;
 mod audio_editor;
 mod commands;
 mod drop;
+mod hardware;
 mod library;
 mod media_preview;
 mod multicam;
@@ -282,6 +283,12 @@ pub struct MeridianApp {
     rel: reliability::Rel,
     /// R45b (app/library.rs): Missing Media, File Format Properties and the duplicate question.
     lib: library::Lib,
+    /// R59 (app/hardware.rs): the Burn Disc › Audio CD and Extract Audio from CD dialogs, whether the last rip's files
+    /// went into Project Media, and the MIDI ports Options › Timecode opened.
+    burn: Option<crate::ui::dialogs::BurnDialog>,
+    extract: Option<crate::ui::dialogs::ExtractDialog>,
+    extract_imported: bool,
+    midi: hardware::MidiLink,
     /// R30: Export > Archive Project and Import > Media from Project, open.
     archive: Option<crate::ui::dialogs::ArchiveDlg>,
     media_from: Option<crate::ui::dialogs::MediaFromProject>,
@@ -690,6 +697,10 @@ impl MeridianApp {
             audio_transition: None,
             rel: Default::default(),
             lib: Default::default(),
+            burn: None,
+            extract: None,
+            extract_imported: false,
+            midi: Default::default(),
         };
         app.rescan_scripts();
         // R43: autosave and session markers run outside the harness, or in it when MILAN_APPDATA points them at a test folder.
@@ -715,6 +726,8 @@ impl MeridianApp {
                 app.save_prefs();
             }
         }
+        // R59: the Preferences' MIDI and Sync pages list ports only with devices on.
+        app.prefs_dlg.devices = app.devices;
         app.sync_sel();
         if let Some(p) = startup {
             log::info!("opening the last project {}", p.display());
@@ -954,6 +967,9 @@ impl eframe::App for MeridianApp {
         }
         self.tick_cursor_preview();
         self.clock_pos = self.project.timeline.cursor_position;
+        // R59: MIDI timecode and clock out, and the chase of timecode in.
+        self.tick_midi();
+        ui::set_time_text(ctx, self.time_display_text());
 
         // Keyboard shortcuts, through the keymap (§7); menus and context menus queue theirs for after the UI.
         self.tick_shuttle(ctx);
@@ -1264,6 +1280,7 @@ impl eframe::App for MeridianApp {
                     WinAction::OpenParent(id) => self.open_parent(ctx, &id),
                     WinAction::Refresh(ids) => self.refresh_media(ctx, &ids),
                     WinAction::DetectTempo(ids) => self.detect_tempo(ctx, &ids, false),
+                    WinAction::AddAsCdTrack(id) => self.add_as_cd_track(&id),
                 }
             }
             menu_action = menu_action.or(dock_action);
@@ -1502,6 +1519,7 @@ impl eframe::App for MeridianApp {
         self.tick_analysis(ctx);
         self.apply_tempos();
         self.tick_renders(ctx);
+        self.tick_cd(ctx);
         self.render.quickfade = self.prefs.quickfade;
         if self.render.show(ctx, &self.project, &mut self.prefs, &mut self.queue) {
             self.save_prefs();
@@ -1996,6 +2014,99 @@ o such folder\clip.mp4"
         assert!(st.checked(Command::AutoPreview(false)) == Some(true) && st.checked(Command::AutoPreview(true)) == Some(true));
         assert!(st.checked(Command::MasterSolo) == Some(true) && app.audio.master.solo.load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(app.history.lens().0, 1, "previews and preferences are no undo steps");
+    }
+
+    /// R59: the hardware commands through the headless app, which has no devices: Lay Out Audio CD from Events and Add
+    /// as CD Track are one undo step each; the burn dialogs open on their plan and say there is no writable drive (none
+    /// is listed, so Burn stays greyed); Extract Audio from CD says there is no CD drive; Options › Timecode's switches
+    /// turn on and off as preferences without opening a port; the time display shows the MIDI timecode out; the MIDI,
+    /// Sync and CD Settings pages draw without listing a port.
+    #[test]
+    fn r59_hardware_commands() {
+        use crate::project::{Clip, MediaItem, MediaType};
+        use crate::settings::TimeShown;
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let st = app.cmd_state();
+        assert!(!st.enabled(Command::LayOutAudioCd) && !st.enabled(Command::BurnAudioCd(true)) && st.enabled(Command::ExtractAudioCd));
+        let m = MediaItem {
+            id: "s".into(),
+            name: "Song".into(),
+            duration: 30.0,
+            media_type: MediaType::Audio,
+            sample_rate: Some(44100),
+            ..Default::default()
+        };
+        app.project.media_pool.push(m.clone());
+        let mut c = Clip::from_media(&m, 1.0);
+        c.duration = 20.0;
+        app.project.timeline.audio_tracks[0].clips.push(c);
+        assert!(app.cmd_state().enabled(Command::LayOutAudioCd));
+        app.exec(&ctx, Command::LayOutAudioCd);
+        let tl = &app.project.timeline;
+        assert_eq!((tl.cd_tracks.len(), tl.cd_tracks[0].start, tl.cd_tracks[0].end, app.history.lens().0), (1, 1.0, 21.0, 1));
+        // Add as CD Track: after the layout and the 2 s gap, with its region.
+        app.add_as_cd_track("s");
+        let tl = &app.project.timeline;
+        assert_eq!((tl.cd_tracks.len(), tl.cd_tracks[1].start, app.history.lens().0), (2, 23.0, 2));
+        // Burn Disc › Disc-at-Once: the plan's two tracks, no writable drive, Burn greyed.
+        assert!(app.cmd_state().enabled(Command::BurnAudioCd(true)));
+        app.exec(&ctx, Command::BurnAudioCd(true));
+        let d = app.burn.as_ref().expect("the burn dialog");
+        assert_eq!(d.plan.as_ref().map(|p| p.tracks.len()), Ok(2));
+        assert_eq!(d.blocked().as_deref(), Some("No writable CD drive was found."));
+        // A new window is sized on its first frame and drawn on the next.
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|t| t.contains("No writable CD drive")), "{texts:?}");
+        assert!(app.burn.as_ref().is_some_and(|d| d.job.is_none()), "nothing burns");
+        // Track-at-Once of a layout with a region under 4 s: the plan says why.
+        app.burn = None;
+        app.project.timeline.cd_tracks[1].end = 25.0;
+        app.exec(&ctx, Command::BurnAudioCd(false));
+        assert!(app.burn.as_ref().unwrap().plan.as_ref().unwrap_err().contains("4 seconds"));
+        app.burn = None;
+        // Extract Audio from CD: no drive listed or opened.
+        app.exec(&ctx, Command::ExtractAudioCd);
+        frame_texts(&mut app, &ctx);
+        let texts = frame_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|t| t.contains("No CD drive")), "{texts:?}");
+        assert!(app.extract.as_ref().is_some_and(|d| d.tracks().is_none() && d.job.is_none()));
+        app.extract = None;
+        // Options › Timecode: switches without a port say where to choose one; none opens a port here.
+        app.exec(&ctx, Command::MidiTimecode);
+        assert!(app.prefs.midi.generate_mtc && app.cmd_state().checked(Command::MidiTimecode) == Some(true));
+        assert!(app.message.as_deref().is_some_and(|m| m.contains("Preferences › Sync")), "{:?}", app.message);
+        app.prefs.midi.mtc_out = Some("Loopback".into());
+        app.prefs.midi.clock_out = Some("Loopback".into());
+        app.exec(&ctx, Command::MidiClock);
+        app.exec(&ctx, Command::MidiTrigger);
+        app.prefs.midi.mtc_in = Some("Loopback".into());
+        frame_texts(&mut app, &ctx);
+        assert!(app.midi_closed(), "no port opens without devices");
+        // The time display: MIDI Timecode Out shows the cursor as 30 fps timecode.
+        app.project.timeline.cursor_position = 3661.5;
+        app.exec(&ctx, Command::TimeDisplayShows(TimeShown::MidiOut));
+        assert_eq!(app.cmd_state().checked(Command::TimeDisplayShows(TimeShown::MidiOut)), Some(true));
+        // (The display's digits are drawn segments, not text: what it is given to draw.)
+        frame_texts(&mut app, &ctx);
+        assert_eq!(ui::time_text(&ctx).as_deref(), Some("01:01:01:15"));
+        app.exec(&ctx, Command::TimeDisplayShows(TimeShown::MidiIn));
+        assert_eq!(app.time_display_text().as_deref(), Some("--:--:--:--"));
+        app.exec(&ctx, Command::MidiTimecode);
+        assert!(!app.prefs.midi.generate_mtc && app.prefs.midi.generate_clock && app.prefs.midi.trigger_mtc);
+        // Preferences › MIDI, Sync and CD Settings.
+        for (tab, text) in [
+            (ui::dialogs::prefs::MIDI, "None listed (devices are off in this run)."),
+            (ui::dialogs::prefs::SYNC, "Generate MIDI Clock settings (24 clocks a beat at the ruler's tempo):"),
+            (ui::dialogs::prefs::CD_SETTINGS, "Write speed:"),
+        ] {
+            app.prefs_dlg.open_on(&app.prefs, tab);
+            frame_texts(&mut app, &ctx);
+            let texts = frame_texts(&mut app, &ctx);
+            assert!(texts.iter().any(|t| t == text), "{text}: {texts:?}");
+        }
+        assert_eq!(app.history.lens().0, 2, "preferences and dialogs are no undo steps");
     }
 
     /// R58 acceptance (needs FFmpeg): Apply Non-Real-Time Event FX renders an audio event with its FX (a 0.1 s delay,

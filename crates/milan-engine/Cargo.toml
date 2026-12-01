@@ -32,6 +32,8 @@ wgpu = { version = "24.0.5", default-features = false, features = ["wgsl"] }
 cpal = "0.15.3"
 # R34a/R35: plug-in state blobs travel as base64 (ofx/proto.rs, shared with milan-plugin-host).
 base64.workspace = true
+# R59: MIDI timecode and clock out, MIDI timecode in (midi.rs). MIT; on Windows it talks to the WinMM MIDI ports.
+midir = "0.11.2"
 
 # proc.rs: the Job Object that kills ffmpeg children with Milan. wasapi.rs (R9): the WASAPI exclusive output, which
 # cpal 0.15 lacks. aex/: the AE-format plug-in folders named in the registry (read-only).

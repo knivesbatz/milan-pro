@@ -599,6 +599,7 @@ pub fn draw_media_browser(
         }
         Some((_, ItemCmd::AutoSize)) => view.fit = true,
         Some((i, ItemCmd::Tempo)) => actions.push(WinAction::DetectTempo(ids(view, i))),
+        Some((i, ItemCmd::CdTrack)) => actions.push(WinAction::AddAsCdTrack(project.media_pool[i].id.clone())),
         Some((i, ItemCmd::Add(video))) => {
             // Same lock/type checks, linked audio and across-time layout as dropping on the timeline.
             let (before, at) = (project.clone(), project.timeline.cursor_position);
@@ -733,6 +734,8 @@ enum ItemCmd {
     Rotate(bool),
     AutoSize,
     Tempo,
+    /// R59: Add as CD Track (the media's sound at the end of the Audio CD layout).
+    CdTrack,
 }
 
 /// The list background's menu.
@@ -787,7 +790,7 @@ fn enabled(c: &ItemCmd, caps: &Caps) -> bool {
         ItemCmd::Refresh => caps.file && !caps.nested,
         ItemCmd::MediaFx => !caps.generated,
         ItemCmd::Rotate(_) => caps.rotate,
-        ItemCmd::Tempo => caps.audio,
+        ItemCmd::Tempo | ItemCmd::CdTrack => caps.audio,
         _ => true,
     }
 }
@@ -813,7 +816,7 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
         item(ui, "Open Parent Media in &Trimmer", ItemCmd::ParentTrim, enabled(&ItemCmd::ParentTrim, &caps));
         item(ui, "Add to &Video Track", ItemCmd::Add(true), true);
         item(ui, "Add to A&udio Track", ItemCmd::Add(false), true);
-        menus::show(ui, ITEM_ADD);
+        item(ui, "Add as CD Trac&k", ItemCmd::CdTrack, enabled(&ItemCmd::CdTrack, &caps));
         item(ui, "Add at Project &Frame Rate", ItemCmd::AddAtRate, enabled(&ItemCmd::AddAtRate, &caps));
         item(ui, "Se&lect Timeline Events", ItemCmd::SelectEvents, true);
         item(ui, "Match Pr&oject Video Settings", ItemCmd::MatchVideo, enabled(&ItemCmd::MatchVideo, &caps));
@@ -870,12 +873,10 @@ fn item_interaction(ui: &Ui, r: &Response, i: usize, caps: Caps, timecode: &dyn 
     });
 }
 
-const ITEM_ADD: &[menus::M] = &[X("Add as CD Trac&k", NotPlanned("R59"))];
-
 const ITEM_DELETE: &[menus::M] = &[X("Remove from Project and &Delete File(s)", Fixed("disabled on purpose: Milan Pro never deletes your files"))];
 
 /// The Project Media item menu's tables, for the Unfinished Features list.
-pub const ITEM_MENUS: &[&[menus::M]] = &[ITEM_ADD, ITEM_DELETE];
+pub const ITEM_MENUS: &[&[menus::M]] = &[ITEM_DELETE];
 
 /// A bin tree menu command or drop.
 enum TreeCmd {

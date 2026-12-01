@@ -105,6 +105,8 @@ pub enum WinAction {
     /// R57: Project Media › Refresh and Tempo Detection of these media (ids).
     Refresh(Vec<String>),
     DetectTempo(Vec<String>),
+    /// R59: Project Media › Add as CD Track (media id).
+    AddAsCdTrack(String),
 }
 
 /// A Pan/Crop (event id), Track Motion (track id) or FX window asked for by a timeline button, a drop or a menu; the
@@ -527,4 +529,14 @@ mod tests {
         assert_eq!([D::Move, D::TrimRight].map(|h| m(h, SplitTrim, false, false)), [D::SplitTrim, D::TrimRight]);
         assert_eq!(m(D::Move, SplitTrim, false, true), D::Slip);
     }
+}
+
+/// R59: what the time display shows in place of the cursor time this frame (MIDI timecode in / out, MIDI clock out;
+/// None: the cursor), set by the app before the timeline draws.
+pub fn set_time_text(ctx: &eframe::egui::Context, text: Option<String>) {
+    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new("milan_time_text"), text));
+}
+
+pub fn time_text(ctx: &eframe::egui::Context) -> Option<String> {
+    ctx.data(|d| d.get_temp::<Option<String>>(eframe::egui::Id::new("milan_time_text"))).flatten()
 }

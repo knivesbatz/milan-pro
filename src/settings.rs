@@ -218,6 +218,48 @@ pub struct Prefs {
     /// Older preferences load as Silver. Window layouts are the same in both.
     #[serde(default)]
     pub theme: crate::ui::theme::ThemeKind,
+    /// R59: Preferences › CD Settings; Preferences › MIDI and › Sync with Options › Timecode's three switches; what the
+    /// time display shows (its menu's Time at Cursor, MIDI Timecode In / Out, MIDI Clock Out).
+    pub cd: CdPrefs,
+    pub midi: crate::engine::midi::MidiPrefs,
+    pub time_shown: TimeShown,
+}
+
+/// R59: Preferences › CD Settings. Burning: the write speed (CD "x"; 0 = the drive's fastest), buffer underrun
+/// protection (on), and whether Track-at-Once closes the disc (on: CD players read only closed discs); the gap Add as
+/// CD Track leaves after the layout (VEGAS's 2 s). The drives last used to burn (IMAPI2's id) and to extract ("D:").
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CdPrefs {
+    pub write_speed: u32,
+    pub underrun_protection: bool,
+    pub close_disc: bool,
+    pub track_gap: f64,
+    pub burn_drive: Option<String>,
+    pub extract_drive: Option<String>,
+}
+
+impl Default for CdPrefs {
+    fn default() -> Self {
+        Self { write_speed: 0, underrun_protection: true, close_disc: true, track_gap: 2.0, burn_drive: None, extract_drive: None }
+    }
+}
+
+impl CdPrefs {
+    /// The burn's options.
+    pub fn burn_opts(&self) -> crate::engine::cd::drive::BurnOpts {
+        crate::engine::cd::drive::BurnOpts { speed: self.write_speed, underrun_protection: self.underrun_protection, close_disc: self.close_disc }
+    }
+}
+
+/// R59: what the time display shows (its right-click menu's radio rows).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeShown {
+    #[default]
+    Cursor,
+    MidiIn,
+    MidiOut,
+    ClockOut,
 }
 
 /// R49: the buttons a track header hides (keys of `dialogs::button_set::VIDEO` / `AUDIO`); they stay in its More menu.
@@ -483,6 +525,9 @@ impl Default for Prefs {
             snap_colors: BTreeMap::new(),
             icon_strength: 75,
             theme: crate::ui::theme::ThemeKind::Silver,
+            cd: CdPrefs::default(),
+            midi: Default::default(),
+            time_shown: TimeShown::Cursor,
         }
     }
 }
@@ -728,7 +773,7 @@ impl SettingsDialog {
                 1 => audio_tab(ui, d, buses),
                 2 => ruler_tab(ui, d),
                 3 => summary_tab(ui, d),
-                4 => dialogs::empty_page(ui, NotPlanned("R59")),
+                4 => audio_cd_tab(ui, d),
                 _ => advanced_tab(ui),
             });
             ui.add_space(8.0);
@@ -758,6 +803,28 @@ impl SettingsDialog {
         }
         new_default
     }
+}
+
+/// R59: the Audio CD page: the disc's Universal Product Code / Media Catalog Number and its first track number
+/// (Tools › Burn Disc › Disc-at-Once Audio CD writes both).
+fn audio_cd_tab(ui: &mut Ui, d: &mut ProjectSettings) {
+    let cd = &mut d.audio_cd;
+    ui.label("Universal Product Code/Media Catalog Number:");
+    widgets::edit(ui, egui::TextEdit::singleline(&mut cd.upc).desired_width(200.0).char_limit(13))
+        .on_hover_text("13 digits, or empty; a Disc-at-Once burn writes it as the disc's catalogue number");
+    let upc_ok = cd.upc.is_empty() || (cd.upc.len() == 13 && cd.upc.chars().all(|c| c.is_ascii_digit()));
+    if !upc_ok {
+        ui.label(egui::RichText::new("The UPC/MCN has 13 digits.").small());
+    }
+    ui.add_space(6.0);
+    dialogs::row(ui, "First track number on disc:", 170.0, true, |ui| widgets::spin(ui, &mut cd.first_track, 1.0, |s| s.range(1..=99)));
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(
+            "Track numbers, ISRCs, copy protection and emphasis come from the Audio CD Track Regions (View › Edit Details ›              Audio CD Track List); Track-at-Once burns number the tracks from 1 and write none of these.",
+        )
+        .small(),
+    );
 }
 
 /// R49: VEGAS 23's Advanced page (Master Display, 360 output); Milan Pro has neither yet.
@@ -1189,6 +1256,10 @@ mod tests {
         assert!(!d.trimmer_video && !d.trimmer_loop);
         // R58: Slip All Takes off (VEGAS) and the time display in the look's colours; saved ones read back.
         assert!(!d.slip_all_takes && d.time_display_colors == [None, None]);
+        // R59: CD Settings as VEGAS ships them (fastest speed, underrun protection, close the disc, 2 s between CD tracks),
+        // no MIDI port or switch, the time display at the cursor.
+        assert!(d.cd == CdPrefs::default() && d.cd.underrun_protection && d.cd.close_disc && d.cd.track_gap == 2.0 && d.cd.write_speed == 0);
+        assert!(d.midi == Default::default() && !d.midi.generate_mtc && d.time_shown == TimeShown::Cursor);
         let s = Prefs { slip_all_takes: true, time_display_colors: [Some([1, 2, 3]), None], ..Default::default() };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
         // R18b: no video track defaults; saved ones read back.
@@ -1387,6 +1458,27 @@ mod tests {
             snap_colors: BTreeMap::from([("Cursor".to_string(), [4, 5, 6])]),
             icon_strength: 40,
             theme: crate::ui::theme::ThemeKind::Dark,
+            cd: CdPrefs {
+                write_speed: 8,
+                underrun_protection: false,
+                close_disc: false,
+                track_gap: 0.5,
+                burn_drive: Some("{id}".into()),
+                extract_drive: Some("E:".into()),
+            },
+            midi: crate::engine::midi::MidiPrefs {
+                off_inputs: vec!["Loop In".into()],
+                mtc_out: Some("Loop Out".into()),
+                mtc_rate: crate::engine::midi::MtcRate::Fps25,
+                clock_out: Some("Synth".into()),
+                mtc_in: Some("Loop In".into()),
+                freewheel_frames: 4,
+                generate_mtc: true,
+                generate_clock: true,
+                trigger_mtc: true,
+                ..Default::default()
+            },
+            time_shown: TimeShown::MidiOut,
         };
         // Every field differs from its default, so the round trip below checks each one.
         let (mine, def) = (serde_json::to_value(&p).unwrap(), serde_json::to_value(Prefs::default()).unwrap());

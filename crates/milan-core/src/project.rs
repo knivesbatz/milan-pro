@@ -125,6 +125,32 @@ pub struct ProjectSettings {
     /// 8-bit project saves none of it.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "PixelSettings::is_8bit")]
     pub pixel: PixelSettings,
+    /// R59: Project Properties › Audio CD (the disc's catalogue number and first track number). A project saved before
+    /// R59 has the defaults, and a project with them saves none.
+    #[serde(default, skip_serializing_if = "AudioCdSettings::is_default")]
+    pub audio_cd: AudioCdSettings,
+}
+
+/// R59: Project Properties › Audio CD: the Universal Product Code / Media Catalog Number (13 digits, or empty) and the
+/// number of the disc's first track (1-99). Tools › Burn Disc › Disc-at-Once Audio CD writes both; Track-at-Once has
+/// no place for them (the drive numbers its tracks from 1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioCdSettings {
+    pub upc: String,
+    pub first_track: u8,
+}
+
+impl Default for AudioCdSettings {
+    fn default() -> Self {
+        Self { upc: String::new(), first_track: 1 }
+    }
+}
+
+impl AudioCdSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// R10a: the master bus mode (Project Properties › Audio). VEGAS offers Stereo and 5.1 Surround; 7.1 is Milan Pro's.
@@ -2115,6 +2141,7 @@ impl Default for ProjectSettings {
             layout: BusMode::Stereo,
             resample_quality: AudioQuality::Good,
             pixel: PixelSettings::default(),
+            audio_cd: AudioCdSettings::default(),
         }
     }
 }
@@ -3190,6 +3217,8 @@ mod tests {
             (t.color, t.expanded) = (Some(TrackColor::Custom([9, 8, 7])), true);
             p.timeline.audio_tracks[0].color = Some(TrackColor::Palette(5));
         }
+        // R59: Project Properties › Audio CD.
+        p.settings.audio_cd = AudioCdSettings { upc: "0123456789012".into(), first_track: 3 };
         assert_eq!(p.media_pool[0].file_time(0.5), 1.75);
         let json = serde_json::to_string(&p).unwrap();
         let back: Project = serde_json::from_str(&json).unwrap();

@@ -150,7 +150,7 @@ Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md)
 - **Maintainer actions:** confirm the open VEGAS behaviours in VEGAS and export real example projects from it ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)); the minisign key pair and a code-signing certificate for signed updates ([SECURITY.md](SECURITY.md)).
 - **Plug-ins:** OFX overlays, temporal access (frames at other times) and GPU render suites; the rest of AE-format effect hosting beyond today's experimental 8-bit filters: float, transitions and SmartFX ([docs/AE_PREMIERE_PLUGINS.md](docs/AE_PREMIERE_PLUGINS.md)).
 - **Speed:** Film Emulation runs on the CPU only (about 70-100 ms per 1080p frame).
-- **VEGAS long tail** (R59, to be decided): disc burning, control surfaces. The media long tail (R57), the event long tail (R58) and scripting (R60: Milan Pro's own Rhai scripts under Tools › Scripting, [docs/SCRIPTING.md](docs/SCRIPTING.md); VEGAS's .NET scripts cannot run) are built.
+- **VEGAS long tail**: the media long tail (R57), the event long tail (R58) and scripting (R60: Milan Pro's own Rhai scripts under Tools › Scripting, [docs/SCRIPTING.md](docs/SCRIPTING.md); VEGAS's .NET scripts cannot run) are built; R59 is built in part (audio CD burning and extraction, MIDI timecode and clock), its other items (DVD, capture, control surfaces...) not planned.
 
 ## Contributing
 
