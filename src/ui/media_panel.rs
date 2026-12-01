@@ -274,6 +274,46 @@ fn remove_media(project: &mut Project, history: &mut History, mut idxs: Vec<usiz
     project.mark_modified();
 }
 
+/// What Replace... did with the file picked.
+#[derive(Debug, PartialEq)]
+enum Replaced {
+    /// The item took the file; it is probed in the background like an import.
+    Probe,
+    /// The file was in Project Media already: the item took it with that item's properties, at once.
+    FromPool,
+    /// Nothing changed, and why.
+    Refused(String),
+}
+
+/// Project Media › Replace...: item `i` (and so every event using it) takes the file `path`, as one undo step. A file
+/// Project Media already has is taken too (it was silently ignored before), with that item's properties, so no second
+/// probe runs; both items stay (other events keep the other one). Picking the item's own file changes nothing and
+/// says so.
+fn replace_media(project: &mut Project, history: &mut History, i: usize, path: &std::path::Path) -> Replaced {
+    let Some(m) = project.media_pool.get(i) else { return Replaced::Refused("Replace: the media is gone.".into()) };
+    if m.path == path {
+        return Replaced::Refused(format!("Replace: {} already uses {}.", m.name, path.display()));
+    }
+    let known = project.media_pool.iter().find(|o| o.path == path && o.subclip.is_none() && o.sequence.is_none() && !o.offline()).cloned();
+    history.push(project.clone());
+    let m = &mut project.media_pool[i];
+    let name = path.file_name().map_or(m.name.clone(), |n| n.to_string_lossy().into_owned());
+    let tags = std::mem::take(&mut m.tags);
+    let id = std::mem::take(&mut m.id);
+    let done = match known {
+        Some(o) => {
+            *m = MediaItem { id, name, tags, ..o };
+            Replaced::FromPool
+        }
+        None => {
+            *m = MediaItem { id, path: path.to_path_buf(), name, media_type: m.media_type, tags, ..Default::default() };
+            Replaced::Probe
+        }
+    };
+    project.mark_modified();
+    done
+}
+
 /// Remove All Unused Media from Project (VEGAS's "clean" of Project Media), as one undo step.
 fn remove_unused(project: &mut Project, history: &mut History) {
     let cx = library::Ctx::of(project);
@@ -531,22 +571,12 @@ pub fn draw_media_browser(
         }
         // Replace...: the item (and every event using it) takes another file, probed in the background like an import.
         Some((i, ItemCmd::Replace)) if project.media_pool[i].generator.is_none() => {
-            let file = rfd::FileDialog::new().pick_file().filter(|p| !project.media_pool.iter().any(|m| m.path == *p));
-            if let Some(path) = file {
-                history.push(project.clone());
-                let m = &mut project.media_pool[i];
-                let name = path.file_name().map_or(m.name.clone(), |n| n.to_string_lossy().into_owned());
-                let tags = std::mem::take(&mut m.tags);
-                *m = crate::project::MediaItem {
-                    id: std::mem::take(&mut m.id),
-                    path: path.clone(),
-                    name,
-                    media_type: m.media_type,
-                    tags,
-                    ..Default::default()
-                };
-                project.mark_modified();
-                actions.push(WinAction::Import(vec![path]));
+            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                match replace_media(project, history, i, &path) {
+                    Replaced::Probe => actions.push(WinAction::Import(vec![path])),
+                    Replaced::FromPool => {}
+                    Replaced::Refused(why) => super::hint(ui.ctx(), why),
+                }
             }
         }
         Some((_, ItemCmd::Replace)) => {}
@@ -1592,6 +1622,39 @@ mod tests {
             on(ItemCmd::Column(6), Caps { details: Some([true; DETAIL_COLS.len()]), ..caps(true, false) })
                 && !on(ItemCmd::Column(6), caps(true, false))
         );
+    }
+
+    /// Replace... with a file Project Media already has takes that item's properties at once (one undo step, no
+    /// probe), with a new file the item waits for its probe, and with its own file nothing happens and it says so.
+    #[test]
+    fn replace_with_a_file_already_in_the_pool() {
+        let mut p = Project::new("t");
+        let item = |id: &str, path: &str| MediaItem {
+            id: id.into(),
+            name: path.into(),
+            path: path.into(),
+            sample_rate: Some(48_000),
+            duration: 3.0,
+            tags: vec![id.to_uppercase()],
+            ..Default::default()
+        };
+        p.media_pool = vec![item("a", r"D:\a.wav"), MediaItem { duration: 7.5, codec: Some("flac".into()), ..item("b", r"D:\b.flac") }];
+        let mut h = History::default();
+        assert!(matches!(replace_media(&mut p, &mut h, 0, std::path::Path::new(r"D:\a.wav")), Replaced::Refused(s) if s.contains("already uses")));
+        assert!(!h.can_undo() && p.media_pool[0].path == std::path::Path::new(r"D:\a.wav"));
+        assert_eq!(replace_media(&mut p, &mut h, 0, std::path::Path::new(r"D:\b.flac")), Replaced::FromPool);
+        let a = &p.media_pool[0];
+        assert_eq!(
+            (a.id.as_str(), a.path.to_str(), a.duration, a.codec.as_deref(), a.name.as_str()),
+            ("a", Some(r"D:\b.flac"), 7.5, Some("flac"), "b.flac")
+        );
+        assert_eq!(
+            (a.tags.clone(), p.media_pool.len(), h.can_undo()),
+            (vec!["A".to_string()], 2, true),
+            "its own tags; both items stay; an undo step"
+        );
+        assert_eq!(replace_media(&mut p, &mut h, 1, std::path::Path::new(r"D:\new.wav")), Replaced::Probe);
+        assert!(p.media_pool[1].sample_rate.is_none() && p.media_pool[1].id == "b", "waits for its probe");
     }
 
     /// The criteria rows make the query, and a query reads back into the same rows.
