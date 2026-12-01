@@ -649,7 +649,9 @@ where
         return Err(why);
     }
     let vals = p.stored_values(fx);
-    let inst = instance_of(&p, &fx.id, stored_state(fx), vals, false);
+    let mut inst = instance_of(&p, &fx.id, stored_state(fx), vals, false);
+    // Buses: the node it last ran on, so the host does not set it up again for another.
+    inst.channels = lock(&RUNS).get(&fx.id).map_or(0, |r| r.0);
     let r = with_host(&p.binary, |conn, _| f(conn, inst).map(|r| T::try_from(r)));
     match r {
         Ok(t) => Ok((p, t)),

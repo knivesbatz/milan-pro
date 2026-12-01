@@ -4,7 +4,10 @@
 //! its content scale (IPlugViewContentScaleSupport), and sets Wet to 0.25 when it gets the W key (onKeyDown)),
 //! "Milan Test Crash" (a single-component effect whose process writes to a null pointer) and "Milan Test Hang"
 //! (a single-component effect whose process never returns).
+//! Buses: "Milan Test Surround" (mono, stereo, 5.1, 7.1) and "Milan Test Mono" (mono only), a gain per speaker
+//! (`surround.rs`).
 #![allow(non_snake_case, clippy::missing_safety_doc)]
+mod surround;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
 use vst3::Steinberg::Vst::*;
@@ -899,11 +902,13 @@ impl Class for Factory {
 }
 
 /// (cid, category, name, sub categories)
-const CLASSES: [(TUID, &str, &str, &str); 4] = [
+const CLASSES: [(TUID, &str, &str, &str); 6] = [
     (GainProcessor::CID, "Audio Module Class", "Milan Test Gain", "Fx|Tools"),
     (GainController::CID, "Component Controller Class", "Milan Test Gain Controller", ""),
     (Bad::CRASH, "Audio Module Class", "Milan Test Crash", "Fx"),
     (Bad::HANG, "Audio Module Class", "Milan Test Hang", "Fx"),
+    (surround::Multi::SURROUND, "Audio Module Class", "Milan Test Surround", "Fx|Surround"),
+    (surround::Multi::MONO, "Audio Module Class", "Milan Test Mono", "Fx|Mono"),
 ];
 
 impl IPluginFactoryTrait for Factory {
@@ -940,6 +945,10 @@ impl IPluginFactoryTrait for Factory {
             ComWrapper::new(Bad { hang: false }).to_com_ptr::<FUnknown>()
         } else if cid == Bad::HANG {
             ComWrapper::new(Bad { hang: true }).to_com_ptr::<FUnknown>()
+        } else if cid == surround::Multi::SURROUND {
+            ComWrapper::new(surround::Multi::surround()).to_com_ptr::<FUnknown>()
+        } else if cid == surround::Multi::MONO {
+            ComWrapper::new(surround::Multi::mono()).to_com_ptr::<FUnknown>()
         } else {
             None
         };

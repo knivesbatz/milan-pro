@@ -2,7 +2,9 @@
 //! effect with a Gain parameter (plain 0..2) and a Mute switch, a 32-sample delay line whose latency is reported,
 //! state (the two values), and (10.24) a GUI: an embedded Win32 child window filled with a colour, 300 x 200 at scale
 //! 1, resizable; a click in it sets Gain to 0.25 (a gesture), reported through `params.flush` or `process`.
+//! Buses: three multichannel plug-ins with a gain per speaker (`surround.rs`).
 #![allow(non_upper_case_globals, clippy::missing_safety_doc)]
+mod surround;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
 use clap_sys::entry::clap_plugin_entry;
@@ -591,15 +593,24 @@ static GUI: clap_plugin_gui = clap_plugin_gui {
 // ---- factory and entry
 
 unsafe extern "C" fn plugin_count(_f: *const clap_plugin_factory) -> u32 {
-    1
+    1 + surround::DESCRIPTORS.len() as u32
 }
 
 unsafe extern "C" fn plugin_descriptor(_f: *const clap_plugin_factory, index: u32) -> *const clap_plugin_descriptor {
-    if index == 0 { &DESCRIPTOR } else { std::ptr::null() }
+    match index {
+        0 => &DESCRIPTOR,
+        i => surround::DESCRIPTORS.get(i as usize - 1).map_or(std::ptr::null(), |d| d as *const _),
+    }
 }
 
 unsafe extern "C" fn create_plugin(_f: *const clap_plugin_factory, host: *const clap_host, id: *const c_char) -> *const clap_plugin {
-    if id.is_null() || unsafe { CStr::from_ptr(id) } != ID {
+    if id.is_null() {
+        return std::ptr::null();
+    }
+    if let Some(p) = surround::create(host, unsafe { CStr::from_ptr(id) }) {
+        return p;
+    }
+    if unsafe { CStr::from_ptr(id) } != ID {
         return std::ptr::null();
     }
     let mut p = Box::new(Plugin {

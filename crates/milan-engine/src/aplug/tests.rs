@@ -124,12 +124,25 @@ fn layouts_map_channels_to_milans_order() {
     let mut sc = Scatter::new(2, 6);
     sc.add(&[0, 1], &[vec![10.0, 16.0], vec![11.0, 17.0]]);
     let mut out = vec![0.0; 12];
-    sc.finish(&node, &mut out);
+    let mut through = Through::default();
+    sc.finish(&node, &mut out, &mut through, 0);
     assert_eq!(out, [10.0, 11.0, 2.0, 3.0, 4.0, 5.0, 16.0, 17.0, 8.0, 9.0, 10.0, 11.0]);
+    // With a latency the channels it does not process are delayed as long, across blocks.
+    let mut through = Through::default();
+    let mut outs = Vec::new();
+    for b in 0..2 {
+        let mut sc = Scatter::new(2, 6);
+        sc.add(&[0, 1], &[vec![0.0; 2], vec![0.0; 2]]);
+        let block: Vec<f32> = node.iter().map(|v| v + 100.0 * b as f32).collect();
+        let mut out = vec![0.0; 12];
+        sc.finish(&block, &mut out, &mut through, 3);
+        outs.extend(out.chunks(6).map(|f| f[2]));
+    }
+    assert_eq!(outs, [0.0, 0.0, 0.0, 2.0], "channel 2 (2, 8, 102, 108) three frames late");
     let mut sc = Scatter::new(1, 1);
     sc.add(&[0, 0], &[vec![1.0], vec![3.0]]);
     let mut out = vec![0.0; 1];
-    sc.finish(&[5.0], &mut out);
+    sc.finish(&[5.0], &mut out, &mut Through::default(), 0);
     assert_eq!(out, [2.0]);
 }
 
@@ -248,7 +261,12 @@ fn vst3_and_clap_modules_are_scanned() {
     let cache = registered();
     let vst3 = cache.binaries.iter().find(|b| scan::kind_of(&b.path) == "vst3").expect("the VST3 module");
     assert!(vst3.errors.is_empty(), "{:?}", vst3.errors);
-    assert_eq!(vst3.audio.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Milan Test Gain", "Milan Test Crash", "Milan Test Hang"]);
+    assert_eq!(
+        vst3.audio.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+        ["Milan Test Gain", "Milan Test Crash", "Milan Test Hang", "Milan Test Surround", "Milan Test Mono"]
+    );
+    // Buses: the layouts each one's main bus takes.
+    assert_eq!(vst3.audio.iter().map(|a| a.layouts.clone()).collect::<Vec<_>>(), [vec![2], vec![2], vec![2], vec![1, 2, 6, 8], vec![1]]);
     let gain = &vst3.audio[0];
     assert_eq!(
         (gain.vendor.as_str(), gain.category.as_str(), gain.latency, gain.has_editor, gain.error.as_str()),
@@ -259,7 +277,17 @@ fn vst3_and_clap_modules_are_scanned() {
     assert!(gain.params[2].program);
     let clap = cache.binaries.iter().find(|b| scan::kind_of(&b.path) == "clap").expect("the CLAP module");
     assert!(clap.errors.is_empty(), "{:?}", clap.errors);
-    assert_eq!(clap.audio.len(), 1);
+    assert_eq!(
+        clap.audio.iter().map(|a| (a.name.as_str(), a.layouts.clone())).collect::<Vec<_>>(),
+        [
+            ("Milan Test CLAP Gain", vec![2]),
+            ("Milan Test CLAP Surround", vec![1, 2, 6, 8]),
+            ("Milan Test CLAP Configs", vec![1, 2, 6, 8]),
+            ("Milan Test CLAP Mono", vec![1])
+        ]
+    );
+    assert_eq!(layouts(&by_name("Milan Test Surround")).as_deref(), Some("mono, stereo, 5.1, 7.1"));
+    assert_eq!(layouts(&by_name("Milan Test CLAP Gain")).as_deref(), Some("stereo"));
     let cg = &clap.audio[0];
     assert_eq!((cg.name.as_str(), cg.vendor.as_str(), cg.latency, cg.error.as_str()), ("Milan Test CLAP Gain", "Milan Test", 32, ""));
     assert_eq!(
@@ -442,6 +470,215 @@ fn clap_plug_in_processes_audio() {
     let st = fetch_state(&muted).unwrap();
     assert_eq!(unb64(&st[STATE_KEY]).len(), 16);
     close_hosts();
+}
+
+// ---- Buses: multichannel tracks and busses
+
+/// The registered effect named `name`.
+fn by_name(name: &str) -> String {
+    entries().into_iter().find(|e| e.name == name).map(|e| e.id).unwrap_or_else(|| panic!("{name} is not registered: {:?}", entries()))
+}
+
+/// Sample k of channel c of the test signal: a sawtooth, its level different on each channel.
+fn saw(k: usize, c: usize) -> f32 {
+    ((k % 89) as f32 / 89.0 - 0.5) * (1.0 + c as f32 * 0.25)
+}
+
+/// `frames` frames of `saw` (channel 0 on both sides of a mono node) through `fx` on a node of `ch` channels, in
+/// mixer-sized blocks: (input, output).
+fn through_node(fx: &Fx, ch: usize, mono: bool, frames: usize) -> (Vec<f32>, Vec<f32>) {
+    let input: Vec<f32> = (0..frames).flat_map(|k| (0..ch).map(move |c| saw(k, if mono { 0 } else { c }))).collect();
+    let mut buf = input.clone();
+    let mut chain = crate::afx::Chain::default();
+    let mut scratch = Vec::new();
+    for (b, chunk) in buf.chunks_mut(ch * BLOCK).enumerate() {
+        chain.run_on(std::slice::from_ref(fx), (b * BLOCK) as f64 / 48_000.0, chunk, ch, mono, &mut scratch);
+    }
+    (input, buf)
+}
+
+/// Each channel c of `out` is `gain(c)` times channel c of `input`, `delay` frames late (silence before).
+fn assert_channels(what: &str, input: &[f32], out: &[f32], ch: usize, delay: usize, gain: impl Fn(usize) -> f32) {
+    let frames = input.len() / ch;
+    for c in 0..ch {
+        for k in 0..frames {
+            let want = if k < delay { 0.0 } else { gain(c) * input[(k - delay) * ch + c] };
+            let got = out[k * ch + c];
+            assert!((got - want).abs() < 1e-5, "{what}: channel {c} frame {k}: got {got}, want {want} (gain {})", gain(c));
+        }
+    }
+}
+
+/// Buses acceptance: a VST3 and two CLAP plug-ins that take mono, stereo, 5.1 and 7.1 run in each layout on a node of
+/// it and process every channel with its own speaker's gain in Milan's channel order (L R C LFE BL BR SL SR: gains 0.1
+/// to 0.8; mono 0.9), after their latency: VST3 k51 / k71Music by speaker, CLAP through configurable-audio-ports (the
+/// map Milan asks for) and through audio-ports-config with a 7.1 in the plug-in's own order (sides first), mapped by
+/// its surround channel map. The FX window says it runs in the node's layout.
+#[test]
+#[ignore]
+fn every_layout_processes_each_channel_in_milans_order() {
+    registered();
+    for (name, delay) in [("Milan Test Surround", 32), ("Milan Test CLAP Surround", 16), ("Milan Test CLAP Configs", 16)] {
+        let id = by_name(name);
+        for (ch, mono) in [(2, true), (2, false), (6, false), (8, false)] {
+            let fx = fx_of(&id, &[]);
+            let (input, out) = through_node(&fx, ch, mono, 3 * BLOCK);
+            assert!(failure(&id).is_none(), "{name}: {:?}", failure(&id));
+            let what = format!("{name} on {}", layout::name(if mono { 1 } else { ch as u32 }));
+            assert_channels(&what, &input, &out, ch, delay, |c| if mono { 0.9 } else { 0.1 * (c + 1) as f32 });
+            let node = if mono { 1 } else { ch as u32 };
+            assert_eq!(run_line(&fx, node), Some(layout::Fit::Exact.describe(node)), "{what}");
+        }
+    }
+    close_hosts();
+}
+
+/// Buses acceptance: a stereo-only plug-in on a 5.1 / 7.1 node runs on the front pair and the other channels pass
+/// through, delayed by its latency so they stay aligned (VST3 gain 1.5 after 64 samples on 5.1, CLAP gain 1.5 after 32
+/// on 7.1); on a mono node it takes the mono signal on both inputs. The FX window says so.
+#[test]
+#[ignore]
+fn a_stereo_only_plug_in_on_surround_takes_the_front_pair() {
+    registered();
+    let [g, _, _, cl] = ids();
+    for (id, vals, ch, delay) in [(&g, [("p0", 0.75), ("p1", 1.0)], 6, 64), (&cl, [("p0", 1.5), ("p1", 0.0)], 8, 32)] {
+        let fx = fx_of(id, &vals);
+        let (input, out) = through_node(&fx, ch, false, 3 * BLOCK);
+        assert!(failure(id).is_none(), "{:?}", failure(id));
+        assert_channels(id, &input, &out, ch, delay, |c| if c < 2 { 1.5 } else { 1.0 });
+        let line = run_line(&fx, ch as u32).unwrap();
+        assert_eq!(line, layout::Fit::Front.describe(ch as u32));
+        assert!(line.contains("front pair") && line.contains("pass through"), "{line}");
+    }
+    let fx = fx_of(&g, &[("p0", 0.75), ("p1", 1.0)]);
+    let (input, out) = through_node(&fx, 2, true, 2 * BLOCK);
+    assert_channels("stereo on mono", &input, &out, 2, 64, |_| 1.5);
+    assert_eq!(run_line(&fx, 1), Some(layout::Fit::StereoOnMono.describe(1)));
+    close_hosts();
+}
+
+/// Buses acceptance: a mono-only plug-in runs once per channel on a stereo and a 5.1 node (each channel its own, none
+/// swapped: gain 0.9 on every one), a parameter reaches every instance, and the CLAP one keeps its latency.
+#[test]
+#[ignore]
+fn a_mono_only_plug_in_runs_once_per_channel() {
+    registered();
+    let (mono, cmono) = (by_name("Milan Test Mono"), by_name("Milan Test CLAP Mono"));
+    for ch in [2, 6] {
+        let fx = fx_of(&mono, &[]);
+        let (input, out) = through_node(&fx, ch, false, 2 * BLOCK);
+        assert!(failure(&mono).is_none(), "{:?}", failure(&mono));
+        assert_channels("VST3 mono", &input, &out, ch, 0, |_| 0.9);
+        assert_eq!(run_line(&fx, ch as u32), Some(layout::Fit::PerChannel.describe(ch as u32)));
+    }
+    // Gain 1 (normalized: 2x) on every instance.
+    let fx = fx_of(&mono, &[("p0", 1.0)]);
+    let (input, out) = through_node(&fx, 6, false, BLOCK);
+    assert_channels("VST3 mono, gain 2x", &input, &out, 6, 0, |_| 1.8);
+    let fx = fx_of(&cmono, &[("p0", 0.5)]);
+    let (input, out) = through_node(&fx, 2, false, 2 * BLOCK);
+    assert!(failure(&cmono).is_none(), "{:?}", failure(&cmono));
+    assert_channels("CLAP mono", &input, &out, 2, 16, |_| 0.45);
+    close_hosts();
+}
+
+/// Buses acceptance: plug-in delay compensation stays sample-exact in a 5.1 project: a 5.1 track with the latent
+/// surround VST3 (32 samples, its gains per channel), a dry 5.1 track and a 5.1 track with the stereo-only VST3 gain
+/// (64 samples, its other channels passed through as late) sum on every channel of the master to
+/// (g(c) + 2) times the source, aligned.
+#[test]
+#[ignore]
+fn pdc_with_a_latent_surround_plug_in_is_sample_exact() {
+    use crate::mix::tests::{fake_wide, mix_frames_wide, two_tracks};
+    use crate::project::{AudioLayout, BusMode};
+    registered();
+    let [g, ..] = ids();
+    let sur = by_name("Milan Test Surround");
+    let (mut p, _) = two_tracks();
+    p.settings.layout = BusMode::Surround51;
+    for t in &mut p.timeline.audio_tracks {
+        t.layout = AudioLayout::Surround51;
+    }
+    p.timeline.audio_tracks[0].fx = vec![fx_of(&sur, &[])];
+    p.timeline.audio_tracks[2].fx = vec![fx_of(&g, &[("p0", 0.5), ("p1", 1.0)])];
+    let plan = crate::plan::compile_audio(&p);
+    assert_eq!(crate::mix::tests::plan_latency(&plan), 64, "the longest path: the stereo VST3");
+    let value = |k: i64, c: usize| ((k % 97) as f32 / 97.0 - 0.5) * (1.0 + c as f32 * 0.25);
+    let mut m = fake_wide(value);
+    let n = 4 * BLOCK;
+    let out = mix_frames_wide(&plan, &mut m, 0, n);
+    assert!(failure(&sur).is_none() && failure(&g).is_none(), "{:?} {:?}", failure(&sur), failure(&g));
+    for c in 0..6 {
+        let gain = 0.1 * (c + 1) as f32 + 2.0;
+        let bad = (0..n).find(|&k| (out[k * 6 + c] - gain * value(k as i64, c)).abs() > 1e-5);
+        assert_eq!(bad, None, "channel {c} misaligned at {bad:?}: got {:?}", bad.map(|k| out[k * 6 + c]));
+    }
+    close_hosts();
+}
+
+/// Buses acceptance, needs ffmpeg: a 5.1 project with the surround VST3 on its 5.1 track renders (WAV 5.1) to exactly
+/// the mixer's blocks, each channel at its speaker's gain.
+#[test]
+#[ignore]
+fn render_matches_preview_with_a_5_1_vst3_fx() {
+    use crate::mix::{BLOCK as MB, Mixer};
+    use crate::project::{AudioLayout, BusMode, Clip, Project};
+    registered();
+    let sur = by_name("Milan Test Surround");
+    let dir = scan::tests::temp("render-vst3-51");
+    let src = dir.join("tone51.wav");
+    let expr: Vec<String> = [300.0, 500.0, 700.0, 80.0, 1300.0, 1700.0].iter().map(|f| format!("0.25*sin(2*PI*{f}*t)")).collect();
+    let ok = crate::proc::ffmpeg()
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("aevalsrc={}:c=5.1:s=48000:d=1", expr.join("|")), "-c:a", "pcm_f32le"])
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let m = crate::media::probe_media(&src).unwrap();
+    let mut p = Project::new("vst3-51");
+    (p.settings.layout, p.settings.bit_depth) = (BusMode::Surround51, 32);
+    let mut c = Clip::from_media(&m, 0.0);
+    (c.duration, c.out_point) = (1.0, c.in_point + 1.0);
+    p.timeline.audio_tracks[0].clips.push(c);
+    p.timeline.audio_tracks[0].layout = AudioLayout::Surround51;
+    p.timeline.audio_tracks[0].fx.push(fx_of(&sur, &[]));
+    p.media_pool = vec![m];
+    let t = crate::render::BUILTIN.iter().find(|t| t.name == "WAV 5.1 Surround").expect("the WAV 5.1 template");
+    let out = dir.join("out51.wav");
+    let job = crate::render::start(&p, t, out.clone(), (0.0, 1.0), Default::default(), crate::Repaint::default());
+    while job.status() == crate::render::Status::Running {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(job.status(), crate::render::Status::Done);
+    let plan = std::sync::Arc::new(crate::plan::AudioPlan {
+        quickfade: if crate::render::Opts::default().quickfade { crate::plan::QUICKFADE } else { 0.0 },
+        ..crate::plan::compile_audio(&p)
+    });
+    let mut mixer = Mixer::ffmpeg();
+    let mut want = vec![0f32; 6 * 48_000];
+    for (i, b) in want.chunks_mut(6 * MB).enumerate() {
+        mixer.block(&plan, (i * MB) as i64, b);
+    }
+    let mut cmd = crate::proc::ffmpeg();
+    cmd.args(["-v", "error", "-i"]).arg(&out).args(["-f", "f32le", "-ac", "6", "-ar", "48000", "-"]);
+    let got = crate::proc::output(&mut cmd).unwrap().stdout;
+    let got: &[f32] = bytemuck::cast_slice(&got[..got.len() / 4 * 4]);
+    assert!(got.len() >= want.len() - 6 * MB, "{} vs {}", got.len(), want.len());
+    let n = got.len().min(want.len());
+    let diff = got[..n].iter().zip(&want[..n]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    let first = got[..n].iter().zip(&want[..n]).position(|(a, b)| (a - b).abs() > 2e-4);
+    assert!(diff < 2e-4, "the render differs from the preview by {diff}, first at {first:?} of {n}");
+    // Each channel carries its sine at 0.25 times its speaker's gain.
+    for (c, hz) in [300.0, 500.0, 700.0, 80.0, 1300.0, 1700.0].into_iter().enumerate() {
+        let a = crate::mix::tests::goertzel(&want[6 * 4800..6 * 43_200], 6, c, hz);
+        let g = 0.25 * 0.1 * (c + 1) as f64;
+        assert!((a - g).abs() < 3e-3, "channel {c}: {a} (want {g})");
+    }
+    assert!(failure(&sur).is_none());
+    drop(mixer);
+    close_hosts();
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// R34b acceptance: the plug-in's editor opens in a host-owned window (off-screen, inactive), reports its size, is

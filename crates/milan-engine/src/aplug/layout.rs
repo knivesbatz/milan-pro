@@ -251,19 +251,37 @@ impl Scatter {
         }
     }
 
-    /// The node frames out: `input`'s where no instance wrote.
-    pub fn finish(self, input: &[f32], output: &mut [f32]) {
+    /// The node frames out: where no instance wrote, `input`'s through `through` (delayed by the plug-in's latency,
+    /// so the channels it does not process stay aligned with those it does).
+    pub fn finish(self, input: &[f32], output: &mut [f32], through: &mut Through, latency: usize) {
         let w = self.node;
+        if through.lines.len() != w || through.len != latency {
+            *through = Through { len: latency, lines: vec![vec![0.0; latency]; w], pos: 0 };
+        }
         for ((o, i), a) in output.chunks_exact_mut(w).zip(input.chunks_exact(w)).zip(self.acc.chunks_exact(w)) {
+            let pos = through.pos;
             for c in 0..w {
                 o[c] = match self.count[c] {
-                    0 => i[c],
+                    0 if latency == 0 => i[c],
+                    0 => std::mem::replace(&mut through.lines[c][pos], i[c]),
                     1 => a[c],
                     k => a[c] / k as f32,
                 };
             }
+            if latency > 0 {
+                through.pos = (pos + 1) % latency;
+            }
         }
     }
+}
+
+/// The delay lines of the channels a plug-in does not process (`Fit::Front`'s), its latency long; they start silent
+/// again with the instance (`Default`).
+#[derive(Default)]
+pub struct Through {
+    len: usize,
+    lines: Vec<Vec<f32>>,
+    pos: usize,
 }
 
 /// `order` when it puts each of the node's channels in exactly once.

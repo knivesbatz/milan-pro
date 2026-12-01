@@ -1952,6 +1952,27 @@ pub(crate) mod tests {
         fake(value)
     }
 
+    /// Buses (for `aplug::tests`): a mixer whose events play `value(k, c)` on each channel c of their width.
+    pub fn fake_wide(value: fn(i64, usize) -> f32) -> Mixer {
+        Mixer::new(Box::new(move |src: &ASrc, at| {
+            let total = frame(src.pos + src.dur) - frame(src.pos);
+            let (tx, rx) = mpsc::sync_channel(1 << 16);
+            let w = src.ch.max(2) as usize;
+            let pcm: Vec<f32> = (at..total).flat_map(|k| (0..w).map(move |c| value(k, c))).collect();
+            for c in pcm.chunks(600 * w) {
+                tx.send(c.to_vec()).unwrap();
+            }
+            Ok(Stream::from_rx(rx))
+        }))
+    }
+
+    /// Buses (for `aplug::tests`): `frames` frames of `plan` from `f0` at the master's width.
+    pub fn mix_frames_wide(plan: &AudioPlan, m: &mut Mixer, f0: i64, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0; frames * plan.layout.channels()];
+        m.block(plan, f0, &mut out);
+        out
+    }
+
     /// R34a (for `aplug::tests`): `frames` frames of `plan` from `f0`.
     pub fn mix_frames(plan: &AudioPlan, m: &mut Mixer, f0: i64, frames: usize) -> Vec<f32> {
         let mut out = vec![0.0; frames * 2];

@@ -35,7 +35,7 @@ use clap_sys::process::*;
 use clap_sys::stream::*;
 use clap_sys::version::CLAP_VERSION;
 use crate::editor::{Editor, View};
-use crate::layout::{self, Fit, Scatter};
+use crate::layout::{self, Fit, Scatter, Through};
 use crate::proto::{AInstance, AOut, AParam, AProcess, AState, AudioDesc, EditorOp, b64, unb64};
 use crate::suites::lock;
 
@@ -479,6 +479,8 @@ struct Instance {
     fit: Fit,
     order: (Vec<usize>, Vec<usize>),
     twins: Vec<Instance>,
+    /// The channels it does not process, delayed by its latency.
+    through: Through,
 }
 
 pub struct Module {
@@ -634,6 +636,7 @@ impl Module {
                 fit: Fit::Exact,
                 order: (Vec::new(), Vec::new()),
                 twins: Vec::new(),
+                through: Through::default(),
             };
             if !(*plugin).init.ok_or("no init")?(plugin) {
                 if let Some(d) = (*plugin).destroy {
@@ -659,6 +662,11 @@ impl Module {
                     count(true),
                     count(false)
                 ));
+            }
+            if inst.channels == 0 {
+                // A node of no stated width (made for its GUI or state, or at scan): stereo, or the first it takes.
+                let first = [2, 6, 8, 1].into_iter().find(|&w| layout::fit(|x| me.arrange(x).is_some(), w).is_some());
+                me.node = first.unwrap_or(2);
             }
             let node = me.node;
             let Some(fit) = layout::fit(|w| me.arrange(w).is_some(), node) else {
@@ -818,6 +826,7 @@ impl Instance {
         unsafe {
             let p = &*self.plugin;
             if on && !self.active {
+                self.through = Through::default();
                 if !p.activate.is_some_and(|a| a(self.plugin, self.rate, 1, self.block)) {
                     return Err(format!("activate({} Hz, {} frames) failed", self.rate, self.block));
                 }
@@ -841,6 +850,7 @@ impl Instance {
     }
 
     fn reset(&mut self) {
+        self.through = Through::default();
         for t in &mut self.twins {
             t.reset();
         }
@@ -1074,7 +1084,7 @@ impl Instance {
             // A twin's own output events (its values follow this instance's) are not reported.
             t.held.clear();
         }
-        sc.finish(input, bytemuck::cast_slice_mut(output));
+        sc.finish(input, bytemuck::cast_slice_mut(output), &mut self.through, self.latency as usize);
         let mut out = self.out()?;
         self.events(&mut out);
         Ok(out)

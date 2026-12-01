@@ -16,7 +16,7 @@ use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComWrapper};
 use crate::editor::{Editor, View};
-use crate::layout::{self, Fit, Scatter};
+use crate::layout::{self, Fit, Scatter, Through};
 use crate::proto::{AInstance, AOut, AParam, AProcess, AState, AudioDesc, EditorOp, b64, unb64};
 use crate::suites::lock;
 
@@ -653,6 +653,8 @@ struct Instance {
     /// `Fit::PerChannel`: the instances for the node's channels 1.. (this one is channel 0's), following its
     /// parameters and loaded states.
     twins: Vec<Instance>,
+    /// The channels it does not process, delayed by its latency.
+    through: Through,
 }
 
 pub struct Module {
@@ -828,8 +830,13 @@ impl Module {
             if ins < 1 || outs < 1 {
                 return Err(format!("it has {ins} audio input and {outs} output buses: Milan Pro runs effects (an input and an output)"));
             }
-            let node = if inst.channels == 0 { 2 } else { inst.channels };
-            let Some(fit) = layout::fit(|w| arrange(&component, &processor, w).is_some(), node) else {
+            let accepts = |w| arrange(&component, &processor, w).is_some();
+            // A node of no stated width (made for its editor or state, or at scan): stereo, or the first it takes.
+            let node = match inst.channels {
+                0 => [2, 6, 8, 1].into_iter().find(|&w| layout::fit(accepts, w).is_some()).unwrap_or(2),
+                n => n,
+            };
+            let Some(fit) = layout::fit(accepts, node) else {
                 let (mut a_in, mut a_out) = (0u64, 0u64);
                 processor.getBusArrangement(BusDirections_::kInput as BusDirection, 0, &mut a_in);
                 processor.getBusArrangement(BusDirections_::kOutput as BusDirection, 0, &mut a_out);
@@ -889,6 +896,7 @@ impl Module {
                 fit,
                 order,
                 twins: Vec::new(),
+                through: Through::default(),
             };
             me.params = me.read_params();
             // The controller learns the component's starting state (the SDK's way of syncing the two).
@@ -1048,6 +1056,7 @@ impl Instance {
         }
         unsafe {
             if on && !self.processing {
+                self.through = Through::default();
                 self.component.setActive(1);
                 self.latency = self.processor.getLatencySamples();
                 self.tail = self.processor.getTailSamples();
@@ -1266,7 +1275,7 @@ impl Instance {
         for t in &mut self.twins {
             t.block(p, input, &mut sc)?;
         }
-        sc.finish(input, bytemuck::cast_slice_mut(output));
+        sc.finish(input, bytemuck::cast_slice_mut(output), &mut self.through, self.latency as usize);
         let mut out = self.out();
         // Values the processor changed itself (not meters: read-only ones are left out).
         for (id, v) in changed {
