@@ -58,9 +58,9 @@ struct Geo {
 }
 
 impl Geo {
-    /// Snap targets: `points`, plus the grid with Snap to Grid.
-    fn snaps(&self, points: Vec<f64>) -> edit::Snaps {
-        edit::Snaps { points, grid: self.grid_snap.then_some(self.grid) }
+    /// Snap targets: `points` (with their kinds), plus the grid with Snap to Grid.
+    fn snaps(&self, points: Vec<(f64, edit::SnapKind)>) -> edit::Snaps {
+        edit::Snaps::of(points, self.grid_snap.then_some(self.grid))
     }
     fn to_x(self, t: f64) -> f32 {
         ((t - self.scroll_x) * self.pps) as f32 + self.lanes.min.x
@@ -176,8 +176,8 @@ struct TlState {
     marker_drag: Option<(usize, f32)>,
     /// R18a: a command marker or CD index tag being dragged, and its grab offset in px.
     bar_drag: Option<(ruler::BarTag, f32)>,
-    /// Snap target hit by this frame's drag, for the indicator line.
-    snap: Option<f64>,
+    /// Snap target hit by this frame's drag and its kind, for the indicator line in that kind's colour.
+    snap: Option<(f64, edit::SnapKind)>,
     rename: Option<(Rename, String)>,
     rename_focused: bool,
     hdrag: Option<scroll::HDrag>,
@@ -579,8 +579,13 @@ pub fn draw_timeline(
                     mode,
                     grab_offset: g.to_time(p.x) - edge,
                     limit: edit::media_limit(project, &clip),
-                    // Snap to All Events off: only the edges on the dragged events' own tracks.
-                    snaps: g.snaps(edit::snap_targets_except(project, &moving, (!opts.snap_all).then_some(&tracks[..]))),
+                    // Snap to All Events off: only the edges on the dragged events' own tracks. The grabbed event's own
+                    // start and end are the Drag Origin.
+                    snaps: g.snaps({
+                        let mut v = edit::snap_points_except(project, &moving, (!opts.snap_all).then_some(&tracks[..]));
+                        v.extend([(clip.position, edit::SnapKind::DragOrigin), (clip.position + clip.duration, edit::SnapKind::DragOrigin)]);
+                        v
+                    }),
                     ids,
                     original: clip,
                     others,
@@ -620,7 +625,7 @@ pub fn draw_timeline(
                 if snap_on {
                     pos = ds.snaps.span(pos, o.duration, thr).max(0.0);
                     hit = [pos, pos + o.duration].into_iter().find(|v| ds.snaps.hits(*v));
-                    st.snap = hit;
+                    st.snap = hit.and_then(|v| Some((v, ds.snaps.kind_at(v)?)));
                 }
                 if hit.is_some() { pos } else { q(pos) }
             };
@@ -651,7 +656,7 @@ pub fn draw_timeline(
                     _ => q(edge - o.position),
                 };
                 if !matches!(mode, Slip | Slide | Level) {
-                    st.snap = snap;
+                    st.snap = snap.and_then(|v| Some((v, ds.snaps.kind_at(v)?)));
                 }
                 let press_y = ui.input(|i| i.pointer.press_origin()).map_or(p.y, |s| s.y);
                 let put = |project: &mut Project, c: Clip| {
@@ -757,8 +762,12 @@ pub fn draw_timeline(
             if !ed.segment && !fine {
                 let k0 = start + ed.orig.points.keys.get(ed.grab).map_or(0.0, |k| k.t) * scale;
                 let want = k0 + g.to_time(p.x) - ed.press_t;
-                let snap = if snap_on { g.snaps(edit::snap_targets(project, None)).nearest(want, SNAP_PX / g.pps) } else { None };
+                // Not to envelope points: the dragged ones are among them, where the last frame put them.
+                let mut pts = edit::snap_points(project, None);
+                pts.retain(|p| p.1 != edit::SnapKind::EnvelopePoint);
+                let snap = if snap_on { g.snaps(pts).nearest_kind(want, SNAP_PX / g.pps) } else { None };
                 st.snap = snap;
+                let snap = snap.map(|s| s.0);
                 dt = (snap.unwrap_or(if quantize && !shift { edit::quantize(want.max(0.0), fps) } else { want }) - k0) / scale;
             }
             let (orig, keys) = (&ed.orig, &ed.keys);
@@ -832,7 +841,7 @@ pub fn draw_timeline(
     // planned every frame for the ghost, at the start time snapped (or quantized) once, as the drop itself is.
     let drop_time = |project: &Project, x: f32| {
         let t = g.to_time(x).max(0.0);
-        let s = if snapping { g.snaps(edit::snap_targets(project, None)).nearest(t, SNAP_PX / g.pps) } else { None };
+        let s = if snapping { g.snaps(edit::snap_points(project, None)).nearest(t, SNAP_PX / g.pps) } else { None };
         s.unwrap_or(if quantize { edit::quantize(t, fps) } else { t })
     };
     let payload = response.dnd_hover_payload::<super::MediaDrag>();
@@ -1312,29 +1321,49 @@ fn clips_in_rect(project: &Project, rows: &[Row], g: &Geo, rect: Rect) -> Vec<St
     out
 }
 
-/// Vertical snap indicator in the target type's colour: across the target track for event edges, the full
-/// height for the cursor, markers, loop ends and time 0 (§5.9.7).
-fn paint_snap(p: &Painter, g: &Geo, rows: &[Row], project: &Project, s: f64, exclude: &[String]) {
-    let t = theme::get();
-    let tl = &project.timeline;
+/// The colour of snap type `k` (Preferences › Display › Snap Colors).
+fn snap_color(t: &theme::Theme, k: edit::SnapKind) -> Color32 {
+    use edit::SnapKind as K;
+    let s = &t.snap;
+    match k {
+        K::Cursor => s.cursor,
+        K::EnvelopePoint => s.envelope_point,
+        K::Loop => s.loop_,
+        K::DragOrigin => s.drag_origin,
+        K::Marker => s.marker,
+        K::Region => s.region,
+        K::CdIndex => s.cd_index,
+        K::CdTrack => s.cd_track,
+        K::CommandMarker => s.command_marker,
+        K::Event => s.event,
+        K::EventFade => s.event_fade,
+        K::Grid => s.grid,
+    }
+}
+
+/// Where the snap indicator of `(s, kind)` runs: across the target's tracks for an event edge or fade (the tracks with
+/// such a point there), else (and when none is shown) the full height (§5.9.7).
+fn snap_spans(rows: &[Row], project: &Project, (s, kind): (f64, edit::SnapKind), exclude: &[String], full: Rangef) -> Vec<Rangef> {
     let near = |v: f64| (v - s).abs() < 1e-9;
-    let full = Rangef::new(g.band.max.y - t.m.ruler_h, g.lanes.max.y);
-    let (color, spans): (Color32, Vec<Rangef>) = if near(tl.cursor_position) {
-        (t.snap.cursor, vec![full])
-    } else if tl.markers.iter().any(|m| near(m.position)) {
-        (t.snap.marker, vec![full])
-    } else if tl.loop_region.is_some_and(|(a, b)| near(a) || near(b)) {
-        (t.snap.loop_, vec![full])
-    } else {
-        let spans: Vec<Rangef> = rows
-            .iter()
-            .filter(|r| {
-                tl.tracks(r.is_video)[r.idx].clips.iter().any(|c| !exclude.contains(&c.id) && (near(c.position) || near(c.position + c.duration)))
-            })
-            .map(|r| Rangef::new(r.top, r.top + r.h - 2.0))
-            .collect();
-        if spans.is_empty() { (t.snap.grid, vec![full]) } else { (t.snap.event, spans) }
+    let hit = |c: &Clip| match kind {
+        edit::SnapKind::Event => near(c.position) || near(c.position + c.duration),
+        _ => (c.fade_in > 0.0 && near(c.position + c.fade_in)) || (c.fade_out > 0.0 && near(c.position + c.duration - c.fade_out)),
     };
+    let spans: Vec<Rangef> = rows
+        .iter()
+        .filter(|r| kind.on_track() && project.timeline.tracks(r.is_video)[r.idx].clips.iter().any(|c| !exclude.contains(&c.id) && hit(c)))
+        .map(|r| Rangef::new(r.top, r.top + r.h - 2.0))
+        .collect();
+    if spans.is_empty() { vec![full] } else { spans }
+}
+
+/// Vertical snap indicator in the colour of the kind of point snapped to (each of the 12 Snap Colors): across the
+/// target track for event edges and fades, the full height for the rest (§5.9.7).
+fn paint_snap(p: &Painter, g: &Geo, rows: &[Row], project: &Project, snap: (f64, edit::SnapKind), exclude: &[String]) {
+    let t = theme::get();
+    let s = snap.0;
+    let full = Rangef::new(g.band.max.y - t.m.ruler_h, g.lanes.max.y);
+    let (color, spans) = (snap_color(&t, snap.1), snap_spans(rows, project, snap, exclude, full));
     let x = g.to_x(s).floor();
     let p = p.with_clip_rect(Rect::from_x_y_ranges(g.lanes.x_range(), full).intersect(p.clip_rect()));
     for span in spans {
@@ -1782,6 +1811,31 @@ mod tests {
         r.drag(pos2(575.0, 90.0), pos2(575.0 + 4.0 * 80.0 + 1.0, 90.0));
         let c = r.clip();
         assert!((c.position + c.duration - 10.0213).abs() < 1e-9, "end {}", c.position + c.duration);
+    }
+
+    /// Each of the 12 snap types draws in its own Preferences › Display colour (a user's colour included), across the
+    /// target's track for event edges and fades and the full height otherwise.
+    #[test]
+    fn the_snap_line_takes_the_colour_of_its_kind() {
+        use edit::SnapKind as K;
+        let mut t = theme::get();
+        for k in K::ALL {
+            assert_eq!(Some(snap_color(&t, k)), t.snap_slot(k.name()).copied(), "{}", k.name());
+        }
+        *t.snap_slot("Region").unwrap() = Color32::from_rgb(1, 2, 3);
+        assert_eq!(snap_color(&t, K::Region), Color32::from_rgb(1, 2, 3));
+        let mut p = Project::new("t");
+        let mut c = Clip::new("v", 2.0, 4.0);
+        (c.fade_in, c.fade_out) = (1.0, 0.5);
+        p.timeline.video_tracks[0].clips.push(c);
+        let rows = [Row { is_video: true, idx: 0, num: 0, top: 0.0, h: 50.0 }, Row { is_video: false, idx: 0, num: 1, top: 50.0, h: 50.0 }];
+        let full = Rangef::new(-20.0, 300.0);
+        let track = vec![Rangef::new(0.0, 48.0)];
+        assert_eq!(snap_spans(&rows, &p, (6.0, K::Event), &[], full), track, "an edge: its track");
+        assert_eq!(snap_spans(&rows, &p, (3.0, K::EventFade), &[], full), track, "a fade: its track");
+        assert_eq!(snap_spans(&rows, &p, (5.5, K::EventFade), &[], full), track);
+        assert_eq!(snap_spans(&rows, &p, (3.0, K::Marker), &[], full), vec![full], "the rest: full height");
+        assert_eq!(snap_spans(&rows, &p, (6.0, K::DragOrigin), &[], full), vec![full]);
     }
 
     #[test]

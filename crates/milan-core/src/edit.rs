@@ -463,15 +463,96 @@ pub fn snap(t: f64, targets: &[f64], threshold: f64) -> Option<f64> {
     targets.iter().copied().filter(|x| (x - t).abs() <= threshold).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
 }
 
-/// What a drag snaps to: `points`, and with Snap to Grid the grid lines `step` seconds apart through `phase`.
+/// What kind of point a drag snapped to: VEGAS's 12 types of Preferences › Display › Snap Colors, each drawn in its
+/// own colour (the snap line takes the colour of the target).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SnapKind {
+    Cursor,
+    EnvelopePoint,
+    Loop,
+    DragOrigin,
+    Marker,
+    Region,
+    CdIndex,
+    CdTrack,
+    CommandMarker,
+    #[default]
+    Event,
+    EventFade,
+    Grid,
+}
+
+impl SnapKind {
+    /// In Preferences › Display's order.
+    pub const ALL: [SnapKind; 12] = [
+        SnapKind::Cursor,
+        SnapKind::EnvelopePoint,
+        SnapKind::Loop,
+        SnapKind::DragOrigin,
+        SnapKind::Marker,
+        SnapKind::Region,
+        SnapKind::CdIndex,
+        SnapKind::CdTrack,
+        SnapKind::CommandMarker,
+        SnapKind::Event,
+        SnapKind::EventFade,
+        SnapKind::Grid,
+    ];
+
+    /// Its name in Preferences › Display › Snap Colors.
+    pub fn name(self) -> &'static str {
+        [
+            "Cursor",
+            "Envelope Point",
+            "Loop",
+            "Drag Origin",
+            "Marker",
+            "Region",
+            "CD Index",
+            "CD Track",
+            "Command Marker",
+            "Event",
+            "Event Fade",
+            "Grid",
+        ][self as usize]
+    }
+
+    /// The snap line runs across the target's track (an event's edge or fade), else the whole timeline.
+    pub fn on_track(self) -> bool {
+        matches!(self, SnapKind::Event | SnapKind::EventFade)
+    }
+}
+
+/// What a drag snaps to: `points` (each of the kind at the same index of `kinds`; an event edge when `kinds` is
+/// shorter), and with Snap to Grid the grid lines `step` seconds apart through `phase`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snaps {
     pub points: Vec<f64>,
+    pub kinds: Vec<SnapKind>,
     /// (step, phase)
     pub grid: Option<(f64, f64)>,
 }
 
 impl Snaps {
+    /// Snaps to these points of these kinds, and the grid.
+    pub fn of(points: Vec<(f64, SnapKind)>, grid: Option<(f64, f64)>) -> Snaps {
+        let (points, kinds) = points.into_iter().unzip();
+        Snaps { points, kinds, grid }
+    }
+
+    /// The kind of the target at `v` (the first listed of the points there, else a grid line), if `v` is one.
+    pub fn kind_at(&self, v: f64) -> Option<SnapKind> {
+        match self.points.iter().position(|x| (x - v).abs() < 1e-9) {
+            Some(i) => Some(self.kinds.get(i).copied().unwrap_or_default()),
+            None => self.line(v).filter(|l| (l - v).abs() < 1e-9).map(|_| SnapKind::Grid),
+        }
+    }
+
+    /// `nearest`, with the kind of what it snapped to.
+    pub fn nearest_kind(&self, t: f64, threshold: f64) -> Option<(f64, SnapKind)> {
+        self.nearest(t, threshold).and_then(|s| Some((s, self.kind_at(s)?)))
+    }
+
     /// The grid line nearest `t`.
     fn line(&self, t: f64) -> Option<f64> {
         self.grid.filter(|(step, _)| *step > 0.0).map(|(step, ph)| ((t - ph) / step).round() * step + ph).filter(|l| *l >= -1e-9)
@@ -515,19 +596,45 @@ pub fn snap_targets(project: &Project, exclude_id: Option<&str>) -> Vec<f64> {
 /// `snap_targets` without the edges of the events in `ids` (the ones being dragged); with `tracks` (Snap to All
 /// Events off), only the edges of events on those tracks (by id).
 pub fn snap_targets_except(project: &Project, ids: &[&str], tracks: Option<&[String]>) -> Vec<f64> {
+    snap_points_except(project, ids, tracks).into_iter().map(|p| p.0).collect()
+}
+
+/// `snap_targets`, each with its kind.
+pub fn snap_points(project: &Project, exclude_id: Option<&str>) -> Vec<(f64, SnapKind)> {
+    snap_points_except(project, exclude_id.as_slice(), None)
+}
+
+/// `snap_targets_except`, each point with its kind (`SnapKind`), in the order a tie is decided: the cursor, markers,
+/// the loop, regions, command markers, CD indexes and tracks, events' edges, event fades, track envelope points, and
+/// the timeline's start last (drawn as the grid).
+pub fn snap_points_except(project: &Project, ids: &[&str], tracks: Option<&[String]>) -> Vec<(f64, SnapKind)> {
+    use SnapKind as K;
     let tl = &project.timeline;
-    let mut v = vec![0.0, tl.cursor_position];
-    v.extend(tl.markers.iter().map(|m| m.position));
-    v.extend(tl.loop_region.iter().flat_map(|&(a, b)| [a, b]));
+    let mut v = vec![(tl.cursor_position, K::Cursor)];
+    v.extend(tl.markers.iter().map(|m| (m.position, K::Marker)));
+    v.extend(tl.loop_region.iter().flat_map(|&(a, b)| [(a, K::Loop), (b, K::Loop)]));
+    v.extend(tl.regions.iter().flat_map(|r| [(r.start, K::Region), (r.end, K::Region)]));
     // R18a: VEGAS snaps to command markers, CD indexes and CD track regions too.
-    v.extend(tl.commands.iter().map(|c| c.position).chain(tl.cd_indexes.iter().copied()).chain(tl.cd_tracks.iter().flat_map(|c| [c.start, c.end])));
+    v.extend(tl.commands.iter().map(|c| (c.position, K::CommandMarker)));
+    v.extend(tl.cd_indexes.iter().map(|&t| (t, K::CdIndex)));
+    v.extend(tl.cd_tracks.iter().flat_map(|c| [(c.start, K::CdTrack), (c.end, K::CdTrack)]));
     let on = |t: &Track| tracks.is_none_or(|ts| ts.contains(&t.id));
-    for c in tl.video_tracks.iter().chain(&tl.audio_tracks).filter(|t| on(t)).flat_map(|t| &t.clips) {
-        if !ids.contains(&c.id.as_str()) {
-            v.push(c.position);
-            v.push(c.position + c.duration);
+    let shown = || tl.video_tracks.iter().chain(&tl.audio_tracks).filter(|t| on(t));
+    let events = || shown().flat_map(|t| &t.clips).filter(|c| !ids.contains(&c.id.as_str()));
+    for c in events() {
+        v.push((c.position, K::Event));
+        v.push((c.position + c.duration, K::Event));
+    }
+    for c in events() {
+        if c.fade_in > 0.0 {
+            v.push((c.position + c.fade_in, K::EventFade));
+        }
+        if c.fade_out > 0.0 {
+            v.push((c.position + c.duration - c.fade_out, K::EventFade));
         }
     }
+    v.extend(shown().flat_map(|t| &t.envelopes).flat_map(|e| &e.points.keys).map(|k| (k.t, K::EnvelopePoint)));
+    v.push((0.0, K::Grid));
     v
 }
 
@@ -4747,7 +4854,7 @@ mod tests {
         let t = [0.0, 5.0, 10.0];
         assert_eq!(snap(5.05, &t, 0.1), Some(5.0));
         assert_eq!(snap(5.5, &t, 0.1), None);
-        let s = Snaps { points: t.to_vec(), grid: None };
+        let s = Snaps { points: t.to_vec(), ..Default::default() };
         assert!((s.span(4.95, 2.0, 0.1) - 5.0).abs() < 1e-9); // start snaps
         assert!((s.span(2.98, 7.0, 0.1) - 3.0).abs() < 1e-9); // end snaps to 10
         assert_eq!(s.span(3.0, 1.0, 0.1), 3.0);
@@ -4756,7 +4863,7 @@ mod tests {
     /// R1: with Snap to Grid on a 1 s grid, times land on whole seconds; the nearer of a point and a line wins.
     #[test]
     fn snap_to_a_one_second_grid_lands_on_whole_seconds() {
-        let mut s = Snaps { points: vec![7.03], grid: Some((1.0, 0.0)) };
+        let mut s = Snaps { points: vec![7.03], grid: Some((1.0, 0.0)), ..Default::default() };
         for (t, want) in [(3.04, Some(3.0)), (11.97, Some(12.0)), (0.02, Some(0.0)), (5.5, None), (7.06, Some(7.03)), (6.98, Some(7.0))] {
             assert_eq!(s.nearest(t, 0.08), want, "{t}");
         }
@@ -4783,6 +4890,58 @@ mod tests {
         let all = snap_targets_except(&p, &[], None);
         let own = snap_targets_except(&p, &[], Some(&v1));
         assert!(all.contains(&7.0) && !own.contains(&7.0) && own.contains(&5.0) && own.contains(&0.0));
+    }
+
+    /// Every one of the 12 snap types of Preferences › Display is a kind of point a drag can snap to, and the snap
+    /// reports which one it hit (7 of them were never told apart before: the line took the event or grid colour).
+    #[test]
+    fn snaps_report_the_kind_of_point() {
+        use SnapKind as K;
+        let mut p = Project::new("t");
+        let tl = &mut p.timeline;
+        tl.cursor_position = 1.0;
+        tl.markers.push(Marker { position: 2.0, name: String::new(), color: [0; 3] });
+        tl.loop_region = Some((3.0, 30.0));
+        tl.regions.push(Region { start: 4.0, end: 31.0, name: String::new() });
+        tl.commands.push(CommandMarker { position: 5.0, ..Default::default() });
+        tl.cd_indexes.push(6.0);
+        tl.cd_tracks.push(CdTrack { start: 7.0, end: 32.0, ..Default::default() });
+        let mut c = Clip::new("e", 8.0, 4.0);
+        (c.fade_in, c.fade_out) = (1.0, 0.5); // fades end at 9.0 and start at 11.5
+        tl.video_tracks[0].clips.push(c);
+        tl.audio_tracks[0]
+            .envelopes
+            .push(Envelope { kind: EnvKind::Volume, points: Keyframes { keys: vec![Keyframe { t: 13.0, v: 0.0, curve: Curve::Linear }] } });
+        let mut pts = snap_points(&p, None);
+        pts.push((14.0, K::DragOrigin)); // the timeline adds where the dragged event started
+        let s = Snaps::of(pts, Some((100.0, 0.5)));
+        let want = [
+            (1.0, K::Cursor),
+            (2.0, K::Marker),
+            (3.0, K::Loop),
+            (4.0, K::Region),
+            (5.0, K::CommandMarker),
+            (6.0, K::CdIndex),
+            (7.0, K::CdTrack),
+            (8.0, K::Event),
+            (12.0, K::Event),
+            (9.0, K::EventFade),
+            (11.5, K::EventFade),
+            (13.0, K::EnvelopePoint),
+            (14.0, K::DragOrigin),
+            (100.5, K::Grid),
+        ];
+        for (t, k) in want {
+            assert_eq!(s.nearest_kind(t + 0.01, 0.05), Some((t, k)), "{t}");
+        }
+        let kinds: std::collections::HashSet<_> = want.iter().map(|w| w.1).chain([K::Grid]).collect();
+        assert_eq!(kinds.len(), K::ALL.len(), "every type can be hit");
+        assert_eq!(K::ALL.map(K::name)[3], "Drag Origin");
+        // Ties: the cursor over an event edge at the same time is the cursor; the timeline start is drawn as the grid.
+        p.timeline.cursor_position = 8.0;
+        let s = Snaps::of(snap_points(&p, None), None);
+        assert_eq!((s.kind_at(8.0), s.kind_at(0.0), s.kind_at(0.5)), (Some(K::Cursor), Some(K::Grid), None));
+        assert!(K::Event.on_track() && K::EventFade.on_track() && !K::Marker.on_track());
     }
 
     #[test]
