@@ -28,6 +28,14 @@ the minor number for feature releases, the patch number for fixes.
   small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
 
 ### Changed
+- **VST3 and CLAP effects on mono, 5.1 and 7.1 tracks and busses:** an effect runs in the layout of the event, track,
+  bus or master it is on when it takes it (VST3 `setBusArrangements` with mono, stereo, 5.1 and 7.1 arrangements;
+  CLAP configurable audio ports or port configurations with the surround channel map), its channels matched to
+  Milan's order by speaker. Otherwise a stereo effect on 5.1 / 7.1 processes the front pair and the other channels
+  pass through in time, a mono-only effect runs once per channel, and a stereo-only effect on a mono track gets the
+  mono signal on both inputs (before, every external effect processed the front pair only, and mono- or surround-only
+  ones were refused). The FX window says how an effect runs there, and the Plug-In Manager lists the layouts each
+  takes (Rescan to fill in plug-ins scanned before). Side-chain inputs are not supported.
 - **Film Emulation runs on the GPU:** its develop and print stages as Vulkan compute passes (event, track, adjustment
   and output FX in 8-bit projects, and the events of float projects), within 1 in 255 of the CPU's picture with the
   same grain. A 1080p frame takes about 14-17 ms instead of 70-100 ms, a Preview frame about 5 ms. Without a GPU the

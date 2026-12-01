@@ -35,11 +35,11 @@ Each row has exactly one status, in its own column:
 | Status | VEGAS Pro 15 OFX plug-ins | Named in VEGAS 15's Vfx1.xml but not in its binary | VEGAS DirectX audio plug-ins | VEGAS legacy video plug-ins | Third-party and test plug-ins, and interfaces | All |
 |---|---|---|---|---|---|---|
 | Native equivalent | 43 | 13 | 0 | 0 | 0 | 56 |
-| Standard interface | 0 | 0 | 0 | 0 | 25 | 25 |
+| Standard interface | 0 | 0 | 0 | 0 | 30 | 30 |
 | Adapter | 0 | 0 | 16 | 0 | 0 | 16 |
 | Unsupported | 36 | 16 | 22 | 7 | 2 | 83 |
 | Needs investigation | 0 | 0 | 1 | 0 | 3 | 4 |
-| **Rows** | 79 | 29 | 39 | 7 | 30 | 184 |
+| **Rows** | 79 | 29 | 39 | 7 | 35 | 189 |
 
 #### VEGAS Pro 15 OFX plug-ins (installed bundles) (79)
 
@@ -223,7 +223,7 @@ The pre-OFX generation, one row per DLL (the effects inside are not listed by an
 | VEGAS Video Plug-In Pack | `vfx1.dll` |  |  |  | VEGAS-private plug-in interface from before OFX, with no SDK; licensed with VEGAS |  |  |
 | VEGAS Video Plugins | `vidpcore.dll` |  |  |  | VEGAS-private plug-in interface from before OFX, with no SDK; licensed with VEGAS |  |  |
 
-#### Third-party and test plug-ins, and interfaces (30)
+#### Third-party and test plug-ins, and interfaces (35)
 
 **Only Milan Pro's own test plug-ins have been run.** They are written against Milan Pro's own reading of each interface, so they prove the hosts consistent with themselves, not that every third-party plug-in works. No third-party OFX, VST3, CLAP or AE-format plug-in has been run yet; those named below are candidates. The tests marked `#[ignore]` in the source need the built plug-in host: `cargo build --release`, then `cargo test --release -p milan-engine -- --ignored --test-threads=1 ofx:: aplug:: aex::`.
 
@@ -237,10 +237,15 @@ The pre-OFX generation, one row per DLL (the effects inside are not listed by an
 | Milan Test Dissolve (com.meridiannle.test.dissolve) | tools/ofx-test-plugin (Milan's own) |  | OFX: Transition context |  |  |  | `engine::ofx::tests::transition_and_generator_render_through_the_host` |
 | Milan Test Solid (com.meridiannle.test.solid) | tools/ofx-test-plugin (Milan's own) |  | OFX: Generator context |  |  |  | `engine::ofx::tests::transition_and_generator_render_through_the_host` |
 | Milan Test Params (com.meridiannle.test.params) | tools/ofx-test-plugin (Milan's own) |  | OFX: Push buttons, parameters set by the plug-in, run-time secret/enabled changes, messages |  |  |  | `engine::ofx::tests::plug_in_edits_buttons_state_and_messages` |
-| Milan Test Gain | tools/vst3-test-plugin (Milan's own) |  | VST3: Separate controller, 64-sample latency (PDC), program list, state, .vstpreset, editor window (DPI scale, keys) |  |  |  | `engine::aplug::tests::vst3_and_clap_modules_are_scanned`<br>`engine::aplug::tests::vst3_gain_applies_to_a_sine`<br>`engine::aplug::tests::pdc_aligns_a_latent_plug_in_with_a_dry_track`<br>`engine::aplug::tests::preset_round_trip_restores_parameters`<br>`engine::aplug::tests::render_matches_preview_with_a_vst3_fx`<br>`engine::aplug::tests::editor_opens_off_screen_and_closes_with_the_host`<br>`engine::aplug::tests::vst3_editor_scales_and_takes_keys` |
+| Milan Test Gain | tools/vst3-test-plugin (Milan's own) |  | VST3: Separate controller, 64-sample latency (PDC), program list, state, .vstpreset, editor window (DPI scale, keys); stereo only: the front pair of a 5.1 node, stereo on a mono node |  |  |  | `engine::aplug::tests::vst3_and_clap_modules_are_scanned`<br>`engine::aplug::tests::vst3_gain_applies_to_a_sine`<br>`engine::aplug::tests::pdc_aligns_a_latent_plug_in_with_a_dry_track`<br>`engine::aplug::tests::preset_round_trip_restores_parameters`<br>`engine::aplug::tests::render_matches_preview_with_a_vst3_fx`<br>`engine::aplug::tests::editor_opens_off_screen_and_closes_with_the_host`<br>`engine::aplug::tests::vst3_editor_scales_and_takes_keys`<br>`engine::aplug::tests::a_stereo_only_plug_in_on_surround_takes_the_front_pair` |
 | Milan Test Crash | tools/vst3-test-plugin (Milan's own) |  | VST3: Crashes in process on purpose: contained, the FX is bypassed |  |  |  | `engine::aplug::tests::crash_and_hang_are_contained` |
 | Milan Test Hang | tools/vst3-test-plugin (Milan's own) |  | VST3: Never returns from process on purpose: stopped by the watchdog, the FX is bypassed |  |  |  | `engine::aplug::tests::crash_and_hang_are_contained` |
 | Milan Test CLAP Gain (com.meridiannle.test.clapgain) | tools/clap-test-plugin (Milan's own) |  | CLAP: Gain and mute parameters, 32-sample latency, GUI in a host window (clap.gui) |  |  |  | `engine::aplug::tests::vst3_and_clap_modules_are_scanned`<br>`engine::aplug::tests::clap_plug_in_processes_audio`<br>`engine::aplug::tests::clap_editor_opens_resizes_and_reports_its_edits` |
+| Milan Test Surround | tools/vst3-test-plugin (Milan's own) |  | VST3: Buses: mono, stereo, 5.1 (k51) and 7.1 (k71Music) main buses, a gain per speaker, 32-sample latency: every channel in Milan's order, PDC in a 5.1 project, a 5.1 render equal to the preview |  |  |  | `engine::aplug::tests::every_layout_processes_each_channel_in_milans_order`<br>`engine::aplug::tests::pdc_with_a_latent_surround_plug_in_is_sample_exact`<br>`engine::aplug::tests::render_matches_preview_with_a_5_1_vst3_fx` |
+| Milan Test Mono | tools/vst3-test-plugin (Milan's own) |  | VST3: Buses: a mono main bus only: one instance per channel on stereo and 5.1 |  |  |  | `engine::aplug::tests::a_mono_only_plug_in_runs_once_per_channel` |
+| Milan Test CLAP Surround (com.meridiannle.test.clapsurround) | tools/clap-test-plugin (Milan's own) |  | CLAP: Buses: mono, stereo, 5.1, 7.1 through clap.configurable-audio-ports and clap.surround, a gain per speaker |  |  |  | `engine::aplug::tests::every_layout_processes_each_channel_in_milans_order` |
+| Milan Test CLAP Configs (com.meridiannle.test.clapconfigs) | tools/clap-test-plugin (Milan's own) |  | CLAP: Buses: mono, stereo, 5.1, 7.1 through clap.audio-ports-config, its 7.1 in its own channel order (clap.surround) |  |  |  | `engine::aplug::tests::every_layout_processes_each_channel_in_milans_order` |
+| Milan Test CLAP Mono (com.meridiannle.test.clapmono) | tools/clap-test-plugin (Milan's own) |  | CLAP: Buses: a mono port only: one instance per channel |  |  |  | `engine::aplug::tests::a_mono_only_plug_in_runs_once_per_channel` |
 | Test Invert (MLNT Test Invert) | tools/aex-test-plugin (Milan's own) |  | AE-format: Experimental AE-format effects (off by default); equals the built-in invert within 1 LSB |  |  |  | `engine::aex::tests::aex_invert_matches_the_builtin_invert` |
 | Test Gain (MLNT Test Gain) | tools/aex-test-plugin (Milan's own) |  | AE-format: Keyframed gain read at the frame's time |  |  |  | `engine::aex::tests::aex_gain_is_keyframed_at_t` |
 | Test Params (MLNT Test Params) | tools/aex-test-plugin (Milan's own) |  | AE-format: 12 of 14 parameters get controls (its button and group end do not) |  |  |  | `engine::aex::tests::aex_test_plugin_describes` |

@@ -93,7 +93,7 @@ target\release\milan-pro.exe
 |---|---|
 | `MILAN_SCREENSHOT=<file.png>` | Take the screenshot and exit. Without it the window opens normally. |
 | `MILAN_DEMO=1` | Load the demo project on generated media (cached in `%TEMP%\milan-demo`). Nothing is written to the user's preferences, autosave or plug-in cache. |
-| `MILAN_DIALOG=<name>` | Open a dialog, window or menu first: `menu-edit`, `prefs`, `prefs-page-<n>` (R49, n in tab order), `prefs-update`, `button-set`, `master-env`, `recover`, `crash-offer`, `scopes`, `loudness`, `edit-details`, `plugin-manager`, `overlays`, `media-loudness` (Media Properties with loudness), `media-loudness-columns`, `detect-scenes`, `fx-clap-ui` (with `MILAN_AUDIO_PLUGIN_DIR`) and the others in `open_from_env` (`src/app/commands.rs`). |
+| `MILAN_DIALOG=<name>` | Open a dialog, window or menu first: `menu-edit`, `prefs`, `prefs-page-<n>` (R49, n in tab order), `prefs-update`, `button-set`, `master-env`, `recover`, `crash-offer`, `scopes`, `loudness`, `edit-details`, `plugin-manager`, `overlays`, `media-loudness` (Media Properties with loudness), `media-loudness-columns`, `detect-scenes`, `fx-clap-ui` and `fx-vst3-51` / `fx-vst3-51-stereo` (a 5.1 track's FX window with the surround or the stereo-only VST3 test effect; with `MILAN_AUDIO_PLUGIN_DIR`) and the others in `open_from_env` (`src/app/commands.rs`). |
 | `MILAN_PANELS=explorer,trimmer,...` | Dock windows to bring to the front. |
 | `MILAN_DROP=x,y` | With `MILAN_DEMO`: the demo media hover at that point as if dragged from Windows. |
 | `MILAN_OFX_DIR`, `MILAN_AUDIO_PLUGIN_DIR` | The only plug-in folders scanned for this run. |
