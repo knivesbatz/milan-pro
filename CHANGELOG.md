@@ -8,6 +8,18 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **Event long tail (R58):** Edit › Editing Tool › Shuffle (drag an event past others to change places with them),
+  Split Trim (click to split, drag to split and trim the dragged side) and Zoom (drag a band to zoom to it, click to
+  zoom in), also on the transport; Options › Slip All Takes; the fade handle menu's Fade In from 6.0 dB / 0 dB /
+  -Inf dB (Fade Out to ...) on audio events and Reset ASR; Create Sync Link with Selected Events and Remove Sync Link
+  (moving the parent event moves the linked ones; kept in the project); Synchronize › By Moving / By Slipping (an A/V
+  pair back in step); Add Missing Stream for Selected Event (VEGAS 23); Apply Non-Real-Time Event FX (the audio event
+  rendered with its FX to a WAV beside its media, which becomes its active take with the FX bypassed); Expand Track
+  Layers (A and B rows); Track Display Color › Color A-H and Custom; the time display's Text Color and Background Color;
+  the Trimmer's Fit to Fill (the in/out range fills the timeline's time selection at a new rate). Every edit is one
+  undo step.
+- **Red Eye Reduction:** a video FX (one or two keyframable eye circles), added by the video event menu's Red Eye
+  Reduction... with its FX window open.
 - **Media analysis in the background (14.14):** the loudness of every audio stream of imported media is measured on
   a worker thread with the Loudness Meters' meter (EBU R 128 / BS.1770-4: integrated loudness, loudness range, true
   peak, sample peak; within 0.01 LU of FFmpeg's `ebur128`), kept with the media, shown in Media Properties and as
