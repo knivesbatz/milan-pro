@@ -77,7 +77,7 @@ impl Fit {
         match self {
             Fit::Exact => format!("Runs in {l}, the layout of what it is on."),
             Fit::Front => format!(
-                "Runs in stereo on the front pair (L R): it does not take {l}. {} pass through unprocessed.",
+                "Runs in stereo on the front pair (L R): it does not take {l}. {} pass through unprocessed, kept in time.",
                 if node == 6 { "C, LFE, Ls and Rs" } else { "C, LFE and the back and side channels" }
             ),
             Fit::PerChannel => format!("Runs as {node} mono instances, one per channel: it takes mono, not {l}."),

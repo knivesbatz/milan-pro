@@ -3082,6 +3082,24 @@ impl MeridianApp {
                 self.dock.open(crate::ui::dock::Panel::PluginManager);
                 self.plugin_mgr.folders_open = true;
             }
+            // Buses review: a 5.1 project whose first audio track is 5.1, its FX window with the test module's "Milan Test
+            // Surround" (it runs in 5.1), or with "fx-vst3-51-stereo" the stereo-only "Milan Test Gain" (the front pair).
+            "fx-vst3-51" | "fx-vst3-51-stereo" => {
+                if let Some(t) = self.project.timeline.audio_tracks.first_mut() {
+                    t.layout = crate::project::AudioLayout::Surround51;
+                    let target = edit::FxTarget::Track(t.id.clone());
+                    self.project.settings.layout = crate::project::BusMode::Surround51;
+                    let want = if what.ends_with("stereo") { "Milan Test Gain" } else { "Milan Test Surround" };
+                    let all: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::AudioFx)
+                        .filter(|i| i.id.starts_with(crate::engine::aplug::VST3))
+                        .collect();
+                    if let Some(info) = all.iter().find(|i| i.name == want).or(all.first()) {
+                        edit::add_fx(&mut self.project, &target, crate::engine::plugins::new_fx(info, None));
+                    }
+                    self.project.modified = false;
+                    self.open_fx(target);
+                }
+            }
             // R34a review: the FX window on the first audio track with the first VST3 effect of MILAN_AUDIO_PLUGIN_DIR
             // (the test module's "Milan Test Gain") after the default chain; "fx-vst3-ui" also opens its editor
             // (off-screen in the harness).

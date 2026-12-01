@@ -15,7 +15,7 @@ use super::theme;
 use super::toolbar::tool_button;
 use super::widgets;
 
-const COLS: [(&str, f32); 5] = [("Name", 230.0), ("Type", 96.0), ("Grouping", 160.0), ("Status", 80.0), ("Version", 70.0)];
+const COLS: [(&str, f32); 6] = [("Name", 230.0), ("Type", 96.0), ("Grouping", 160.0), ("Status", 80.0), ("Version", 70.0), ("Layouts", 150.0)];
 const CHECK_W: f32 = 22.0;
 
 pub struct PluginManager {
@@ -49,6 +49,8 @@ struct Row {
     file: String,
     /// A1: an AE-format effect's capability line, and the note when an OFX plug-in of the same name is installed.
     caps: String,
+    /// Buses: the channel layouts a VST3 / CLAP effect takes ("mono, stereo, 5.1, 7.1"); "" for the rest.
+    layouts: String,
 }
 
 impl PluginManager {
@@ -149,6 +151,8 @@ impl PluginManager {
             version: env!("CARGO_PKG_VERSION").into(),
             file: "Built in".into(),
             caps: String::new(),
+            // A built-in audio effect runs on any node, once per stereo pair.
+            layouts: if p.kind == PluginKind::AudioFx { "any (each stereo pair)".into() } else { String::new() },
         });
         let entries: Vec<ofx::Entry> = ofx::entries().into_iter().chain(aplug::entries()).collect();
         let ofx_names: std::collections::HashSet<String> =
@@ -161,6 +165,7 @@ impl PluginManager {
             };
             Row {
                 key: if e.id.is_empty() { e.binary.display().to_string() } else { e.id.clone() },
+                layouts: aplug::layouts(&e.id).unwrap_or_default(),
                 id: e.id,
                 name: e.name,
                 kind: e.kind,
@@ -176,7 +181,7 @@ impl PluginManager {
             .chain(builtins)
             .filter(|r| {
                 q.is_empty()
-                    || [&r.name, &r.group, &r.id, &r.file, &r.kind.to_string(), &status_name(r).to_string()]
+                    || [&r.name, &r.group, &r.id, &r.file, &r.kind.to_string(), &status_name(r).to_string(), &r.layouts]
                         .iter()
                         .any(|s| s.to_lowercase().contains(&q))
             })
@@ -375,8 +380,16 @@ pub fn plugin_manager(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut OfxPrefs)
             widgets::row_cells(
                 ui,
                 Rect::from_min_max(pos2(at(4), resp.rect.min.y), resp.rect.max),
-                &COLS[4..],
+                &COLS[4..5],
                 std::slice::from_ref(&r.version),
+                color,
+            );
+            // Buses: the layouts its main bus takes (mono, stereo, 5.1, 7.1).
+            widgets::row_cells(
+                ui,
+                Rect::from_min_max(pos2(at(5), resp.rect.min.y), resp.rect.max),
+                &COLS[5..],
+                std::slice::from_ref(&r.layouts),
                 color,
             );
             if resp.clicked() {
@@ -403,7 +416,8 @@ pub fn plugin_manager(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut OfxPrefs)
             _ => status_name(r).to_string(),
         };
         let caps = if r.caps.is_empty() { String::new() } else { format!(" ({})", r.caps) };
-        let text = format!("{}, {}, {status}{caps}, {}", r.name, r.kind, r.file);
+        let layouts = if r.layouts.is_empty() { String::new() } else { format!(", layouts: {}", r.layouts) };
+        let text = format!("{}, {}, {status}{caps}{layouts}, {}", r.name, r.kind, r.file);
         p.with_clip_rect(strip.intersect(ui.clip_rect())).text(
             pos2(strip.min.x + 6.0, strip.center().y),
             Align2::LEFT_CENTER,

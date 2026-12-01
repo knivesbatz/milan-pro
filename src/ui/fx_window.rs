@@ -58,6 +58,20 @@ pub struct FxWindow {
     polled: f64,
 }
 
+/// Buses: the layout of the audio node `target`'s FX run on (an event's: its track's; a bus or FX chain following the
+/// master: the master's); None for anything else.
+fn node_layout(p: &Project, target: &FxTarget) -> Option<crate::project::AudioLayout> {
+    use crate::project::AudioLayout;
+    let master = AudioLayout::of(p.settings.layout);
+    match target {
+        FxTarget::Event(id) => p.find_clip(id).filter(|r| !r.is_video).map(|r| p.timeline.tracks(false)[r.track_idx].layout),
+        FxTarget::Track(id) => p.find_track(id).filter(|t| !t.0).map(|(_, i)| p.timeline.tracks(false)[i].layout),
+        FxTarget::Bus(id) => p.timeline.audio.bus(id).map(|b| b.layout.unwrap_or(master)),
+        FxTarget::AudioMaster => Some(master),
+        _ => None,
+    }
+}
+
 /// A parameter's name cell: "Name *" when off its default, a hint on hover; true on a double-click (reset).
 fn name_cell(ui: &mut Ui, name: &str, changed: bool, depth: usize, hint: &str) -> bool {
     let text = format!("{}{}", name, if changed { " *" } else { "" });
@@ -291,6 +305,8 @@ impl FxWindow {
             _ => None,
         };
         let mode = parent.as_deref().and_then(|id| edit::automation_of(project, id)).map(|m| m.0);
+        // Buses: the node a VST3 / CLAP effect here runs on (its channels: `aplug::node_width`).
+        let node = node_layout(project, &self.target).map(aplug::node_width);
         // (plug-in id, parameter, Some(new value 0..=1) or None: held) for the automation writes after the window.
         let mut auto_writes: Vec<(String, String, Option<f32>)> = Vec::new();
         let title = self.title(project);
@@ -597,6 +613,11 @@ impl FxWindow {
                         }
                     }
                 });
+            }
+            // Buses: the layout it runs in on this event, track, bus or master.
+            if let Some(line) = node.and_then(|w| aplug::run_line(fx, w)) {
+                ui.add(Label::new(RichText::new(format!("Channels: {line}")).color(super::theme::get().text_dim)).wrap())
+                    .on_hover_text("VST3 and CLAP effects run in the layout of what they are on (mono, stereo, 5.1, 7.1) when they take it; the Plug-In Manager lists the layouts each one takes");
             }
             ui.separator();
 
