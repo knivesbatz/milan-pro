@@ -8,6 +8,8 @@
 //! - **Scene detection** (VEGAS 23's Detect Scenes): on request only, FFmpeg's `scdet` filter over a small copy of the
 //!   picture; the scene changes are stored in `MediaItem::scenes` and the app does what the command asked with them
 //!   (split events, make subclips, add events) as one undo step.
+//! - **Tempo** (R57: VEGAS 23's Tempo Detection and Beat Detection): on request only, `tempo::detect_file`; the app
+//!   keeps the tempo and beats with the media (`MediaItem::tempo`) as one undo step.
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -229,14 +231,26 @@ pub struct ScenesDone {
     pub cancelled: bool,
 }
 
+/// R57: a finished Tempo / Beat Detection of media `id` (file `path`): the tempo and beats (file seconds), or why not.
+/// `markers`: Beat Detection, whose beats show as media markers.
+#[derive(Debug)]
+pub struct TempoDone {
+    pub id: String,
+    pub path: PathBuf,
+    pub markers: bool,
+    pub r: Result<(f64, Vec<f64>), String>,
+}
+
 enum Job {
     Loudness { id: String, name: String, path: PathBuf, streams: u32, span: Option<(f64, f64)> },
     Scenes { threshold: f32, follow: Follow, sources: Vec<SceneSource> },
+    Tempo { id: String, name: String, path: PathBuf, span: Option<(f64, f64)>, markers: bool },
 }
 
 enum Done {
     Loudness { id: String, path: PathBuf, r: Result<Vec<Loudness>, String> },
     Scenes(ScenesDone),
+    Tempo(TempoDone),
 }
 
 #[derive(Default)]
@@ -278,6 +292,9 @@ pub struct Analyzer {
     finished: usize,
     /// A Detect Scenes request is queued or running.
     scenes: usize,
+    /// R57: Tempo Detection requests queued or running, and those done that the app has not taken.
+    tempo: usize,
+    tempos: Vec<TempoDone>,
     /// Bumped whenever results reach the project (Project Media's search and columns re-evaluate).
     generation: u64,
 }
@@ -292,7 +309,19 @@ impl Analyzer {
     pub fn new() -> Self {
         let shared = Arc::new(Shared { queue: Mutex::default(), wake: Condvar::new(), cancel: AtomicBool::new(false), done: AtomicU32::new(0) });
         let (tx, rx) = mpsc::channel();
-        Self { shared, rx, tx, pending: HashSet::new(), skip: HashSet::new(), cache: HashMap::new(), finished: 0, scenes: 0, generation: 0 }
+        Self {
+            shared,
+            rx,
+            tx,
+            pending: HashSet::new(),
+            skip: HashSet::new(),
+            cache: HashMap::new(),
+            finished: 0,
+            scenes: 0,
+            tempo: 0,
+            tempos: Vec::new(),
+            generation: 0,
+        }
     }
 
     fn push(&mut self, ctx: &crate::Repaint, job: Job, front: bool) {
@@ -345,6 +374,10 @@ impl Analyzer {
                     self.scenes = self.scenes.saturating_sub(1);
                     scenes.push(s);
                 }
+                Done::Tempo(t) => {
+                    self.tempo = self.tempo.saturating_sub(1);
+                    self.tempos.push(t);
+                }
             }
         }
         if auto {
@@ -386,6 +419,23 @@ impl Analyzer {
         self.push(ctx, Job::Scenes { threshold, follow, sources }, true);
     }
 
+    /// R57: Tempo Detection (`markers` false) or Beat Detection of media `m`, ahead of any loudness measurement waiting.
+    /// None of a file without sound the analysis can read.
+    pub fn detect_tempo(&mut self, ctx: &crate::Repaint, m: &MediaItem, markers: bool) -> bool {
+        if !wants_loudness(m) {
+            return false;
+        }
+        self.tempo += 1;
+        let job = Job::Tempo { id: m.id.clone(), name: m.name.clone(), path: m.path.clone(), span: span_of(m), markers };
+        self.push(ctx, job, true);
+        true
+    }
+
+    /// R57: the Tempo and Beat Detections finished since the last call.
+    pub fn take_tempos(&mut self) -> Vec<TempoDone> {
+        std::mem::take(&mut self.tempos)
+    }
+
     /// Measure these items (id, file) again, even if they were cancelled or failed before, and not from the cache
     /// (Project Media › Measure Loudness).
     pub fn retry(&mut self, items: &[(String, PathBuf)]) {
@@ -410,6 +460,9 @@ impl Analyzer {
                     let results = sources.into_iter().map(|s| (s.id, s.path, Err("cancelled".to_string()))).collect();
                     let _ = self.tx.send(Done::Scenes(ScenesDone { threshold, follow, results, cancelled: true }));
                 }
+                Job::Tempo { id, path, markers, .. } => {
+                    let _ = self.tx.send(Done::Tempo(TempoDone { id, path, markers, r: Err("cancelled".into()) }));
+                }
             }
         }
         if q.running.is_some() {
@@ -423,6 +476,9 @@ impl Analyzer {
     pub fn status(&self) -> Option<String> {
         let q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         let running = q.running.clone()?;
+        if running.starts_with("Detecting tempo") {
+            return Some(running);
+        }
         if running.starts_with("Detecting") {
             return Some(format!("{running} {}%", self.shared.done.load(Relaxed) / 10));
         }
@@ -432,7 +488,7 @@ impl Analyzer {
 
     /// Something is queued or running.
     pub fn busy(&self) -> bool {
-        !self.pending.is_empty() || self.scenes > 0
+        !self.pending.is_empty() || self.scenes > 0 || self.tempo > 0
     }
 
     /// Being measured or waiting to be.
@@ -478,6 +534,7 @@ fn work(shared: &Shared, tx: &Sender<Done>, ctx: &crate::Repaint) {
                     q.running = Some(match &j {
                         Job::Loudness { name, .. } => name.clone(),
                         Job::Scenes { sources, .. } => format!("Detecting scenes: {}", sources.first().map_or("", |s| s.name.as_str())),
+                        Job::Tempo { name, .. } => format!("Detecting tempo: {name}"),
                     });
                     break j;
                 }
@@ -507,6 +564,10 @@ fn work(shared: &Shared, tx: &Sender<Done>, ctx: &crate::Repaint) {
                 }
                 let cancelled = shared.cancel.load(Relaxed);
                 Done::Scenes(ScenesDone { threshold, follow, results, cancelled })
+            }
+            Job::Tempo { id, path, span, markers, .. } => {
+                let r = crate::tempo::detect_file(&path, 0, span, &shared.cancel);
+                Done::Tempo(TempoDone { id, path, markers, r })
             }
         };
         if let Ok(mut q) = shared.queue.lock() {

@@ -274,6 +274,8 @@ impl FrameRequest {
         let (input, path) = crate::plan::source_input(m);
         let pre = if m.generator.is_some() { String::new() } else { crate::color::view_transform(m, cm) };
         let matrix = if pre.is_empty() { crate::plan::matrix(m) } else { None };
+        // R57: Rotate 90°, as the engine turns it (`plan::media_ref`).
+        let pre = format!("{pre}{}", crate::edit::turn_filter(m.turn));
         FrameRequest {
             id: 0,
             path,
@@ -792,6 +794,8 @@ fn key_path(m: &MediaItem) -> PathBuf {
         }
         // R6b: a nested timeline saved since is a new picture.
         None if m.nested => format!("{}|{:?}", m.path.display(), crate::nested::version(&m.path)).into(),
+        // R57: a turned file, or one Refresh read again, is another picture.
+        None if m.turn % 360 != 0 || m.reread > 0 => format!("{}|turn {}|read {}", m.path.display(), m.turn % 360, m.reread).into(),
         None => m.path.clone(),
     }
 }

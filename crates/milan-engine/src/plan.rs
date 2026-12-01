@@ -187,6 +187,8 @@ struct VEvent {
     blend: bool,
     /// R6a: a nested timeline's plan, or why it is offline.
     nested: Option<Result<Arc<VideoPlan>, Arc<str>>>,
+    /// R57: the media's Media FX, run before the Event FX.
+    media_fx: Vec<Fx>,
 }
 
 /// One frame, resolved: tracks bottom to top.
@@ -427,6 +429,11 @@ fn media_ref(m: &MediaItem, project: (u32, u32), s: &crate::project::ProjectSett
         }
         None => (m.id.as_str().into(), pre, matrix8, None),
     };
+    // R57: Rotate 90° turns the picture as it is decoded, after the view transform (no proxy: `proxy::is_video`; no
+    // planes: a turn is a filter, so the picture comes as RGBA); a file Refresh read again is another picture (its own
+    // decoders and frames).
+    let pre = format!("{pre}{}", crate::edit::turn_filter(m.turn));
+    let id: Arc<str> = if m.reread > 0 { format!("{id}~{}", m.reread).into() } else { id };
     let planes = (generator.is_none() && wide.is_none() && pre.is_empty() && !m.has_alpha && m.width == Some(w) && w % 2 == 0 && h % 2 == 0)
         .then(|| yuv_of(m.planes.as_deref()?, matrix?))
         .flatten();
@@ -510,6 +517,12 @@ fn event_source(m: &Arc<MediaRef>, item: &MediaItem, c: &Clip, mode: Resample, f
     (m, blend)
 }
 
+/// R57: the Media FX events of `item` run (looked up in `p`'s own pool: a nested timeline's item is rebuilt from its
+/// child): Video FX for a picture, Audio FX for sound-only media.
+fn media_fx(p: &Project, item: &MediaItem) -> Vec<Fx> {
+    p.media_pool.iter().find(|m| m.id == item.id).map_or(Vec::new(), |m| m.fx.clone())
+}
+
 pub fn compile(p: &Project) -> VideoPlan {
     compile_in(p, &nested::stack_of(p))
 }
@@ -553,7 +566,16 @@ pub fn compile_in(p: &Project, stack: &[PathBuf]) -> VideoPlan {
                     // it like footage if mixed-rate nesting asks for it.
                     let (m, blend) =
                         if nested.is_some() { (m.clone(), false) } else { event_source(m, item, c, c.resample.unwrap_or(s.resample), fps) };
-                    Some(VEvent { m, blend, generator: item.generator.clone(), looped: crate::edit::loop_len(c, item), c: c.clone(), nested })
+                    let media_fx = media_fx(p, item);
+                    Some(VEvent {
+                        m,
+                        blend,
+                        generator: item.generator.clone(),
+                        looped: crate::edit::loop_len(c, item),
+                        c: c.clone(),
+                        nested,
+                        media_fx,
+                    })
                 })
                 .collect();
             events.sort_by(|a, b| a.c.position.total_cmp(&b.c.position));
@@ -830,7 +852,9 @@ pub fn frame_plan_alone(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                     let gt = if generate::animated(&g) { st + dt } else { 0.0 };
                     (g, gt)
                 });
-                let fx = evals(&c.fx, la, e.m.h, p, c.duration);
+                // R57: the Media FX first (keyed in media time, over the media's length), then the Event FX.
+                let mut fx = evals(&e.media_fx, st + dt, e.m.h, p, e.m.duration.max(c.duration));
+                fx.extend(evals(&c.fx, la, e.m.h, p, c.duration));
                 let masks: Vec<MaskPlan> = c
                     .masks
                     .iter()
@@ -1484,9 +1508,11 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                         len: m.duration,
                         offset: m.file_time(0.0),
                     });
+                    // R57: sound-only media's Media FX run before the Audio Event FX.
+                    let mfx = if crate::edit::media_fx_audio(m) { media_fx(p, m) } else { Vec::new() };
                     Some(AEvent {
                         id: c.id.clone(),
-                        fx: c.fx.clone(),
+                        fx: mfx.into_iter().chain(c.fx.iter().cloned()).collect(),
                         passes: crate::edit::loop_passes(c, crate::edit::loop_len(c, m))
                             .into_iter()
                             .map(|(pos, dur, in_point)| src(pos, dur, in_point))
@@ -2233,6 +2259,43 @@ mod tests {
         let (ev, t) = e.src.generator.as_ref().unwrap();
         assert_eq!((ev.id, *t), ("milan.gen.solid", 0.0)); // static: always time 0, so it renders once
         assert!(frame_plan(&vp, 960).layers.is_empty());
+    }
+
+    /// R57: Media FX run before the Event FX on every event of the file (video), or before the Audio Event FX
+    /// (sound-only media); an A/V file's Video FX leave its sound alone. Rotate 90° turns the decode, and both change
+    /// the prerender section hash (which needs no new version: nothing changes for media without them).
+    #[test]
+    fn media_fx_and_rotation_reach_the_plans() {
+        let mut p = project();
+        p.timeline.video_tracks[1].visible = false;
+        let fx = |id: &str| plugins::new_fx(plugins::find(id).unwrap(), None);
+        p.timeline.video_tracks[0].clips[0].fx = vec![fx("milan.fx.sepia")];
+        p.media_pool[0].planes = Some("yuv420p tv".into());
+        let before = range_hash(&compile(&p), 300, 360);
+        p.media_pool[0].fx = vec![fx("milan.fx.invert")];
+        let e = event_at(&p, 11.0);
+        assert_eq!(e.fx.iter().map(|f| f.id).collect::<Vec<_>>(), ["milan.fx.invert", "milan.fx.sepia"]);
+        // GPU upload: Media FX run on the converted picture as Event FX do, so the planes stay; a turn is a decode
+        // filter, so a turned file comes as RGBA.
+        assert!(e.src.m.planes.is_some());
+        let with_fx = range_hash(&compile(&p), 300, 360);
+        assert_ne!(with_fx, before, "Media FX change the section");
+        assert!(crate::edit::rotate_media(&mut p, &["a".to_string()], true));
+        let e = event_at(&p, 11.0);
+        assert_eq!((e.src.m.w, e.src.m.h, e.src.m.pre.as_str()), (1080, 1920, "transpose=clock,"));
+        assert!(e.src.m.planes.is_none());
+        assert_ne!(range_hash(&compile(&p), 300, 360), with_fx, "a turn changes the section");
+        // Sound: a WAV's Audio FX run first; the video file's Video FX never reach its audio event.
+        let mut wav = media("w", MediaType::Audio);
+        (wav.sample_rate, wav.fx) = (Some(48_000), vec![fx("milan.afx.eq")]);
+        p.media_pool[0].sample_rate = Some(48_000);
+        let mut c = clip(&wav, 0.0, 4.0, 0.0);
+        c.fx = vec![fx("milan.afx.reverb")];
+        p.timeline.audio_tracks[0].clips = vec![c, clip(&p.media_pool[0].clone(), 5.0, 4.0, 0.0)];
+        p.media_pool.push(wav);
+        let ap = compile_audio(&p);
+        let chains: Vec<Vec<&str>> = ap.tracks[0].events.iter().map(|e| e.fx.iter().map(|f| f.plugin.as_str()).collect()).collect();
+        assert_eq!(chains, [vec!["milan.afx.eq", "milan.afx.reverb"], vec![]]);
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! or WASAPI exclusive mode (`wasapi.rs`). The engine's mixer runs on a "milan-mix" thread and queues blocks; the device
 //! callback (`Out::render`) resamples them to the device rate, adds the input monitor, applies the master and keeps the
 //! playback clock. It takes no lock and frees nothing: what it lets go of goes back to the UI thread (`Trash`).
+//! R57: beside the master, the callback plays the preview bus (`PreviewBus`): Project Media's, the Explorer's and the
+//! Trimmer's previews, decoded by FFmpeg on a "milan-preview" thread at the device rate, at the preview fader.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -58,6 +60,8 @@ pub struct Master {
     /// R8b: Dim Output (-20 dB) and Downmix Output (stereo to mono): playback monitoring only, never rendered.
     pub dim: AtomicBool,
     pub mono: AtomicBool,
+    /// R57: the master's Solo: it solos against the preview bus, which is silent while it is on.
+    pub solo: AtomicBool,
 }
 
 impl Master {
@@ -220,8 +224,8 @@ impl Ring {
         }
     }
 
-    /// Consumer: the oldest frames into `out` (this ring's width), silence past what is there.
-    fn pop(&self, out: &mut [f32]) {
+    /// Consumer: the oldest frames into `out` (this ring's width), silence past what is there; how many were there.
+    fn pop(&self, out: &mut [f32]) -> usize {
         let t = self.tail.load(Relaxed);
         let n = self.len().min(out.len() / self.ch);
         for (i, f) in out.chunks_exact_mut(self.ch).enumerate() {
@@ -235,6 +239,143 @@ impl Ring {
             }
         }
         self.tail.store(t.wrapping_add(n), Release);
+        n
+    }
+}
+
+// ---- R57: the preview bus ----
+
+/// R57: the preview bus (VEGAS's): what Project Media, the Explorer and the Trimmer preview plays here, beside the
+/// timeline and not through the master: at its own fader (View › Mixer Preview Fader shows it in the Mixing Console),
+/// with its Mute and Solo (which silences the master); the master's Solo silences it. The frames (stereo, at the device
+/// rate) come from a "milan-preview" thread; the output callback mixes them in.
+pub struct PreviewBus {
+    ring: Ring,
+    /// The fader, linear (f32 bits), and the peaks since the meter last read them.
+    gain: AtomicU32,
+    peak: [AtomicU32; 2],
+    pub mute: AtomicBool,
+    pub solo: AtomicBool,
+    /// A new preview or Stop: the callback drops what is queued (and clears it).
+    flush: AtomicBool,
+    /// Frames the callback has played of the current preview.
+    played: AtomicU64,
+    /// The current preview's number: a decoder of an earlier one stops.
+    serial: AtomicU64,
+    /// The decoder of the current preview is still reading.
+    decoding: AtomicBool,
+}
+
+impl Default for PreviewBus {
+    fn default() -> Self {
+        Self {
+            ring: Ring::default(),
+            gain: AtomicU32::new(1f32.to_bits()),
+            peak: Default::default(),
+            mute: AtomicBool::new(false),
+            solo: AtomicBool::new(false),
+            flush: AtomicBool::new(false),
+            played: AtomicU64::new(0),
+            serial: AtomicU64::new(0),
+            decoding: AtomicBool::new(false),
+        }
+    }
+}
+
+impl std::fmt::Debug for PreviewBus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PreviewBus(gain {}, {:?})", self.gain(), self.ring)
+    }
+}
+
+impl PreviewBus {
+    /// The preview fader (linear).
+    pub fn set_gain(&self, g: f32) {
+        self.gain.store(g.max(0.0).to_bits(), Relaxed);
+    }
+
+    pub fn gain(&self) -> f32 {
+        f32::from_bits(self.gain.load(Relaxed))
+    }
+
+    /// Highest |sample| per channel the bus played since the last call (after its fader).
+    pub fn take_peaks(&self) -> [f32; 2] {
+        [0, 1].map(|c| f32::from_bits(self.peak[c].swap(0, Relaxed)))
+    }
+}
+
+/// R57: what a preview plays: audio stream `stream` of `path` from `from` (file seconds) to `end` (or the file's end),
+/// then over and over from `lp.0` to `lp.1` when it loops (the Trimmer's Loop Playback).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewReq {
+    pub path: PathBuf,
+    pub stream: u32,
+    pub from: f64,
+    pub end: Option<f64>,
+    pub lp: Option<(f64, f64)>,
+}
+
+impl PreviewReq {
+    /// The file time heard `t` seconds into the preview.
+    pub fn time_at(&self, t: f64) -> f64 {
+        let first = self.end.map_or(f64::INFINITY, |e| (e - self.from).max(0.0));
+        match self.lp.filter(|(a, b)| b - a > 0.01) {
+            Some((a, b)) if t >= first => a + (t - first) % (b - a),
+            _ => self.from + t,
+        }
+    }
+}
+
+/// The "milan-preview" thread: `req` decoded at `rate` into the bus while the preview is `serial`.
+fn decode_preview(bus: &PreviewBus, serial: u64, req: &PreviewReq, rate: u32) {
+    let alive = || bus.serial.load(Relaxed) == serial;
+    // The callback drops what an earlier preview queued first (a stalled device: after 300 ms anyway).
+    let t0 = Instant::now();
+    while bus.flush.load(Relaxed) && alive() && t0.elapsed() < Duration::from_millis(300) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut seg = (req.from, req.end);
+    let mut bytes = vec![0u8; 8 * 1024];
+    let mut frames: Vec<f32> = Vec::with_capacity(2 * 1024);
+    while alive() {
+        let mut cmd = ffmpeg();
+        if seg.0 > 0.0 {
+            cmd.args(["-ss", &format!("{:.6}", seg.0)]);
+        }
+        if let Some(e) = seg.1 {
+            cmd.args(["-t", &format!("{:.6}", (e - seg.0).max(0.0))]);
+        }
+        cmd.arg("-i").arg(&req.path).args(["-vn", "-map", &format!("0:a:{}", req.stream), "-ac", "2", "-ar", &rate.to_string(), "-f", "f32le", "-"]);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+        let Ok(mut child) = crate::proc::spawn(&mut cmd) else { break };
+        let mut out = child.stdout.take().expect("piped stdout");
+        let mut have = 0usize;
+        while alive() {
+            let n = match out.read(&mut bytes[have..]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            have += n;
+            let whole = have - have % 8;
+            frames.clear();
+            frames.extend(bytes[..whole].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+            bytes.copy_within(whole..have, 0);
+            have -= whole;
+            // Wait for room: the ring holds about a third of a second.
+            while alive() && RING - bus.ring.len() < frames.len() / 2 {
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            bus.ring.push(&frames);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        match req.lp.filter(|(a, b)| b - a > 0.01) {
+            Some((a, b)) => seg = (a, Some(b)),
+            None => break,
+        }
+    }
+    if alive() {
+        bus.decoding.store(false, Relaxed);
     }
 }
 
@@ -531,6 +672,12 @@ struct Out {
     loud: Arc<Ring>,
     ltap: Vec<f32>,
     mon: Box<MonState>,
+    /// R57: the preview bus, its fader as applied (gliding as the master's does) and how far the master is let through
+    /// (1, or 0 while the preview bus is soloed), and its frames for a piece.
+    preview: Arc<PreviewBus>,
+    pgain: f32,
+    pass: f32,
+    pbuf: Vec<f32>,
     /// The device rate, and RATE / rate: mixer frames per device frame.
     rate: u32,
     step: f64,
@@ -561,8 +708,10 @@ impl Out {
         ring: Arc<Ring>,
         loud: Arc<Ring>,
         mon: Box<MonState>,
+        preview: Arc<PreviewBus>,
     ) -> Self {
         let gain = [master.gain(0), master.gain(1)];
+        let pgain = preview.gain();
         let mut o = Self {
             feed: None,
             feeds,
@@ -574,6 +723,10 @@ impl Out {
             loud,
             ltap: vec![0.0; 2 * CHUNK],
             mon,
+            preview,
+            pgain,
+            pass: 1.0,
+            pbuf: vec![0.0; 2 * CHUNK],
             rate: RATE,
             step: 1.0,
             frac: 0.0,
@@ -628,6 +781,12 @@ impl Out {
         }
         let ch = ch.max(1);
         let n = out.len() / ch;
+        // R57: a new preview (or Stop) drops what the last one queued.
+        if self.preview.flush.swap(false, Relaxed) {
+            self.preview.ring.keep(0);
+            self.preview.played.store(0, Relaxed);
+        }
+        let pv_on = self.preview.ring.rate.load(Relaxed) == self.rate;
         // The input monitor runs when its input runs at the device rate; the ring keeps at most a buffer of slack.
         let want = !self.mon.plan.paths.is_empty();
         let in_rate = self.ring.rate.load(Relaxed);
@@ -650,9 +809,26 @@ impl Out {
             } else {
                 self.mbuf[..2 * m].fill(0.0);
             }
+            // R57: the preview bus's frames for this piece (silence past what is queued), at its fader.
+            let heard = if pv_on { self.preview.ring.pop(&mut self.pbuf[..2 * m]) } else { 0 };
+            if !pv_on {
+                self.pbuf[..2 * m].fill(0.0);
+            }
+            self.preview.played.fetch_add(heard as u64, Relaxed);
+            let pb = &self.preview;
+            let to = if pb.mute.load(Relaxed) || self.master.solo.load(Relaxed) { 0.0 } else { pb.gain() };
+            let pass_to = if pb.solo.load(Relaxed) { 0.0 } else { 1.0 };
             for k in 0..m {
                 let v = self.resampled(&mut under);
-                let (y, l) = self.master_frame([v[0] + self.mbuf[2 * k], v[1] + self.mbuf[2 * k + 1]], fader);
+                let (mut y, l) = self.master_frame([v[0] + self.mbuf[2 * k], v[1] + self.mbuf[2 * k + 1]], fader);
+                let glide = |g: &mut f32, to: f32| *g = if (to - *g).abs() < 1e-6 { to } else { *g + (to - *g) / 96.0 };
+                glide(&mut self.pgain, to);
+                glide(&mut self.pass, pass_to);
+                for (c, yc) in y.iter_mut().enumerate() {
+                    let pv = self.pbuf[2 * k + c] * self.pgain;
+                    self.preview.peak[c].fetch_max(pv.abs().to_bits(), Relaxed);
+                    *yc = *yc * self.pass + pv;
+                }
                 // A NaN or infinity from a plug-in must not read as the reset frame or poison the meter.
                 (self.ltap[2 * k], self.ltap[2 * k + 1]) = (if l[0].is_finite() { l[0] } else { 0.0 }, if l[1].is_finite() { l[1] } else { 0.0 });
                 let o = &mut out[(done + k) * ch..(done + k + 1) * ch];
@@ -914,11 +1090,15 @@ pub struct Player {
     pub mon_meters: Arc<Meters>,
     /// R16c: the master output the Loudness Meters measure (`Out::loud`).
     pub loud: Arc<Ring>,
+    /// R57: the preview bus, and what it previews now (at the device rate it was started at).
+    pub preview: Arc<PreviewBus>,
+    preview_req: Option<(PreviewReq, u32)>,
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
         self.stop();
+        self.stop_preview();
     }
 }
 
@@ -949,6 +1129,8 @@ impl Player {
             mon_meters: Arc::default(),
             // R10a: wide enough for a 7.1 master; stereo sessions push padded frames.
             loud: Arc::new(Ring::new(crate::surround::MAX)),
+            preview: Arc::default(),
+            preview_req: None,
         };
         p.open();
         p
@@ -967,7 +1149,7 @@ impl Player {
         let (bin, bin_rx) = mpsc::sync_channel(256);
         let shared = Arc::new(Shared::default());
         let mon = Box::new(MonState::new(Arc::new(self.mon.clone())));
-        let out = Out::new(feeds, mons, bin, self.master.clone(), shared.clone(), self.ring.clone(), self.loud.clone(), mon);
+        let out = Out::new(feeds, mons, bin, self.master.clone(), shared.clone(), self.ring.clone(), self.loud.clone(), mon, self.preview.clone());
         let cfg = self.config.clone();
         std::thread::Builder::new()
             .name("milan-audio-device".into())
@@ -1196,6 +1378,45 @@ impl Player {
             }
         }
         self.mon = plan;
+    }
+
+    /// R57: preview `req` on the preview bus (an earlier preview stops). False without an open device (the screenshot
+    /// harness, tests): nothing is heard, and the caller keeps its own clock.
+    pub fn preview(&mut self, req: PreviewReq) -> bool {
+        self.stop_preview();
+        self.poll_device();
+        let Some(Ok(d)) = &self.device else { return false };
+        let (rate, bus) = (d.rate, self.preview.clone());
+        let serial = bus.serial.load(Relaxed);
+        bus.ring.rate.store(rate, Relaxed);
+        bus.decoding.store(true, Relaxed);
+        self.preview_req = Some((req.clone(), rate));
+        let spawned = std::thread::Builder::new().name("milan-preview".into()).spawn(move || decode_preview(&bus, serial, &req, rate));
+        if spawned.is_err() {
+            self.stop_preview();
+        }
+        self.preview_req.is_some()
+    }
+
+    /// R57: the preview stops (Stop Preview, or another starts).
+    pub fn stop_preview(&mut self) {
+        let bus = &self.preview;
+        bus.serial.fetch_add(1, Relaxed);
+        bus.decoding.store(false, Relaxed);
+        bus.flush.store(true, Relaxed);
+        bus.played.store(0, Relaxed);
+        self.preview_req = None;
+    }
+
+    /// R57: a preview is playing: its decoder reads, or the device has not played all it read.
+    pub fn previewing(&self) -> bool {
+        self.preview_req.is_some() && (self.preview.decoding.load(Relaxed) || self.preview.ring.len() > 0)
+    }
+
+    /// R57: the file time the preview has played to (None without one).
+    pub fn preview_position(&self) -> Option<f64> {
+        let (req, rate) = self.preview_req.as_ref()?;
+        Some(req.time_at(self.preview.played.load(Relaxed) as f64 / *rate as f64))
     }
 
     pub fn stop(&mut self) {
@@ -1530,6 +1751,7 @@ mod tests {
         mons: SyncSender<MonMsg>,
         master: Arc<Master>,
         loud: Arc<Ring>,
+        preview: Arc<PreviewBus>,
         _bin: Receiver<Trash>,
     }
 
@@ -1538,9 +1760,11 @@ mod tests {
         let (mons, mrx) = mpsc::sync_channel(8);
         let (bin, bin_rx) = mpsc::sync_channel(1024);
         let (master, loud) = (Arc::new(Master::new()), Arc::new(Ring::default()));
-        let mut out = Out::new(frx, mrx, bin, master.clone(), Arc::default(), Arc::default(), loud.clone(), Box::new(MonState::new(Arc::default())));
+        let preview = Arc::new(PreviewBus::default());
+        let mon = Box::new(MonState::new(Arc::default()));
+        let mut out = Out::new(frx, mrx, bin, master.clone(), Arc::default(), Arc::default(), loud.clone(), mon, preview.clone());
         out.set_rate(rate);
-        Rig { out, feeds, mons, master, loud, _bin: bin_rx }
+        Rig { out, feeds, mons, master, loud, preview, _bin: bin_rx }
     }
 
     /// R16c: the loudness tap is the mix after the master fader and before Dim and Downmix, only while a session plays,
@@ -1623,6 +1847,52 @@ mod tests {
         let mut b = vec![0.0; 2 * n];
         r.out.render_at(&mut b, 2, Duration::ZERO, 0);
         b
+    }
+
+    /// R57: the preview bus plays beside the master at its fader; the master's Solo silences it, its own Solo silences
+    /// the master; a new preview drops what the last one queued; the callback counts what it played.
+    #[test]
+    fn preview_bus_plays_beside_the_master() {
+        let mut r = rig(RATE);
+        let last = |b: &[f32]| [b[b.len() - 2], b[b.len() - 1]];
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
+        r.preview.ring.rate.store(RATE, Relaxed);
+        r.preview.set_gain(0.5);
+        r.preview.ring.push(&[0.5, -0.5].repeat(2000));
+        let got = pull(&mut r, 2000);
+        assert!(near(last(&got), [0.25, -0.25]), "{:?}", last(&got));
+        assert_eq!(r.preview.played.load(Relaxed), 2000);
+        // The meter: after the fader (once it has glided there).
+        r.preview.take_peaks();
+        r.preview.ring.push(&[0.5, -0.5].repeat(100));
+        pull(&mut r, 100);
+        let pk = r.preview.take_peaks();
+        assert!((pk[0] - 0.25).abs() < 1e-4 && (pk[1] - 0.25).abs() < 1e-4, "{pk:?}");
+        // The master's Solo: the preview is silent.
+        r.master.solo.store(true, Relaxed);
+        r.preview.ring.push(&[0.5, -0.5].repeat(2000));
+        assert!(near(last(&pull(&mut r, 2000)), [0.0, 0.0]));
+        r.master.solo.store(false, Relaxed);
+        // The preview's Solo: the timeline (a session) is silent and the preview heard.
+        let (tx, ..) = session(&r, 1);
+        tx.send((0, 1.0, [0.8, 0.2].repeat(4000))).unwrap();
+        r.preview.solo.store(true, Relaxed);
+        r.preview.ring.push(&[0.5, -0.5].repeat(2000));
+        assert!(near(last(&pull(&mut r, 2000)), [0.25, -0.25]));
+        r.preview.solo.store(false, Relaxed);
+        assert!(near(last(&pull(&mut r, 1500)), [0.8, 0.2]), "the ring ran dry: the master alone");
+        // A new preview: what was queued is dropped.
+        r.preview.ring.push(&[0.5, -0.5].repeat(500));
+        r.preview.flush.store(true, Relaxed);
+        assert!(near(last(&pull(&mut r, 400)), [0.8, 0.2]) && r.preview.played.load(Relaxed) == 0);
+        // Another device rate than the frames': not played.
+        r.preview.ring.rate.store(44_100, Relaxed);
+        r.preview.ring.push(&[0.5, -0.5].repeat(100));
+        assert!(near(last(&pull(&mut r, 100)), [0.8, 0.2]));
+        // Where a looping preview is: past the end it goes round the loop.
+        let req = PreviewReq { path: "a.wav".into(), stream: 0, from: 1.0, end: Some(3.0), lp: Some((0.5, 3.0)) };
+        assert_eq!((req.time_at(1.5), req.time_at(2.5), req.time_at(4.0)), (2.5, 1.0, 2.5));
+        assert_eq!(PreviewReq { lp: None, end: None, ..req }.time_at(9.0), 10.0);
     }
 
     #[test]

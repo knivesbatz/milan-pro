@@ -6,6 +6,9 @@ use crate::project::*;
 // R58: the event long tail (Shuffle and Split Trim edits, sync links, Synchronize, fade levels, Slip All Takes...).
 mod long_tail;
 pub use long_tail::*;
+// R57: the media long tail (Media FX, Rotate 90°, Add at Project Frame Rate, Broadcast Wave placement...).
+mod media_ops;
+pub use media_ops::*;
 
 /// Source length a clip may not exceed; None = unlimited (images, generated, unknown or unprobed media). A looping
 /// event's is infinite: it may run on past its media's end (which repeats), while its in point stays at or after 0.
@@ -4060,6 +4063,8 @@ pub enum FxTarget {
     Compositor(String),
     /// R8a: an audio bus's or assignable FX chain's FX.
     Bus(String),
+    /// R57: a media file's Media FX (`MediaItem::fx`): Video FX on media with a picture, Audio FX on sound-only media.
+    MediaFx(String),
 }
 
 /// The FX chain `target` names; None when it is gone, locked, or not a chain (Media, Transition).
@@ -4080,6 +4085,7 @@ pub fn fx_chain_mut<'a>(p: &'a mut Project, target: &FxTarget) -> Option<&'a mut
         FxTarget::VideoOutput => Some(&mut p.timeline.master.video_fx),
         FxTarget::AudioMaster => Some(&mut p.timeline.master.audio_fx),
         FxTarget::Bus(id) => p.timeline.audio.bus_mut(id).map(|b| &mut b.fx),
+        FxTarget::MediaFx(id) => p.media_pool.iter_mut().find(|m| m.id == *id).filter(|m| media_fx_ok(m)).map(|m| &mut m.fx),
         FxTarget::Media(_) | FxTarget::Transition(_) | FxTarget::Compositor(_) => None,
     }
 }
@@ -4090,6 +4096,7 @@ pub fn fx_is_audio(p: &Project, target: &FxTarget) -> bool {
         FxTarget::Event(id) => p.find_clip(id).is_some_and(|r| !r.is_video),
         FxTarget::Track(id) => p.find_track(id).is_some_and(|(v, _)| !v),
         FxTarget::AudioMaster | FxTarget::Bus(_) => true,
+        FxTarget::MediaFx(id) => p.media_pool.iter().find(|m| m.id == *id).is_some_and(media_fx_audio),
         _ => false,
     }
 }
@@ -4109,6 +4116,7 @@ pub fn fx_list(p: &Project, target: &FxTarget) -> Option<(Vec<Fx>, bool)> {
         FxTarget::VideoOutput => Some((p.timeline.master.video_fx.clone(), true)),
         FxTarget::AudioMaster => Some((p.timeline.master.audio_fx.clone(), true)),
         FxTarget::Bus(id) => p.timeline.audio.bus(id).map(|b| (b.fx.clone(), true)),
+        FxTarget::MediaFx(id) => p.media_pool.iter().find(|m| m.id == *id).filter(|m| media_fx_ok(m)).map(|m| (m.fx.clone(), true)),
         FxTarget::Media(id) => p.media_pool.iter().find(|m| m.id == *id)?.generator.clone().map(|g| (vec![g], true)),
         FxTarget::Compositor(id) => p.find_track(id).and_then(|(_, i)| {
             let t = p.timeline.video_tracks.get(i)?;

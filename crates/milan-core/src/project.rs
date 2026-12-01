@@ -1405,6 +1405,21 @@ pub struct MediaItem {
     /// other picture, or one imported before (it then decodes to RGBA, as before).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planes: Option<String>,
+    /// R57: Media FX (Project Media › Media FX...): a chain on the file that every event of it runs before its own
+    /// Event FX (VEGAS's order). Video FX on media with a picture, Audio FX on sound-only media.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fx: Vec<Fx>,
+    /// R57: Media Properties › Rotation as Rotate 90° Clockwise / Counterclockwise set it: degrees clockwise (0, 90,
+    /// 180, 270) on top of the file's own `rotation`; `width` and `height` are already swapped at 90 and 270.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub turn: u32,
+    /// R57: Tempo Detection's result (VEGAS 23): the tempo and the beats found (seconds from the file's start).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<Tempo>,
+    /// R57: Project Media › Refresh read the file again this many times this session: its pictures are decoded anew
+    /// (another decoder and frame id, other thumbnails), never taken from what was decoded of it before.
+    #[serde(skip)]
+    pub reread: u32,
     /// R45b: the file was not found when the project was opened (or at the last Missing Media check): offline until
     /// relinked. Found again on every open, never stored.
     #[serde(skip)]
@@ -1438,13 +1453,27 @@ pub struct Scenes {
     pub cuts: Vec<f64>,
 }
 
+/// R57: Tempo Detection's result: the tempo (beats per minute) and the beats found, in seconds from the file's start
+/// (a subclip's are its parent file's). `markers`: Beat Detection shows the beats as media markers on the events.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Tempo {
+    pub bpm: f64,
+    #[serde(default)]
+    pub beats: Vec<f64>,
+    #[serde(default)]
+    pub markers: bool,
+}
+
 impl MediaItem {
-    /// The media markers View › Event Media Markers and the Trimmer show: the file's own (chapters) and, after Detect
-    /// Scenes, "Scene n" at each scene change, in time order.
+    /// The media markers View › Event Media Markers and the Trimmer show: the file's own (chapters), after Detect
+    /// Scenes "Scene n" at each scene change and (R57) after Beat Detection "Beat n" at each beat, in time order.
     pub fn media_markers(&self) -> Vec<(f64, String)> {
         let mut v = self.markers.clone();
         if let Some(s) = &self.scenes {
             v.extend(s.cuts.iter().enumerate().map(|(k, &t)| (t, format!("Scene {}", k + 2))));
+        }
+        if let Some(t) = self.tempo.as_ref().filter(|t| t.markers) {
+            v.extend(t.beats.iter().enumerate().map(|(k, &b)| (b, format!("Beat {}", k + 1))));
         }
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
         v
@@ -2860,6 +2889,8 @@ mod tests {
         assert!(m.sequence.is_none() && m.transfer.is_none() && m.primaries.is_none() && m.bit_depth.is_none() && m.mastering.is_none());
         assert!(m.camera.is_none() && m.reel.is_none() && m.spanned.is_empty() && m.unsupported.is_none() && m.hdr().is_none());
         assert_eq!(m.color_space_name(), "Untagged (treated as Rec.709)");
+        // R57: nor Media FX, a turn or a tempo.
+        assert!(m.fx.is_empty() && m.turn == 0 && m.tempo.is_none());
         let r: Ruler = serde_json::from_str(r#"{"format":"Bars","tempo":90}"#).unwrap(); // a format from a newer build
         assert_eq!((r.format, r.tempo, r.beats_per_measure), (RulerFormat::TimeFrames, 90.0, 4));
         let tl = &back.timeline;
@@ -3133,6 +3164,10 @@ mod tests {
             reel: Some("A001".into()),
             spanned: vec![PathBuf::from(r"C:\card\00000.MTS"), PathBuf::from(r"C:\card\00001.MTS")],
             unsupported: Some("unsupported codec foo".into()),
+            // R57: Media FX, a quarter turn and Tempo Detection's result.
+            fx: vec![fx("milan.fx.invert")],
+            turn: 90,
+            tempo: Some(Tempo { bpm: 128.5, beats: vec![0.25, 0.72], markers: true }),
             ..Default::default()
         });
         p.settings.color_management = ColorManagement::SdrClip;
@@ -3178,6 +3213,8 @@ mod tests {
             (&p.timeline.commands, &p.timeline.cd_tracks, &p.timeline.cd_indexes, &p.media_pool[0].markers)
         );
         assert!(back.timeline.video_tracks[0].adjustment && back.timeline.video_tracks[0].clips[0].adjustment);
+        let (bm, pm) = (&back.media_pool[0], &p.media_pool[0]);
+        assert!(bm.fx == pm.fx && bm.turn == 90 && bm.tempo == pm.tempo);
         // A resample mode or channel map from a newer build loads as the default.
         let c: Clip = serde_json::from_str(
             &serde_json::to_string(&p.timeline.video_tracks[0].clips[0])

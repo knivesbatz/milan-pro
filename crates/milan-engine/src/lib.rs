@@ -12,6 +12,7 @@ pub mod aplug;
 pub mod audio;
 #[cfg(test)]
 mod bitexact;
+pub mod bwf;
 pub mod cache;
 pub mod caches;
 pub mod camera;
@@ -51,6 +52,7 @@ pub mod scopes;
 pub mod subtitles;
 pub mod surround;
 pub mod sync;
+pub mod tempo;
 pub mod thumbs;
 pub mod transition;
 pub mod vdecode;

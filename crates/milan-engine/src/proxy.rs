@@ -110,9 +110,10 @@ fn same_length(d: f64, src: f64, m: &MediaItem) -> bool {
 
 /// Media Create Video Proxy applies to: file-based video without alpha (the H.264 proxy has none, so an overlay
 /// would turn opaque at Draft and Preview). R38: an image sequence is read from its files; R37: an item of a codec this
-/// FFmpeg build cannot decode has nothing to proxy.
+/// FFmpeg build cannot decode has nothing to proxy. R57: a file turned by Rotate 90° is decoded and turned (a proxy is
+/// of the file as it is), so it has none.
 pub fn is_video(m: &MediaItem) -> bool {
-    m.media_type == MediaType::Video && m.generator.is_none() && !m.has_alpha && m.sequence.is_none() && m.unsupported.is_none()
+    m.media_type == MediaType::Video && m.generator.is_none() && !m.has_alpha && m.sequence.is_none() && m.unsupported.is_none() && m.turn % 360 == 0
 }
 
 /// Preferences › Video "proxy 4K, HEVC and AV1 automatically on import".
