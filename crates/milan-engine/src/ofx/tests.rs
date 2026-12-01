@@ -164,6 +164,10 @@ const HANG: &str = "ofx:com.meridiannle.test.hang@1";
 const DISSOLVE: &str = "ofx:com.meridiannle.test.dissolve@1";
 const SOLID: &str = "ofx:com.meridiannle.test.solid@1";
 const PARAMS: &str = "ofx:com.meridiannle.test.params@1";
+const PREVIOUS: &str = "ofx:com.meridiannle.test.previous@1";
+const AVERAGE: &str = "ofx:com.meridiannle.test.average@1";
+const GAIN_AHEAD: &str = "ofx:com.meridiannle.test.gain_ahead@1";
+const CROSSHAIR: &str = "ofx:com.meridiannle.test.crosshair@1";
 
 fn picture() -> Rgba8Image {
     let (w, h) = (64usize, 36usize);
@@ -182,6 +186,7 @@ fn eval_at(id: &str, fx: Option<Fx>, t: f64, full_h: f64) -> FxEval {
     let fx = fx.unwrap_or_else(|| plugins::new_fx(plugins::find(id).expect("registered"), None));
     let mut e = plugins::eval(&fx, t).expect("evaluates");
     add_frame_vals(&mut e, &fx.id, restored(&fx), t, full_h, 30.0, 1.0);
+    add_curves(&mut e, &fx);
     e
 }
 
@@ -198,7 +203,11 @@ fn describe_through_the_host() {
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     let ids: Vec<String> = b.plugins.iter().map(id_of).collect();
-    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS]);
+    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS, PREVIOUS, AVERAGE, GAIN_AHEAD, CROSSHAIR]);
+    // R33 temporal and 10.24: what the describe actions said of temporal access and overlays.
+    assert!(b.plugins[7].temporal && b.plugins[8].temporal && !b.plugins[0].temporal);
+    assert!(is_temporal(PREVIOUS) && !is_temporal(GAIN));
+    assert_eq!((b.plugins[10].overlay, overlay_kind(CROSSHAIR), overlay_kind(INVERT)), (2, 2, 0));
     assert_eq!(b.plugins[4].context, "OfxImageEffectContextTransition");
     assert_eq!(
         (b.plugins[5].context.as_str(), b.plugins[5].depths.as_slice()),
@@ -222,7 +231,7 @@ fn describe_through_the_host() {
     let info = plugins::find(GAIN).unwrap();
     assert!(plugins::catalog(PluginKind::VideoFx).any(|i| i.id == GAIN), "offered in the Video FX chooser");
     assert_eq!((info.name, info.group, info.params[0].key), ("Test Gain", "Milan Test", "gain"));
-    assert!(entries().iter().filter(|e| e.status == Status::Ok).count() >= 7);
+    assert!(entries().iter().filter(|e| e.status == Status::Ok).count() >= 11);
     assert_eq!(entries().iter().find(|e| e.id == DISSOLVE).unwrap().kind, "OFX Transition");
     close_hosts();
 }
@@ -255,7 +264,7 @@ fn invert_matches_the_builtin_invert() {
         restored: true,
         ..Default::default()
     };
-    render(&p, r, &mut byte, None, true).unwrap();
+    render(&p, r, &mut byte, None, true, &eval_at(INVERT, None, 0.0, 36.0)).unwrap();
     assert!(max_diff(&byte, &builtin) <= 1, "8-bit: {}", max_diff(&byte, &builtin));
     close_hosts();
 }
@@ -276,6 +285,232 @@ fn gain_is_keyframed_at_t() {
         assert_eq!(img.pixels[0].to_array(), [want, want, want, 255], "t = {t}");
     }
     assert!(failure(GAIN).is_none());
+    close_hosts();
+}
+
+// ---- R33 temporal access
+
+/// A 64x36, 30 fps, 2 s clip whose every frame differs (ffmpeg's testsrc2, lossless), in `dir`.
+fn moving_media(dir: &std::path::Path) -> crate::project::MediaItem {
+    let src = dir.join("moving.mp4");
+    let ok = crate::proc::ffmpeg()
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x36:r=30:d=2", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])
+        .arg(&src)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "ffmpeg makes the test clip");
+    crate::media::probe_media(&src).unwrap()
+}
+
+/// A 64x36 project with `m` as one 2 s event at 0, and `fx` on the event, the track or the Video Output (0, 1, 2).
+fn temporal_project(m: &crate::project::MediaItem, fx: &[(usize, &str)]) -> crate::project::Project {
+    use crate::project::{Clip, Project};
+    let mut p = Project::new("temporal");
+    (p.settings.width, p.settings.height, p.settings.frame_rate) = (64, 36, 30.0);
+    let mut c = Clip::from_media(m, 0.0);
+    (c.duration, c.out_point) = (2.0, c.in_point + 2.0);
+    for &(level, id) in fx.iter().filter(|f| f.0 == 0) {
+        let _ = level;
+        c.fx.push(plugins::new_fx(plugins::find(id).unwrap(), None));
+    }
+    p.timeline.video_tracks[0].clips.push(c);
+    for &(_, id) in fx.iter().filter(|f| f.0 == 1) {
+        p.timeline.video_tracks[0].fx.push(plugins::new_fx(plugins::find(id).unwrap(), None));
+    }
+    for &(_, id) in fx.iter().filter(|f| f.0 == 2) {
+        p.timeline.master.video_fx.push(plugins::new_fx(plugins::find(id).unwrap(), None));
+    }
+    p.media_pool = vec![m.clone()];
+    p
+}
+
+/// Frames `ns` of `p` as Milan composes them for a render (a worker of their own: nothing cached from before).
+fn frames(p: &crate::project::Project, ns: &[i64]) -> Vec<Rgba8Image> {
+    let mut wk = crate::worker::Worker::for_render();
+    wk.set_plan(Arc::new(crate::plan::compile(p)));
+    ns.iter()
+        .map(|&n| {
+            let (pic, err) = wk.frame(n, 64, 36, p.settings.render_quality, None);
+            assert!(err.is_none(), "{err:?}");
+            (*pic.image()).clone()
+        })
+        .collect()
+}
+
+/// R33 temporal acceptance: an OFX plug-in that reads its Source at other times gets Milan's own frames there, on an
+/// event, a track and the Video Output: "Test Previous" shows frame n - 1 exactly, holding the first frame at the
+/// start; "Test Average" is the mean of frames n - 2 ..= n + 2 (within 1 in 255), the frames its frames needed action
+/// asked for fetched first and once; going frame by frame, the inputs are composed once each, not five times.
+#[test]
+#[ignore]
+fn temporal_plugins_get_milans_own_frames() {
+    registered();
+    let dir = scan::tests::temp("temporal");
+    let m = moving_media(&dir);
+    let plain = frames(&temporal_project(&m, &[]), &(0..16).collect::<Vec<_>>());
+    assert!(plain[4].pixels != plain[5].pixels, "the clip moves");
+    for level in [0, 1, 2] {
+        let got = frames(&temporal_project(&m, &[(level, PREVIOUS)]), &[0, 1, 5, 12]);
+        assert!(failure(PREVIOUS).is_none(), "{:?}", failure(PREVIOUS));
+        assert!(got[0].pixels == plain[0].pixels, "level {level}: frame 0 holds the first frame");
+        for (g, n) in got[1..].iter().zip([1, 5, 12]) {
+            assert_eq!(max_diff(g, &plain[n - 1]), 0, "level {level}: frame {n} shows frame {}", n - 1);
+        }
+    }
+    let p = temporal_project(&m, &[(0, AVERAGE)]);
+    let inst = p.timeline.video_tracks[0].clips[0].fx[0].id.clone();
+    let before = crate::composite::INPUTS_MADE.load(Ordering::Relaxed);
+    let got = frames(&p, &[10, 11, 12]);
+    let made = crate::composite::INPUTS_MADE.load(Ordering::Relaxed) - before;
+    assert!(failure(AVERAGE).is_none(), "{:?}", failure(AVERAGE));
+    for (g, n) in got.iter().zip(10usize..) {
+        let mut want = plain[n].clone();
+        for (i, px) in want.pixels.iter_mut().enumerate() {
+            let sum = |c: usize| (n - 2..=n + 2).map(|k| plain[k].pixels[i].to_array()[c] as u32).sum::<u32>();
+            *px = Rgba8::from_rgba_premultiplied(
+                ((sum(0) + 2) / 5) as u8,
+                ((sum(1) + 2) / 5) as u8,
+                ((sum(2) + 2) / 5) as u8,
+                ((sum(3) + 2) / 5) as u8,
+            );
+        }
+        assert!(max_diff(g, &want) <= 1, "frame {n}: the mean of its neighbours (off by {})", max_diff(g, &want));
+    }
+    // Frame 12 asked for 10, 11, 13, 14: its frames needed, in order, each once.
+    assert_eq!(fetched(&inst), [10.0, 11.0, 13.0, 14.0]);
+    // 4 inputs for frame 10, then 2 new ones for each next frame (12 without the cache).
+    assert!(made <= 8, "{made} inputs composed for three frames");
+    close_hosts();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// R33 temporal acceptance, needs ffmpeg: a render of temporal plug-ins (Average on the event, Previous on the track and
+/// on the Video Output) is exactly the preview's frames, seeking and frame by frame.
+#[test]
+#[ignore]
+fn temporal_render_matches_preview() {
+    registered();
+    let dir = scan::tests::temp("temporal-render");
+    let m = moving_media(&dir);
+    let p = temporal_project(&m, &[(0, AVERAGE), (1, PREVIOUS), (2, PREVIOUS)]);
+    let t = crate::render::BUILTIN.iter().find(|t| t.name == "FFV1 MKV archive").unwrap();
+    let out = dir.join("out.mkv");
+    let job = crate::render::start(&p, t, out.clone(), (0.0, 1.0), Default::default(), crate::Repaint::default());
+    while job.status() == crate::render::Status::Running {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(job.status(), crate::render::Status::Done);
+    // The preview seeks: frames out of order, each from a worker that has composed others before.
+    let order = [20i64, 3, 0, 29, 12];
+    let seen = frames(&p, &order);
+    for (k, want) in order.iter().zip(&seen) {
+        let mut cmd = crate::proc::ffmpeg();
+        cmd.args(["-v", "error", "-i"]).arg(&out).args(["-vf", &format!("select=eq(n\\,{k}),format=rgba"), "-frames:v", "1", "-f", "rawvideo", "-"]);
+        let got = crate::proc::output(&mut cmd).unwrap().stdout;
+        let want: &[u8] = bytemuck::cast_slice(&want.pixels);
+        assert_eq!(got.len(), want.len());
+        let diff = got.iter().zip(want).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(diff <= 1, "frame {k}: the render differs from the preview by {diff}");
+    }
+    assert!(failure(AVERAGE).is_none() && failure(PREVIOUS).is_none());
+    close_hosts();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// R33 temporal acceptance: a parameter read at another time (paramGetValueAtTime, five frames ahead) is its keyframes
+/// evaluated there exactly as that frame evaluates them (a Smooth and a Hold key), and a parameter that does not
+/// animate reads the same at every time.
+#[test]
+#[ignore]
+fn parameter_values_at_other_times_follow_the_keyframes() {
+    registered();
+    let mut fx = plugins::new_fx(plugins::find(GAIN_AHEAD).unwrap(), None);
+    fx.params.insert(
+        "gain".into(),
+        Keyframes {
+            keys: vec![
+                Keyframe { t: 0.0, v: 1.0, curve: Curve::Smooth },
+                Keyframe { t: 2.0, v: 3.0, curve: Curve::Hold },
+                Keyframe { t: 3.0, v: 0.5, curve: Curve::Linear },
+            ],
+        },
+    );
+    for t in [0.0, 1.0, 1.9, 2.5] {
+        let ahead = plugins::eval(&fx, t + 5.0 / 30.0).unwrap().f("gain");
+        let want = (50.0 / 255.0 * ahead * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        let mut img = Rgba8Image::new([8, 8], Rgba8::from_gray(50));
+        vfx::apply(&mut img, &eval_at(GAIN_AHEAD, Some(fx.clone()), t, 8.0), 1);
+        assert!(failure(GAIN_AHEAD).is_none(), "{:?}", failure(GAIN_AHEAD));
+        assert!(img.pixels[0].r().abs_diff(want) <= 1, "t = {t}: gain {ahead} five frames on gives {want}, got {}", img.pixels[0].r());
+    }
+    // Not keyframed: the frame's own value at every time.
+    fx.params.insert("gain".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 2.0, curve: Curve::Linear }] });
+    let mut img = Rgba8Image::new([8, 8], Rgba8::from_gray(50));
+    vfx::apply(&mut img, &eval_at(GAIN_AHEAD, Some(fx), 1.0, 8.0), 1);
+    assert_eq!(img.pixels[0].r(), 100);
+    close_hosts();
+}
+
+// ---- 10.24 overlays
+
+/// 10.24 acceptance: "Test Crosshair"'s overlay runs in the host and draws through the OFX 1.5 draw suite (a crosshair
+/// at its Center, a ring, a label); a pen drag from the centre moves Center, the edits coming back as one gesture of the
+/// user's, keyed at the frame's time when Center animates.
+#[test]
+#[ignore]
+fn overlay_draws_and_a_pen_drag_moves_the_center() {
+    use overlay::{OverlayOp, OverlayView, PenPhase, Target};
+    registered();
+    let _ = take_edits();
+    let fx = plugins::new_fx(plugins::find(CROSSHAIR).unwrap(), None);
+    let target = Target { fx: fx.clone(), at: 1.0, size: (64, 36), fps: 30.0, par: 1.0 };
+    let view = OverlayView { pixel_scale: [0.5, 0.5], viewport: [128.0, 72.0], background: [0.0; 3] };
+    overlay::post(None, target.clone(), view.clone(), OverlayOp::Draw, 7);
+    assert!(overlay::settle(std::time::Duration::from_secs(20)));
+    let s = overlay::shown(&fx.id).expect("drawn");
+    assert!(s.error.is_none(), "{:?}", s.error);
+    assert!(s.drawing.draw_suite, "it drew through the draw suite");
+    assert_eq!(s.key, 7);
+    // At the centre (32, 18) canonical, 20 screen pixels (10 canonical units) each way.
+    let lines = s.drawing.cmds.iter().find_map(|c| match c {
+        overlay::DrawCmd::Shape { kind: 0, pts } => Some(pts.clone()),
+        _ => None,
+    });
+    assert_eq!(lines.unwrap(), [[22.0, 18.0], [42.0, 18.0], [32.0, 8.0], [32.0, 28.0]]);
+    assert!(s.drawing.cmds.iter().any(|c| matches!(c, overlay::DrawCmd::Shape { kind: 5, .. })));
+    assert!(s.drawing.cmds.iter().any(|c| matches!(c, overlay::DrawCmd::Text { text, .. } if text == "Center")));
+    // A drag from the centre to (48, 27).
+    for (phase, x, y) in [(PenPhase::Down, 32.0, 18.0), (PenPhase::Motion, 40.0, 22.0), (PenPhase::Motion, 48.0, 27.0), (PenPhase::Up, 48.0, 27.0)] {
+        overlay::post(None, target.clone(), view.clone(), overlay::pen(phase, [x, y], [x * 2.0, y * 2.0]), 8);
+    }
+    assert!(overlay::settle(std::time::Duration::from_secs(20)));
+    // (The new instance's starting values come first, as for any instance.)
+    let edits: Vec<Edit> = take_edits().into_iter().filter(|e| !e.initial).collect();
+    assert!(!edits.is_empty() && edits.iter().all(|e| e.by_user && e.instance == fx.id && e.at == Some((1.0, 30.0))));
+    assert!(edits.windows(2).all(|w| w[0].gesture == w[1].gesture) && edits[0].gesture != 0, "one gesture");
+    let mut f = fx.clone();
+    for e in &edits {
+        overlay::apply_edits_keyed(&mut f, &e.edits, e.at.unwrap());
+    }
+    let e = plugins::eval(&f, 1.0).unwrap();
+    assert_eq!((e.f("center.x"), e.f("center.y")), (0.75, 0.75));
+    assert_eq!(f.params["center.x"].keys.len(), 1, "not animated: one value");
+    // Animated, the drag keys the frame's time.
+    let mut f = fx.clone();
+    f.params.insert(
+        "center.x".into(),
+        Keyframes { keys: vec![Keyframe { t: 0.0, v: 0.5, curve: Curve::Linear }, Keyframe { t: 2.0, v: 0.5, curve: Curve::Linear }] },
+    );
+    for e in &edits {
+        overlay::apply_edits_keyed(&mut f, &e.edits, e.at.unwrap());
+    }
+    assert_eq!(f.params["center.x"].keys.iter().map(|k| (k.t, k.v)).collect::<Vec<_>>(), [(0.0, 0.5), (1.0, 0.75), (2.0, 0.5)]);
+    // Drawn again, the crosshair is where it went (the host holds the new value).
+    overlay::post(None, target, view, OverlayOp::Draw, 9);
+    assert!(overlay::settle(std::time::Duration::from_secs(20)));
+    let s = overlay::shown(&fx.id).unwrap();
+    assert!(s.drawing.cmds.iter().any(|c| matches!(c, overlay::DrawCmd::Shape { kind: 0, pts } if pts[0] == [38.0, 27.0])));
     close_hosts();
 }
 
@@ -320,7 +555,7 @@ fn crash_and_hang_are_contained() {
 fn a_panicking_host_is_reported() {
     let bin = test_bundle().join("MilanTest.ofx.bundle").join("Contents").join("Win64").join("MilanTest.ofx");
     let (mut c, n) = Conn::start(&bin).unwrap();
-    assert_eq!(n, 7);
+    assert_eq!(n, 11);
     assert!(matches!(c.request(&Req::Panic, Some(std::time::Duration::from_secs(5))), Err(client::Fail::Crashed(_))));
 }
 
@@ -662,10 +897,11 @@ fn bench_ofx_roundtrip_1080p() {
             ..Default::default()
         };
         let mut img = src.clone();
-        render(&p, r.clone(), &mut img, None, true).unwrap();
+        let e = eval_at(INVERT, None, 0.0, h as f64);
+        render(&p, r.clone(), &mut img, None, true, &e).unwrap();
         let t = std::time::Instant::now();
         for _ in 0..20 {
-            render(&p, r.clone(), &mut img, None, true).unwrap();
+            render(&p, r.clone(), &mut img, None, true, &e).unwrap();
         }
         t.elapsed().as_secs_f64() * 1000.0 / 20.0
     };
