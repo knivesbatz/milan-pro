@@ -3108,8 +3108,9 @@ impl MeridianApp {
             }
             // 14.14 review: Media Properties of the first demo media with sound, measured (and its scene changes found)
             // here at once rather than in the background, with Project Media in its details view showing the loudness
-            // columns; "detect-scenes": the Detect Scenes dialog for the first video media.
-            "media-loudness" => {
+            // columns ("media-loudness-columns": Project Media in front); "detect-scenes": the Detect Scenes dialog for the first
+            // video media.
+            "media-loudness" | "media-loudness-columns" => {
                 let no = std::sync::atomic::AtomicBool::new(false);
                 let i = self.project.media_pool.iter().position(|m| crate::engine::analysis::wants_loudness(m) && crate::proxy::is_video(m));
                 if let Some(i) = i.or_else(|| self.project.media_pool.iter().position(crate::engine::analysis::wants_loudness)) {
@@ -3126,11 +3127,13 @@ impl MeridianApp {
                     (self.selected_media, self.sel.clips) = (Some(i), Vec::new());
                     self.media_view.harness_details(true);
                     self.dock.open(crate::ui::dock::Panel::ProjectMedia);
-                    self.dock.open(crate::ui::dock::Panel::Properties);
+                    if what == "media-loudness" {
+                        self.dock.open(crate::ui::dock::Panel::Properties);
+                    }
                 }
             }
             "detect-scenes" => {
-                let ids = self.project.media_pool.iter().filter(|m| crate::proxy::is_video(m)).map(|m| m.id.clone()).take(1).collect();
+                let ids = self.project.media_pool.iter().filter(|m| crate::engine::analysis::wants_scenes(m)).map(|m| m.id.clone()).take(1).collect();
                 self.ask_scenes(ids, crate::engine::analysis::Follow::Markers);
             }
             // R33a review: the FX window on the focus video event with an OFX plug-in from MILAN_OFX_DIR (the test

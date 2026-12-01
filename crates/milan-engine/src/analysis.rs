@@ -31,6 +31,12 @@ pub fn wants_loudness(m: &MediaItem) -> bool {
     m.sample_rate.is_some() && m.generator.is_none() && !m.nested && m.sequence.is_none() && !m.offline() && !m.path.as_os_str().is_empty()
 }
 
+/// Has a picture Detect Scenes can read: a video file (not generated, nested or a still sequence), online.
+pub fn wants_scenes(m: &MediaItem) -> bool {
+    use crate::project::MediaType;
+    m.media_type == MediaType::Video && m.generator.is_none() && !m.nested && m.sequence.is_none() && !m.offline() && !m.path.as_os_str().is_empty()
+}
+
 /// Channels the meter is fed for a stream of `ch` channels: mono and stereo as they are, 3-6 as 5.1, more as 7.1
 /// (FFmpeg's `-ac` puts each channel where its layout says, so the surround weights fall on the surround channels).
 pub fn meter_channels(ch: usize) -> usize {

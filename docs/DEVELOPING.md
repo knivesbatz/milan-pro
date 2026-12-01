@@ -93,7 +93,7 @@ target\release\milan-pro.exe
 |---|---|
 | `MILAN_SCREENSHOT=<file.png>` | Take the screenshot and exit. Without it the window opens normally. |
 | `MILAN_DEMO=1` | Load the demo project on generated media (cached in `%TEMP%\milan-demo`). Nothing is written to the user's preferences, autosave or plug-in cache. |
-| `MILAN_DIALOG=<name>` | Open a dialog, window or menu first: `menu-edit`, `prefs`, `prefs-page-<n>` (R49, n in tab order), `prefs-update`, `button-set`, `master-env`, `recover`, `crash-offer`, `scopes`, `loudness`, `edit-details`, `plugin-manager`, `overlays` and the others in `open_from_env` (`src/app/commands.rs`). |
+| `MILAN_DIALOG=<name>` | Open a dialog, window or menu first: `menu-edit`, `prefs`, `prefs-page-<n>` (R49, n in tab order), `prefs-update`, `button-set`, `master-env`, `recover`, `crash-offer`, `scopes`, `loudness`, `edit-details`, `plugin-manager`, `overlays`, `media-loudness` (Media Properties with loudness), `media-loudness-columns`, `detect-scenes`, `fx-clap-ui` (with `MILAN_AUDIO_PLUGIN_DIR`) and the others in `open_from_env` (`src/app/commands.rs`). |
 | `MILAN_PANELS=explorer,trimmer,...` | Dock windows to bring to the front. |
 | `MILAN_DROP=x,y` | With `MILAN_DEMO`: the demo media hover at that point as if dragged from Windows. |
 | `MILAN_OFX_DIR`, `MILAN_AUDIO_PLUGIN_DIR` | The only plug-in folders scanned for this run. |
@@ -110,7 +110,8 @@ target\release\milan-pro.exe
 | `MILAN_IDLE_CHECK=1` | After the shot, wait 2 s asking for nothing and print `idle frames: n`, the frames painted meanwhile. |
 
 The plug-in host has its own probe variables (`MILAN_HOST_DESKTOP`, `MILAN_HOST_LOG`, `MILAN_HOST_PROBE`) used by the
-compatibility reports in `docs/compat/`.
+compatibility reports in `docs/compat/`, and `MILAN_EDITOR_SCALE=1.5` gives plug-in editors that content scale instead of
+their window's DPI (the editor tests).
 
 Rules for anyone automating Milan Pro: launch it only through the harness, never in a way that shows a window, takes
 focus or plays sound on someone's desktop, and keep test output in `%TEMP%`.

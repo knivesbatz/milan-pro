@@ -446,7 +446,7 @@ pub fn draw_media_browser(
             let generated = project.media_pool[i].generator.is_some();
             let details = (view.mode == Mode::Details).then_some(view.cols);
             let audio = crate::engine::analysis::wants_loudness(&project.media_pool[i]);
-            let scenes = video && !project.media_pool[i].offline();
+            let scenes = crate::engine::analysis::wants_scenes(&project.media_pool[i]);
             let caps = Caps { selected: view.sel.contains(&i), video, nested, in_bin, file, generated, details, audio, scenes };
             item_interaction(ui, &r, i, caps, &timecode, &mut cmd);
             // The payload is every selected item when the grabbed one is selected, so they are added across time.
@@ -583,7 +583,8 @@ pub fn draw_media_browser(
         Some((i, ItemCmd::DetectScenes(f))) => {
             // "from Cursor": the cursor now.
             let f = if let Follow::AddToTimeline(Some(_)) = f { Follow::AddToTimeline(Some(project.timeline.cursor_position)) } else { f };
-            let ids = targets(view, &items, i).into_iter().filter_map(|k| project.media_pool.get(k)).filter(|m| crate::proxy::is_video(m));
+            let ids =
+                targets(view, &items, i).into_iter().filter_map(|k| project.media_pool.get(k)).filter(|m| crate::engine::analysis::wants_scenes(m));
             actions.push(WinAction::DetectScenes(ids.map(|m| m.id.clone()).collect(), f));
         }
         Some((i, ItemCmd::MeasureLoudness)) => actions.push(WinAction::MeasureLoudness(ids(view, i))),

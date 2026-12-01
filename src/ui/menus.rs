@@ -2301,7 +2301,7 @@ mod tests {
                 }
             }
         }
-        assert!(found > 120, "{found}"); // R49 settled about ten Later("R49") rows
+        assert!(found > 110, "{found}"); // R49 settled about ten Later("R49") rows, 14.14 five NotPlanned("R57") ones
     }
 
     /// R15: menus show the user's keys, and Customize Keyboard names commands by menu path.

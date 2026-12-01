@@ -8,6 +8,20 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **Media analysis in the background (14.14):** the loudness of every audio stream of imported media is measured on
+  a worker thread with the Loudness Meters' meter (EBU R 128 / BS.1770-4: integrated loudness, loudness range, true
+  peak, sample peak; within 0.01 LU of FFmpeg's `ebur128`), kept with the media, shown in Media Properties and as
+  optional Project Media columns (item menu › View, the details view's column checklist), and searchable (`lufs<-20`,
+  `lra>`, `tp>`). The status bar shows it and cancels it; Preferences › Audio can turn it off; Project Media › Measure
+  Loudness measures again. Normalize takes the peak from it for an event that plays a whole stream.
+- **Detect Scenes (VEGAS 23):** Project Media's Detect Scenes..., Detect Scenes and Add to Timeline (from Cursor) and
+  Detect Scenes and Create Subclips, and the video event menu's Detect Scenes and Split, through FFmpeg's scene detector
+  with a threshold dialog, in the background; the scene changes are media markers on events and in the Trimmer, and
+  each command is one undo step.
+- **CLAP editor windows (10.24):** Show plug-in UI opens a CLAP plug-in's GUI in a window of the plug-in host, as
+  VST3 editors open; what is changed in it is written to the project (as automation while recording). Plug-in
+  editors are told the display's DPI scale, and VST3 editors get the keys pressed in them.
+- The Trimmer shows the media's markers (chapters and scene changes); a click moves its cursor there.
 - Choosers: OFX plug-ins' preset tiles (VHS's eight presets among them) and FX Package tiles with OFX FX in them
   (Camcorder 2003) show the real effect, rendered in the background through the plug-in host at tile size and kept in
   `%LOCALAPPDATA%\MilanPro\thumbs` by plug-in, version, preset and sample; a tile shows the plain sample, with three
@@ -20,8 +34,13 @@ the minor number for feature releases, the patch number for fixes.
   CPU path is about a fifth faster (it keeps its working planes between frames).
 
 ### Fixed
-- The FX window no longer offers "Show plug-in UI" for CLAP plug-ins, whose editors the plug-in host cannot open yet:
-  the button is greyed with the reason.
+- Snapping: the snap line takes the colour of the kind of point snapped to, so all 12 Snap Colors of Preferences ›
+  Display are used (7 never were); regions, event fade ends, track envelope points and the dragged event's own start
+  (Drag Origin) are snap targets.
+- Project Media › Replace... with a file already in Project Media no longer does nothing: the item takes that file at
+  once; picking the item's own file says so.
+- Preferences › Audio › "Open editor when new loudness log is generated" is labelled for what it does: it opens
+  the log of Tools › Generate Loudness Log (a render's log is not opened).
 - Importing an OTIO, FCP7 XML or FCPXML file whose media URL has a `%` before a non-ASCII character no longer crashes
   the import (which then never finished).
 - EDL import: record timecodes starting at an hour put the first event at the timeline's start at 29.97 drop-frame

@@ -10,7 +10,7 @@ use super::MeridianApp;
 
 /// Video Detect Scenes can read: a file's picture, online.
 fn has_scenes(m: &MediaItem) -> bool {
-    crate::proxy::is_video(m) && !m.offline()
+    crate::engine::analysis::wants_scenes(m)
 }
 
 impl MeridianApp {

@@ -79,7 +79,8 @@ polls their results once per frame.
 | `milan-thumbs` | 1, from the first OFX chooser tile | Renders the choosers' OFX preset and FX Package tiles through the plug-in host in the order they were asked for (tiles scrolled away are dropped), and keeps them in memory and in `%LOCALAPPDATA%\MilanPro\thumbs` (`engine/thumbs/hosted.rs`). |
 | `milan-scopes`, `milan-loudness`, `milan-sync`, `milan-framecache`, `milan-vegas` | on demand | Video Scopes, Loudness Meters, audio-based synchronisation, the disk frame cache writer, VEGAS import. |
 | Thumbnail and waveform workers | a few | Event thumbnails and peaks; they pause while playing. |
-| `milan-plugin-host.exe` | 1 per plug-in binary in use | Separate process (section 5); its `milan-plugin-editor` thread pumps a VST3 editor window's messages. |
+| `milan-analysis` | 1, from the first job | 14.14: measures the loudness of the pool's audio streams in the background and runs Detect Scenes requests (`engine/analysis.rs`), one FFmpeg decode at a time, below normal priority; the status bar cancels it. |
+| `milan-plugin-host.exe` | 1 per plug-in binary in use | Separate process (section 5); its `milan-plugin-editor` thread pumps a VST3 or CLAP editor window's messages. |
 | `ffmpeg.exe` / `ffprobe.exe` | many, short or persistent | Decoders, the encoder, probes, proxies, the archive's trims, the hardware tests. |
 
 Channels are bounded (`sync_channel`), so a slow consumer slows its producer instead of filling memory. The device
@@ -162,9 +163,10 @@ Object as every other child, with no window or console. One host process serves 
   suites; Filter, General, Transition and Generator contexts at 8-bit, 16-bit, half and float depths. Interact,
   parametric and GPU suites are not offered.
 - **VST3** (`vst3.rs`, through the `vst3` crate) and **CLAP** (`clap.rs`, through `clap-sys`): stereo 32-bit float
-  effects at the project rate, parameters, state, programs, latency and tail. A VST3 editor opens in a window the host
-  owns on its own thread (`editor.rs`); under tests and the harness it is created off every monitor and never
-  activated.
+  effects at the project rate, parameters, state, programs, latency and tail. A VST3 editor (IPlugView) or a CLAP GUI
+  (`clap.gui`, embedded Win32) opens in a window the host owns on its own thread (`editor.rs`), per-monitor DPI aware
+  (the plug-in is told the scale) and passing its keys to a VST3 view first; under tests and the harness it is created
+  off every monitor and never activated.
 - **On Milan's side** `engine/ofx/mod.rs` and `engine/aplug/mod.rs` turn each described plug-in into an entry of the
   same registry the built-ins use (`engine/plugins.rs`), so the choosers, the FX window, keyframes, presets and the
   project file treat `ofx:`, `vst3:` and `clap:` plug-ins like `milan.*` built-ins.
