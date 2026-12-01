@@ -163,6 +163,8 @@ pub struct FramePlan {
     /// Motion blur and supersampling: the frame is the weighted mean of the frame planned at these time offsets
     /// (`frame_plan_at`); empty = this plan alone.
     pub samples: Vec<(f64, f32)>,
+    /// R33 temporal: the plans of the frames around this one, when an OFX plug-in on it reads other frames.
+    pub around: Option<Arc<Around>>,
 }
 
 #[derive(Debug, Clone)]
@@ -541,10 +543,14 @@ pub fn compile_in(p: &Project, stack: &[PathBuf]) -> VideoPlan {
 
 /// The enabled, known plug-ins of a chain at `t`; OFX ones also get their frame (R33b: `full_h` is the height of the
 /// pictures they get at full quality, which sets their render scale).
-fn evals(chain: &[Fx], t: f64, full_h: u32, p: &VideoPlan) -> Vec<FxEval> {
+/// `len`: how long the chain's input runs (seconds: an event's length, else the timeline's), its OFX frame range.
+fn evals(chain: &[Fx], t: f64, full_h: u32, p: &VideoPlan, len: f64) -> Vec<FxEval> {
     let frame = |f: &Fx, mut e: FxEval| {
         crate::aex::note_blob(f);
         crate::ofx::add_frame_vals(&mut e, &f.id, crate::ofx::restored(f), t, full_h as f64, p.fps, p.par);
+        // R33 temporal: its keyframes (parameters at other times) and its input's frame range.
+        crate::ofx::add_curves(&mut e, f);
+        crate::ofx::add_range(&mut e, 0.0, ((len * p.fps).ceil() - 1.0).max(0.0));
         crate::mvfx::frame_vals(&mut e, t, p.fps);
         e
     };
@@ -669,10 +675,42 @@ pub fn frame_plan(p: &VideoPlan, n: i64) -> FramePlan {
     fp
 }
 
+/// R33 temporal: how many frames either side of a frame an OFX plug-in that reads other frames can reach. A frame
+/// with such a plug-in carries the plans of these frames (`FramePlan::around`), so what it shows depends on them in
+/// its identity too (an edit a few frames away renders it again), and the plug-in's input at another time is composed
+/// from them exactly as that frame composes it. Further than this the plug-in gets the farthest of them.
+pub const REACH: i64 = 8;
+
+/// R33 temporal: the frames around frame `n` (without `n`; none before frame 0), for the OFX plug-ins on it that read
+/// other frames (`composite::temporal_input`).
+#[derive(Debug, Clone)]
+pub struct Around {
+    pub n: i64,
+    pub frames: Vec<(i64, FramePlan)>,
+}
+
+impl Around {
+    /// The plan of frame `k` (n - REACH ..= n + REACH, not n).
+    pub fn at(&self, k: i64) -> Option<&FramePlan> {
+        self.frames.iter().find(|f| f.0 == k).map(|f| &f.1)
+    }
+}
+
 /// Frame `n` with everything that animates (Track Motion, Pan/Crop, envelopes, FX, generated media) taken `dt`
 /// seconds from the frame's time: the events and source frames stay the frame's own (VEGAS blurs motion made in the
-/// project, not motion inside the footage). Tracks with Bypass Motion Blur ignore `dt`.
+/// project, not motion inside the footage). Tracks with Bypass Motion Blur ignore `dt`. With an OFX plug-in that reads
+/// other frames, the plans of the frames around it come along (`Around`).
 pub fn frame_plan_at(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
+    let mut fp = frame_plan_alone(p, n, dt);
+    if fp.fx().iter().any(|f| crate::ofx::is_temporal(f.id)) {
+        let frames = (n - REACH..=n + REACH).filter(|&k| k != n && k >= 0).map(|k| (k, frame_plan_alone(p, k, dt))).collect();
+        fp.around = Some(Arc::new(Around { n, frames }));
+    }
+    fp
+}
+
+/// `frame_plan_at` without the frames around it (what an overlay needs to know where its FX is).
+pub fn frame_plan_alone(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
     let t = crate::project::frame_time(n, p.fps);
     let te = t + 1e-6; // positions snapped to frames sit on, not after, the frame time
     let size = (p.w as f64, p.h as f64);
@@ -731,11 +769,12 @@ pub fn frame_plan_at(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                     // R33b: an OFX generator is an instance of its own, at its media time, drawn at the project size.
                     if let Some(gf) = &e.generator {
                         crate::ofx::add_frame_vals(&mut g, &gf.id, crate::ofx::restored(gf), st, p.h as f64, p.fps, p.par);
+                        crate::ofx::add_curves(&mut g, gf);
                     }
                     let gt = if generate::animated(&g) { st + dt } else { 0.0 };
                     (g, gt)
                 });
-                let fx = evals(&c.fx, la, e.m.h, p);
+                let fx = evals(&c.fx, la, e.m.h, p, c.duration);
                 let masks: Vec<MaskPlan> = c
                     .masks
                     .iter()
@@ -799,7 +838,7 @@ pub fn frame_plan_at(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                 motion: motion(m, size),
                 persp: if tr.composite == Composite::ThreeD { motion3d(m, size) } else { None },
                 // An Adjustment Track's FX adjust what is below it (`adjust`), not its own events.
-                fx: if tr.adjust { Vec::new() } else { evals(&tr.fx, ta, p.h, p) },
+                fx: if tr.adjust { Vec::new() } else { evals(&tr.fx, ta, p.h, p, p.end) },
                 fade,
                 compositor: tr.compositor.as_ref().and_then(|f| plugins::eval(f, ta)),
                 child: tr.child,
@@ -812,7 +851,14 @@ pub fn frame_plan_at(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
         })
         .collect();
     let bus_fade = p.bus_envs.iter().find(|e| e.kind == EnvKind::FadeToColor);
-    FramePlan { alpha: p.alpha, layers, out_fx: evals(&p.out_fx, tb, p.h, p), fade: fade_to(bus_fade, p.bus_colors, tb), samples: Vec::new() }
+    FramePlan {
+        alpha: p.alpha,
+        layers,
+        out_fx: evals(&p.out_fx, tb, p.h, p, p.end),
+        fade: fade_to(bus_fade, p.bus_colors, tb),
+        samples: Vec::new(),
+        around: None,
+    }
 }
 
 /// R18b: what track `tr` (at level `opacity`) adjusts below it at frame time `t` (animated values `dt` later): an
@@ -823,14 +869,14 @@ fn adjustments(p: &VideoPlan, tr: &VTrack, t: f64, dt: f64, opacity: f32) -> Vec
     let te = t + 1e-6;
     let mut out = Vec::new();
     if tr.adjust {
-        out.push((evals(&tr.fx, t + dt, p.h, p), opacity));
+        out.push((evals(&tr.fx, t + dt, p.h, p, p.end), opacity));
     }
     let live: Vec<&Clip> = tr.adjust_events.iter().filter(|c| c.position <= te && te < c.position + c.duration).collect();
     for (i, c) in live.iter().enumerate() {
         let (local, last) = (t - c.position, i + 1 == live.len());
         let fade_out = if last { fade(c.fade_out_curve, c.duration - local, c.fade_out) } else { 1.0 };
         let a = fade(c.fade_in_curve, local, c.fade_in) * fade_out * env_at(&c.envelopes, EnvKind::Opacity, local + dt);
-        out.push((evals(&c.fx, local + dt, p.h, p), a * opacity));
+        out.push((evals(&c.fx, local + dt, p.h, p, c.duration), a * opacity));
     }
     out.retain(|(fx, a)| !fx.is_empty() && *a > 0.0);
     out
@@ -931,7 +977,7 @@ impl Hasher for Fnv {
 
 /// The version of what a prerendered section's hash is made of (`range_hash`): bumped when that changes, so sections
 /// made under another scheme are inactive instead of matching by chance.
-pub const SECTION_HASH_VERSION: u32 = 3;
+pub const SECTION_HASH_VERSION: u32 = 4;
 
 /// Nanoseconds since 1970 of `p`'s modification time (0 when it cannot be read).
 fn mtime_ns(md: &std::fs::Metadata) -> u64 {
@@ -947,8 +993,11 @@ impl FramePlan {
         }
     }
 
-    /// The media files this frame reads, its nested timelines' too.
+    /// The media files this frame reads, its nested timelines' and (R33 temporal) the frames around it too.
     pub fn sources(&self, out: &mut std::collections::BTreeSet<PathBuf>) {
+        for f in self.around.iter().flat_map(|a| &a.frames) {
+            f.1.sources(out);
+        }
         for i in self.layers.iter().flat_map(|l| &l.items) {
             let evs: Vec<&EventPlan> = match i {
                 Item::Event(e) => vec![e],

@@ -6,8 +6,9 @@
 
 //! Hand-written `#[repr(C)]` bindings for the parts of the OpenFX 1.4 C API that Milan Pro hosts (ofxCore.h,
 //! ofxProperty.h, ofxImageEffect.h, ofxParam.h, ofxMemory.h, ofxMultiThread.h, ofxMessage.h, ofxProgress.h,
-//! ofxTimeLine.h). The names and string values come from the OpenFX headers, Copyright (c) 2003-2015 The Open Effects
-//! Association Ltd, BSD-3-Clause.
+//! ofxTimeLine.h, ofxInteract.h, ofxKeySyms.h) and OpenFX 1.5's draw suite (ofxDrawSuite.h). The names and string values
+//! come from the OpenFX headers, Copyright (c) 2003-2015 (ofxDrawSuite.h: 2003-2023) The Open Effects Association Ltd,
+//! BSD-3-Clause.
 #![allow(dead_code, non_upper_case_globals, non_snake_case, clippy::upper_case_acronyms)]
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
@@ -170,13 +171,73 @@ pub struct OfxMessageSuiteV2 {
     pub clearPersistentMessage: unsafe extern "C" fn(*mut c_void) -> OfxStatus,
 }
 
-/// The interact (overlay) suite's shape: Milan Pro offers a stub (no overlays), so a plug-in that fetches it in its
-/// describe action (HitFilm) can go on.
+/// The interact (overlay) suite (ofxInteract.h).
 #[repr(C)]
 pub struct OfxInteractSuiteV1 {
     pub interactSwapBuffers: unsafe extern "C" fn(*mut c_void) -> OfxStatus,
     pub interactRedraw: unsafe extern "C" fn(*mut c_void) -> OfxStatus,
     pub interactGetPropertySet: unsafe extern "C" fn(*mut c_void, *mut OfxPropertySetHandle) -> OfxStatus,
+}
+
+// ---- OpenFX 1.5 draw suite (ofxDrawSuite.h, same copyright and licence): what an overlay draws with instead of OpenGL.
+
+pub type OfxInteractHandle = *mut c_void;
+pub type OfxDrawContextHandle = *mut c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OfxPointD {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OfxRGBAColourF {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+/// `OfxStandardColour`.
+pub const kOfxStandardColourOverlayBackground: c_int = 0;
+pub const kOfxStandardColourOverlayActive: c_int = 1;
+pub const kOfxStandardColourOverlaySelected: c_int = 2;
+pub const kOfxStandardColourOverlayDeselected: c_int = 3;
+pub const kOfxStandardColourOverlayMarqueeFG: c_int = 4;
+pub const kOfxStandardColourOverlayMarqueeBG: c_int = 5;
+pub const kOfxStandardColourOverlayText: c_int = 6;
+/// `OfxDrawLineStipplePattern`.
+pub const kOfxDrawLineStipplePatternSolid: c_int = 0;
+pub const kOfxDrawLineStipplePatternDot: c_int = 1;
+pub const kOfxDrawLineStipplePatternDash: c_int = 2;
+pub const kOfxDrawLineStipplePatternAltDash: c_int = 3;
+pub const kOfxDrawLineStipplePatternDotDash: c_int = 4;
+/// `OfxDrawPrimitive`.
+pub const kOfxDrawPrimitiveLines: c_int = 0;
+pub const kOfxDrawPrimitiveLineStrip: c_int = 1;
+pub const kOfxDrawPrimitiveLineLoop: c_int = 2;
+pub const kOfxDrawPrimitiveRectangle: c_int = 3;
+pub const kOfxDrawPrimitivePolygon: c_int = 4;
+pub const kOfxDrawPrimitiveEllipse: c_int = 5;
+/// `OfxDrawTextAlignment` (flags).
+pub const kOfxDrawTextAlignmentLeft: c_int = 0x0001;
+pub const kOfxDrawTextAlignmentRight: c_int = 0x0002;
+pub const kOfxDrawTextAlignmentTop: c_int = 0x0004;
+pub const kOfxDrawTextAlignmentBottom: c_int = 0x0008;
+pub const kOfxDrawTextAlignmentBaseline: c_int = 0x0010;
+pub const kOfxDrawTextAlignmentCenterH: c_int = kOfxDrawTextAlignmentLeft | kOfxDrawTextAlignmentRight;
+pub const kOfxDrawTextAlignmentCenterV: c_int = kOfxDrawTextAlignmentTop | kOfxDrawTextAlignmentBaseline;
+
+#[repr(C)]
+pub struct OfxDrawSuiteV1 {
+    pub getColour: unsafe extern "C" fn(OfxDrawContextHandle, c_int, *mut OfxRGBAColourF) -> OfxStatus,
+    pub setColour: unsafe extern "C" fn(OfxDrawContextHandle, *const OfxRGBAColourF) -> OfxStatus,
+    pub setLineWidth: unsafe extern "C" fn(OfxDrawContextHandle, f32) -> OfxStatus,
+    pub setLineStipple: unsafe extern "C" fn(OfxDrawContextHandle, c_int) -> OfxStatus,
+    pub draw: unsafe extern "C" fn(OfxDrawContextHandle, c_int, *const OfxPointD, c_int) -> OfxStatus,
+    pub drawText: unsafe extern "C" fn(OfxDrawContextHandle, *const c_char, *const OfxPointD, c_int) -> OfxStatus,
 }
 
 #[repr(C)]
@@ -383,4 +444,40 @@ names! {
     kOfxMessageMessage = c"OfxMessageMessage";
     kOfxMessageFatal = c"OfxMessageFatal";
     kOfxMessageQuestion = c"OfxMessageQuestion";
+    // Temporal access
+    kOfxImageEffectActionGetFramesNeeded = c"OfxImageEffectActionGetFramesNeeded";
+    kOfxImageEffectActionGetTimeDomain = c"OfxImageEffectActionGetTimeDomain";
+    kOfxImageClipPropFrameRange_ = c"OfxImageClipPropFrameRange_";
+    // Interacts (ofxInteract.h, ofxKeySyms.h) and the draw suite (ofxDrawSuite.h)
+    kOfxInteractSuite = c"OfxInteractSuite";
+    kOfxDrawSuite = c"OfxDrawSuite";
+    kOfxImageEffectPluginPropOverlayInteractV1 = c"OfxImageEffectPluginPropOverlayInteractV1";
+    kOfxImageEffectPluginPropOverlayInteractV2 = c"OfxImageEffectPluginPropOverlayInteractV2";
+    kOfxParamPropInteractV1 = c"OfxParamPropInteractV1";
+    kOfxParamPropInteractSize = c"OfxParamPropInteractSize";
+    kOfxTypeInteract = c"OfxTypeInteract";
+    kOfxTypeInteractInstance = c"OfxTypeInteractInstance";
+    kOfxPropEffectInstance = c"OfxPropEffectInstance";
+    kOfxInteractActionDraw = c"OfxInteractActionDraw";
+    kOfxInteractActionPenMotion = c"OfxInteractActionPenMotion";
+    kOfxInteractActionPenDown = c"OfxInteractActionPenDown";
+    kOfxInteractActionPenUp = c"OfxInteractActionPenUp";
+    kOfxInteractActionKeyDown = c"OfxInteractActionKeyDown";
+    kOfxInteractActionKeyUp = c"OfxInteractActionKeyUp";
+    kOfxInteractActionKeyRepeat = c"OfxInteractActionKeyRepeat";
+    kOfxInteractActionGainFocus = c"OfxInteractActionGainFocus";
+    kOfxInteractActionLoseFocus = c"OfxInteractActionLoseFocus";
+    kOfxInteractPropPixelScale = c"OfxInteractPropPixelScale";
+    kOfxInteractPropBackgroundColour = c"OfxInteractPropBackgroundColour";
+    kOfxInteractPropSuggestedColour = c"OfxInteractPropSuggestedColour";
+    kOfxInteractPropPenPosition = c"OfxInteractPropPenPosition";
+    kOfxInteractPropPenViewportPosition = c"OfxInteractPropPenViewportPosition";
+    kOfxInteractPropPenPressure = c"OfxInteractPropPenPressure";
+    kOfxInteractPropBitDepth = c"OfxInteractPropBitDepth";
+    kOfxInteractPropHasAlpha = c"OfxInteractPropHasAlpha";
+    kOfxInteractPropViewportSize = c"OfxInteractPropViewport";
+    kOfxInteractPropSlaveToParam = c"OfxInteractPropSlaveToParam";
+    kOfxInteractPropDrawContext = c"OfxInteractPropDrawContext";
+    kOfxPropKeySym = c"kOfxPropKeySym";
+    kOfxPropKeyString = c"kOfxPropKeyString";
 }

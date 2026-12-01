@@ -250,6 +250,17 @@ impl FxWindow {
         })
     }
 
+    /// 10.24: the selected FX when it is an enabled OFX video FX with on-screen controls (an overlay) that runs: the
+    /// Video Preview shows them.
+    pub fn overlay_fx(&self, project: &Project) -> Option<Fx> {
+        if !matches!(self.target, FxTarget::Event(_) | FxTarget::Track(_) | FxTarget::VideoOutput) || edit::fx_is_audio(project, &self.target) {
+            return None;
+        }
+        let (list, _) = edit::fx_list(project, &self.target)?;
+        let fx = list.get(self.sel.min(list.len().saturating_sub(1)))?;
+        (fx.enabled && ofx::overlay_kind(&fx.plugin) > 0 && !ofx::is_bypassed(&fx.plugin)).then(|| fx.clone())
+    }
+
     /// Select the plug-in last in the chain (just dropped on it).
     pub fn select_last(mut self, project: &Project) -> Self {
         self.sel = edit::fx_list(project, &self.target).map_or(0, |l| l.0.len().saturating_sub(1));
@@ -660,6 +671,10 @@ impl FxWindow {
                 }
                 // A4: an AE-format effect says what Milan Pro gives it (8-bit, generic controls).
                 if let Some(note) = crate::engine::aex::fx_note(&fx.plugin) {
+                    ui.add(Label::new(RichText::new(note).color(super::theme::get().text_dim)).wrap());
+                }
+                // 10.24: where its on-screen controls are, or why they cannot show.
+                if let Some(note) = super::ofx_overlay::note(fx).filter(|_| !audio) {
                     ui.add(Label::new(RichText::new(note).color(super::theme::get().text_dim)).wrap());
                 }
             }

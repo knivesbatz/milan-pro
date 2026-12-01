@@ -640,7 +640,7 @@ mod tests {
     }
 
     fn frame(layers: Vec<TrackPlan>) -> FramePlan {
-        FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers }
+        FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers }
     }
 
     /// R21b acceptance: every video FX with a port, at three parameter sets, as an event FX on a picture-in-picture

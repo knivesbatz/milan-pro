@@ -442,6 +442,19 @@ impl Sources for Narrow<'_> {
     }
 }
 
+/// R33 temporal: OFX effect `f` (a track or Video Output FX) on a float picture; its input at other times comes from
+/// the frames around this one, composed at 8 bits (`composite::temporal_input` through `Narrow`).
+fn apply_temporal(img: &mut WImage, f: &FxEval, src: &mut dyn Sources, bilinear: bool, k: usize, wk: &Working) {
+    let (inst, size) = (f.t("ofx.inst").to_string(), img.size);
+    let mut narrow = Narrow { src, wk };
+    crate::ofx::apply_wide_with(img, f, &mut |layer, offset| {
+        if layer != 0 {
+            return None;
+        }
+        crate::composite::temporal_input(&mut narrow, &inst, offset, size, bilinear, k, true)
+    });
+}
+
 /// One event's source through resampling, the flicker filter, its event FX and masks (`composite::event_image`).
 pub fn event_image(src: &mut dyn Sources, e: &EventPlan, to_out: Affine, bilinear: bool, k: usize, wk: &Working) -> Option<Arc<WImage>> {
     let (dw, dh) = decode_size(e, to_out);
@@ -666,7 +679,11 @@ pub fn layer_image(src: &mut dyn Sources, l: &TrackPlan, [w, h]: [usize; 2], bil
     draw_items(&mut layer, src, l, 1.0, bilinear, k, direct, wk);
     if !direct {
         for f in &l.fx {
-            apply_fx_in(&mut layer, f, k, Some(wk));
+            if crate::ofx::is_temporal(f.id) {
+                apply_temporal(&mut layer, f, src, bilinear, k, wk);
+            } else {
+                apply_fx_in(&mut layer, f, k, Some(wk));
+            }
         }
         let mut moved = WImage::new([w, h], [0.0; 4]);
         match l.persp {
@@ -686,6 +703,11 @@ pub fn layer_image(src: &mut dyn Sources, l: &TrackPlan, [w, h]: [usize; 2], bil
 
 /// `composite::compose` in float, in working space `wk`.
 pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize, wk: &Working) -> WImage {
+    // R33 temporal: as `composite::compose`.
+    crate::composite::with_around(fp.around.clone(), || compose_here(fp, src, w, h, bilinear, k, wk))
+}
+
+fn compose_here(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize, wk: &Working) -> WImage {
     let mut acc = WImage::new([w, h], if fp.alpha { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] });
     if !fp.alpha {
         // Black in the working encoding (the log encodings code black above 0).
@@ -728,15 +750,19 @@ pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, biline
     if let Some(g) = group {
         blend(&mut acc, &g, Composite::SourceAlpha, 1.0, None, false, k, wk);
     }
-    finish(&mut acc, fp, k, wk);
+    finish(&mut acc, fp, src, bilinear, k, wk);
     acc
 }
 
 /// After the tracks: the Video Output FX (the output is opaque after them), then the bus's Fade to Color.
-pub fn finish(acc: &mut WImage, fp: &FramePlan, k: usize, wk: &Working) {
+pub fn finish(acc: &mut WImage, fp: &FramePlan, src: &mut dyn Sources, bilinear: bool, k: usize, wk: &Working) {
     if !fp.out_fx.is_empty() {
         for f in &fp.out_fx {
-            apply_fx_in(acc, f, k, Some(wk));
+            if crate::ofx::is_temporal(f.id) {
+                apply_temporal(acc, f, src, bilinear, k, wk);
+            } else {
+                apply_fx_in(acc, f, k, Some(wk));
+            }
         }
         for p in &mut acc.px {
             p[3] = 1.0;

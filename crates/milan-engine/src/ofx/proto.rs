@@ -51,9 +51,85 @@ pub enum Req {
         instance: String,
     },
     /// A5: the answer to `Reply::NeedFrame` during a render: true when Milan wrote the frame after the output in shared
-    /// memory, false for none (the plug-in gets a transparent one).
+    /// memory, false for none (an AE-format plug-in gets a transparent one, an OFX plug-in the current frame).
     Frame(bool),
+    /// The answer to `Reply::NeedValues`: every parameter's value at that time, as `Render::params` has them.
+    Values(Vec<(String, PVal)>),
+    /// 10.24: an OFX instance's overlay interact (no picture: `Render::shm` is unused): draw it, or give it a pen or key
+    /// event. The reply's `Outcome::overlay` has what it drew; its parameter edits come back as for a button.
+    Overlay(Render, OverlayView, OverlayOp),
     Quit,
+}
+
+/// 10.24: where an overlay draws: the Video Preview's frame, in canonical coordinates (project pixels, origin bottom
+/// left).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OverlayView {
+    /// Canonical units per screen pixel (x, y).
+    pub pixel_scale: [f64; 2],
+    /// The frame's size on screen, in pixels.
+    pub viewport: [f64; 2],
+    /// What the overlay draws over (the preview's surround), 0..1.
+    pub background: [f64; 3],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum OverlayOp {
+    Draw,
+    /// A pen (mouse) event at canonical (x, y) and at viewport pixel (vx, vy, origin bottom left).
+    Pen {
+        phase: PenPhase,
+        x: f64,
+        y: f64,
+        vx: f64,
+        vy: f64,
+        pressure: f64,
+    },
+    /// A key went down (or repeats) or up: its OFX key symbol and the text it types.
+    Key {
+        down: bool,
+        repeat: bool,
+        sym: i32,
+        text: String,
+    },
+    /// The preview gained or lost the keyboard.
+    Focus(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PenPhase {
+    Down,
+    Motion,
+    Up,
+}
+
+/// 10.24: one call of the OFX 1.5 draw suite, as the host recorded it (coordinates canonical).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum DrawCmd {
+    /// setColour (straight RGBA 0..1).
+    Colour([f32; 4]),
+    /// setLineWidth, in screen pixels.
+    Width(f32),
+    /// setLineStipple (`kOfxDrawLineStipplePattern*`).
+    Stipple(u8),
+    /// draw: `kind` is the `OfxDrawPrimitive` (lines, line strip, line loop, rectangle, polygon, ellipse).
+    Shape { kind: u8, pts: Vec<[f64; 2]> },
+    /// drawText at `at` with its `OfxDrawTextAlignment` flags.
+    Text { text: String, at: [f64; 2], align: i32 },
+}
+
+/// 10.24: what an overlay did with one request.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Drawing {
+    /// What it drew (empty after a pen or key event: a draw follows).
+    #[serde(default)]
+    pub cmds: Vec<DrawCmd>,
+    /// It fetched the OFX 1.5 draw suite. False: it draws with OpenGL alone, which Milan Pro cannot show.
+    #[serde(default)]
+    pub draw_suite: bool,
+    /// It took the pen or key event (kOfxStatOK).
+    #[serde(default)]
+    pub trapped: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -86,6 +162,16 @@ pub struct Render {
     /// does not have the instance yet.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blob: BTreeMap<String, String>,
+    /// Parameters keyed over time: their values at another time are asked of Milan (`Reply::NeedValues`); the others
+    /// are the same at every time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animated: Vec<String>,
+    /// The input clip's frame range (plug-in frames), when Milan knows it (an event FX: the event).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f64; 2]>,
+    /// Milan answers `Reply::NeedFrame` (an OFX plug-in that asks for its input at other times gets it).
+    #[serde(default)]
+    pub temporal: bool,
 }
 
 /// The pixel depth of the pictures in shared memory (RGBA, premultiplied).
@@ -142,10 +228,15 @@ pub enum Reply {
     AScanned(Vec<AudioDesc>),
     /// A5: in the middle of a render, an AE-format effect checked out layer parameter `layer` at `offset` frames from
     /// the frame being rendered: Milan writes that frame after the output in shared memory and answers `Req::Frame`;
-    /// the render's own reply follows.
+    /// the render's own reply follows. An OFX plug-in's input clip at another time asks the same (`layer` 0).
     NeedFrame {
         layer: i32,
         offset: f64,
+    },
+    /// In the middle of a render, an OFX plug-in read an animated parameter at another time (plug-in frames): Milan
+    /// answers `Req::Values`.
+    NeedValues {
+        time: f64,
     },
     /// An audio instance did something (opened, processed, loaded a state, its editor changed).
     AOut(AOut),
@@ -343,6 +434,12 @@ pub struct Outcome {
     /// A4: an AE-format instance's flattened data (`Req::AexFlatten`), by key.
     #[serde(default)]
     pub blob: Option<BTreeMap<String, String>>,
+    /// The input frames asked of Milan for this render, in plug-in frames, in the order asked (other times only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetched: Vec<f64>,
+    /// 10.24: what the overlay drew or did (`Req::Overlay`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<Drawing>,
 }
 
 /// What a plug-in can change about a parameter at run time.
@@ -380,6 +477,14 @@ pub struct PluginDesc {
     /// A1-A5: an AE-format effect (`aex:` id): what its PiPL and its setup in the host said. None for OFX.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aex: Option<AexInfo>,
+    /// It said it reads its input at other times (kOfxImageEffectPropTemporalClipAccess): its frames carry their
+    /// neighbours' plans.
+    #[serde(default)]
+    pub temporal: bool,
+    /// 10.24: its overlay interact: 0 none, 1 OverlayInteractV1 (OpenGL, or the draw suite if it fetches it), 2
+    /// OverlayInteractV2 (the draw suite).
+    #[serde(default)]
+    pub overlay: u8,
 }
 
 /// What is known about an AE-format effect (`docs/AE_PREMIERE_PLUGINS.md` §4.1, §4.7).

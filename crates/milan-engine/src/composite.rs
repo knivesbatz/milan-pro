@@ -519,6 +519,200 @@ pub(crate) fn event_image(src: &mut dyn Sources, e: &EventPlan, to_out: Affine, 
     Some(img)
 }
 
+// ---- R33 temporal: an OFX plug-in's input at other times
+
+thread_local! {
+    /// The frames around the one this thread composes (`compose` sets it from `FramePlan::around`).
+    static AROUND: std::cell::RefCell<Option<Arc<crate::plan::Around>>> = const { std::cell::RefCell::new(None) };
+    /// Inputs composed for temporal plug-ins, by what they were made from (`input_key`), oldest first: a plug-in that
+    /// reads t-2..t+2 composes each neighbour once, not five times as the frames go by.
+    static INPUTS: std::cell::RefCell<std::collections::VecDeque<(u64, Arc<Rgba8Image>)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// The temporal inputs kept per compositing thread, at most (bytes).
+const INPUT_CACHE_BYTES: usize = 256 << 20;
+
+/// Temporal inputs composed so far (not found in the cache): the tests count them.
+pub static INPUTS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Run `f` with `around` as the frames around the one composed (as it was afterwards).
+pub fn with_around<R>(around: Option<Arc<crate::plan::Around>>, f: impl FnOnce() -> R) -> R {
+    let old = AROUND.with(|a| a.replace(around));
+    let r = f();
+    AROUND.with(|a| *a.borrow_mut() = old);
+    r
+}
+
+/// The frames around the one this thread composes (None outside `compose`, or inside a neighbour's composition).
+pub fn around() -> Option<Arc<crate::plan::Around>> {
+    AROUND.with(|a| a.borrow().clone())
+}
+
+/// Where FX instance `inst` is in a frame plan, and its place in its chain.
+enum Spot<'a> {
+    /// On an event (of that track).
+    Event(&'a TrackPlan, &'a EventPlan, usize),
+    Track(&'a TrackPlan, usize),
+    Output(usize),
+}
+
+fn spot<'a>(fp: &'a FramePlan, inst: &str) -> Option<Spot<'a>> {
+    let at = |fx: &[FxEval]| fx.iter().position(|f| f.t("ofx.inst") == inst);
+    if let Some(i) = at(&fp.out_fx) {
+        return Some(Spot::Output(i));
+    }
+    for l in &fp.layers {
+        if let Some(i) = at(&l.fx) {
+            return Some(Spot::Track(l, i));
+        }
+        for e in l.items.iter().flat_map(events) {
+            if let Some(i) = at(&e.fx) {
+                return Some(Spot::Event(l, e, i));
+            }
+        }
+    }
+    None
+}
+
+/// 10.24: where an FX's picture is on the output frame (`placed`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    /// The picture's normalised coordinates (0..1, origin top left) to the output frame's: an event FX through the
+    /// event's Pan/Crop and the track's Track Motion, a track FX through Track Motion, an output FX as it is.
+    pub to_frame: Affine,
+    /// The picture's size at full quality (an event FX: its media's; else the project's).
+    pub size: [u32; 2],
+    /// The FX's own time (seconds; event-relative for an event FX).
+    pub at: f64,
+}
+
+/// 10.24: where FX instance `inst` is on frame `fp` of a `w` x `h` project; None when it is not on the frame.
+pub fn placed(fp: &FramePlan, inst: &str, (w, h): (u32, u32)) -> Option<Placed> {
+    let at = |f: &FxEval| f.f("ofx.time") as f64 / (f.f("ofx.fps") as f64).max(1.0);
+    Some(match spot(fp, inst)? {
+        Spot::Output(i) => Placed { to_frame: Affine::scale(1.0, 1.0), size: [w, h], at: at(&fp.out_fx[i]) },
+        Spot::Track(l, i) => Placed { to_frame: l.motion, size: [w, h], at: at(&l.fx[i]) },
+        Spot::Event(l, e, i) => Placed { to_frame: e.place.then(l.motion), size: [e.src.m.w, e.src.m.h], at: at(&e.fx[i]) },
+    })
+}
+
+/// What the input at `s` is made from, as a cache key (its plan up to the FX, the size).
+fn input_key(fp: &FramePlan, s: &Spot, size: [usize; 2], bilinear: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let text = match s {
+        Spot::Event(_, e, i) => format!("e {:?} {:?} {:?} {} {:?}", e.src, e.next, e.flicker, size[0], &e.fx[..*i]),
+        Spot::Track(l, i) => format!("t {:?} {:?} {:?} {:?}", l.items, l.motion, l.persp, &l.fx[..*i]),
+        Spot::Output(i) => format!("o {} {:?} {:?}", fp.alpha, fp.layers, &fp.out_fx[..*i]),
+    };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (text, size, bilinear).hash(&mut h);
+    h.finish()
+}
+
+/// The input of the FX at `s` in frame plan `fp`, `size`, as that frame's own chain makes it: an event FX the event's
+/// source through the resampling, flicker filter and event FX before it; a track FX the track's own frame (its events,
+/// before Track Motion) through the track FX before it; a Video Output FX the composed frame through the output FX
+/// before it. Temporal plug-ins before it in the chain get their current frame there.
+fn input_at(src: &mut dyn Sources, fp: &FramePlan, s: &Spot, [w, h]: [usize; 2], bilinear: bool, k: usize) -> Option<Rgba8Image> {
+    with_around(None, || match s {
+        Spot::Event(_, e, i) => {
+            let (dw, dh) = (w as u32, h as u32);
+            let mut img = match e.src.nested.as_deref() {
+                Some(Nested::Frame(fs)) => Arc::new(compose_nested(fs, src, dw, dh, bilinear, k)),
+                _ => src.get(&e.src, dw, dh)?,
+            };
+            if let Some((n, wt)) = e.next {
+                if let Some(b) = src.get(&SrcAt { m: e.src.m.clone(), sf: Some(n), generator: None, nested: None }, dw, dh) {
+                    blend_frames(Arc::make_mut(&mut img), &b, wt, k);
+                }
+            }
+            if e.flicker {
+                reduce_flicker(Arc::make_mut(&mut img), k);
+            }
+            let mut before = (*e).clone();
+            before.fx.truncate(*i);
+            crate::mvfx::event_fx(Arc::make_mut(&mut img), &before, src, (dw, dh), k);
+            Some(Arc::try_unwrap(img).unwrap_or_else(|a| (*a).clone()))
+        }
+        Spot::Track(l, i) => {
+            let mut layer = Rgba8Image::new([w, h], Rgba8::TRANSPARENT);
+            draw_items(&mut layer, src, l, 1.0, bilinear, k, false);
+            for f in &l.fx[..*i] {
+                vfx::apply(&mut layer, f, k);
+            }
+            Some(layer)
+        }
+        Spot::Output(i) => {
+            let mut acc = compose_layers(fp, src, w, h, bilinear, k);
+            for f in &fp.out_fx[..*i] {
+                vfx::apply(&mut acc, f, k);
+            }
+            Some(acc)
+        }
+    })
+}
+
+/// R33 temporal: the input of OFX instance `inst` (on the frame being composed) `offset` frames away, `size`: composed
+/// from that frame's plan (`FramePlan::around`), kept for the next frames. Further than `plan::REACH` it is the
+/// farthest frame there; where the instance is not on a frame (before its event starts, after it ends) the nearest
+/// frame towards this one that has it. None: no frames around (the caller decides), or none has it (the current frame).
+/// `wide`: the sources are a float project's, seen at 8 bits (kept apart in the cache).
+#[allow(clippy::too_many_arguments)]
+pub fn temporal_input(
+    src: &mut dyn Sources,
+    inst: &str,
+    offset: f64,
+    size: [usize; 2],
+    bilinear: bool,
+    k: usize,
+    wide: bool,
+) -> Option<Arc<Rgba8Image>> {
+    let a = around()?;
+    let reach = crate::plan::REACH;
+    let mut at = a.n + (offset.round() as i64).clamp(-reach, reach);
+    let step = (a.n - at).signum();
+    while at != a.n {
+        if let Some(fp) = a.at(at) {
+            if let Some(s) = spot(fp, inst) {
+                let key = input_key(fp, &s, size, bilinear) ^ wide as u64;
+                if let Some(hit) = INPUTS.with(|c| {
+                    let mut c = c.borrow_mut();
+                    let i = c.iter().position(|e| e.0 == key)?;
+                    let e = c.remove(i)?;
+                    c.push_back(e.clone());
+                    Some(e.1)
+                }) {
+                    return Some(hit);
+                }
+                let img = Arc::new(input_at(src, fp, &s, size, bilinear, k)?);
+                INPUTS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                INPUTS.with(|c| {
+                    let mut c = c.borrow_mut();
+                    c.push_back((key, img.clone()));
+                    while c.iter().map(|e| e.1.pixels.len() * 4).sum::<usize>() > INPUT_CACHE_BYTES && c.len() > 1 {
+                        c.pop_front();
+                    }
+                });
+                return Some(img);
+            }
+        }
+        at += step;
+    }
+    None
+}
+
+/// R33 temporal: the `fetch` of OFX effect `f` (a track or Video Output FX) on a picture of `size`: its input at other
+/// times from the frames around (`temporal_input`).
+pub(crate) fn apply_temporal(img: &mut Rgba8Image, f: &FxEval, src: &mut dyn Sources, bilinear: bool, k: usize) {
+    let (inst, size) = (f.t("ofx.inst").to_string(), img.size);
+    crate::ofx::apply_with(img, f, &mut |layer, offset| {
+        if layer != 0 {
+            return None;
+        }
+        temporal_input(src, &inst, offset, size, bilinear, k, false)
+    });
+}
+
 /// Where `event_image`'s picture `img` lands: its pixels to the event's place, then to `place_out`.
 pub(crate) fn event_to(img: &Rgba8Image, e: &EventPlan, place_out: Affine) -> Affine {
     event_to_size(img.size, e, place_out)
@@ -731,7 +925,12 @@ pub(crate) fn layer_image(src: &mut dyn Sources, l: &TrackPlan, [w, h]: [usize; 
     draw_items(&mut layer, src, l, 1.0, bilinear, k, direct);
     if !direct {
         for f in &l.fx {
-            vfx::apply(&mut layer, f, k);
+            // R33 temporal: the track's own frame at other times, from the frames around this one.
+            if crate::ofx::is_temporal(f.id) {
+                apply_temporal(&mut layer, f, src, bilinear, k);
+            } else {
+                vfx::apply(&mut layer, f, k);
+            }
         }
         let mut moved = Rgba8Image::new([w, h], Rgba8::TRANSPARENT);
         match l.persp {
@@ -753,6 +952,16 @@ pub(crate) fn layer_image(src: &mut dyn Sources, l: &TrackPlan, [w, h]: [usize; 
 /// Bus Track's Fade to Color. A compositing parent's children (just below it) are composited together first, then the
 /// parent over them, then the group through Parent Motion with the Parent Composite Mode.
 pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize) -> Rgba8Image {
+    // R33 temporal: OFX plug-ins that read other frames compose them from the frames around this one.
+    with_around(fp.around.clone(), || {
+        let mut acc = compose_layers(fp, src, w, h, bilinear, k);
+        finish(&mut acc, fp, src, bilinear, k);
+        acc
+    })
+}
+
+/// `compose` up to the Video Output FX: the tracks over black (or transparency).
+fn compose_layers(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize) -> Rgba8Image {
     let mut acc = Rgba8Image::new([w, h], if fp.alpha { Rgba8::TRANSPARENT } else { Rgba8::BLACK });
     let mut group: Option<Rgba8Image> = None;
     let blank = || Rgba8Image::new([w, h], Rgba8::TRANSPARENT);
@@ -793,15 +1002,19 @@ pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, biline
     if let Some(g) = group {
         blend(&mut acc, &g, Composite::SourceAlpha, 1.0, None, false, k);
     }
-    finish(&mut acc, fp, k);
     acc
 }
 
-/// After the tracks: the Video Output FX, then the Video Bus Track's Fade to Color.
-pub(crate) fn finish(acc: &mut Rgba8Image, fp: &FramePlan, k: usize) {
+/// After the tracks: the Video Output FX, then the Video Bus Track's Fade to Color. (R33 temporal: an OFX plug-in
+/// that reads other frames gets the frame composed there through the output FX before it, from `src`.)
+pub(crate) fn finish(acc: &mut Rgba8Image, fp: &FramePlan, src: &mut dyn Sources, bilinear: bool, k: usize) {
     if !fp.out_fx.is_empty() {
         for f in &fp.out_fx {
-            vfx::apply(acc, f, k);
+            if crate::ofx::is_temporal(f.id) {
+                apply_temporal(acc, f, src, bilinear, k);
+            } else {
+                vfx::apply(acc, f, k);
+            }
         }
         // The output is opaque: whatever an output FX made transparent shows black.
         for p in &mut acc.pixels {
@@ -1185,7 +1398,7 @@ pub(crate) mod tests {
         child.child = true;
         let mut parent = track("mask");
         (parent.mode, parent.parent) = (Composite::Multiply, Some((Composite::SourceAlpha, Affine::scale(1.0, 1.0))));
-        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![bg, child, parent] };
+        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![bg, child, parent] };
         let out = compose(&fp, &mut ById, W, H, true, 1);
         assert_eq!((px(&out, 10, 50), px(&out, W - 10, 50)), ([200, 0, 0, 255], [0, 0, 200, 255]));
         // Parent Composite Mode Add: the masked child adds onto the background.
@@ -1214,7 +1427,7 @@ pub(crate) mod tests {
             Motion { w: 0.5, h: 0.5, ..Default::default() },
         );
         l.shadow = Some(Halo { x: 0.3, y: 0.0, blur: 0.0, intensity: 1.0, color: [0.0, 1.0, 0.0] });
-        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] };
+        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![l] };
         let out = compose(&fp, &mut Halves(Rgba8::RED, Rgba8::RED), W, H, true, 1);
         // The picture spans x 48..144; its shadow 30% of 192 (58 px) to the right: green from 144 to 202.
         assert_eq!((px(&out, 100, 54), px(&out, 160, 54), px(&out, 20, 54)), ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]));
@@ -1234,6 +1447,7 @@ pub(crate) mod tests {
             alpha: false,
             fade: None,
             samples: Vec::new(),
+            around: None,
             out_fx: Vec::new(),
             layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())],
         };
@@ -1260,7 +1474,7 @@ pub(crate) mod tests {
         let mut l = layer(vec![Item::Event(event(&m, PanCrop::default(), 1.0))], Composite::ThreeD, 1.0, Motion::default());
         l.persp = Some(h);
         let out = compose(
-            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] },
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![l] },
             &mut Halves(Rgba8::RED, Rgba8::RED),
             W,
             H,
@@ -1286,6 +1500,7 @@ pub(crate) mod tests {
             alpha: false,
             fade: None,
             samples: Vec::new(),
+            around: None,
             out_fx: Vec::new(),
             layers: vec![layer(vec![Item::Event(event(&m, PanCrop::default(), 0.8))], mode, 0.5, Motion::default())],
         };
@@ -1401,6 +1616,7 @@ pub(crate) mod tests {
                 alpha: false,
                 fade: None,
                 samples: Vec::new(),
+                around: None,
                 out_fx: Vec::new(),
                 layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())],
             },
@@ -1420,7 +1636,7 @@ pub(crate) mod tests {
         let (bottom, top) = (l(Rgba8::from_gray(200)), l(Rgba8::from_gray(100)));
         let mut acc = Rgba8Image::new([W, H], Rgba8::BLACK);
         for (layer, c) in [bottom, top] {
-            let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![layer] };
+            let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![layer] };
             let mut s = Halves(c, c);
             for l in &fp.layers {
                 draw_items(&mut acc, &mut s, l, l.opacity, true, 1, true);
@@ -1446,6 +1662,7 @@ pub(crate) mod tests {
             alpha: false,
             fade: None,
             samples: Vec::new(),
+            around: None,
             out_fx: Vec::new(),
             layers: vec![layer(vec![Item::Event(event(&m, flip, 1.0))], Composite::SourceAlpha, 1.0, Motion::default())],
         };
@@ -1496,6 +1713,7 @@ pub(crate) mod tests {
                 alpha: false,
                 fade: None,
                 samples: Vec::new(),
+                around: None,
                 out_fx: Vec::new(),
                 layers: vec![layer(vec![mix()], Composite::SourceAlpha, 1.0, pip)],
             },
@@ -1515,7 +1733,7 @@ pub(crate) mod tests {
         let mut l = layer(vec![mix()], Composite::SourceAlpha, 1.0, pip);
         l.fx = vec![preset_eval(find("milan.fx.brightness_contrast").unwrap(), None)]; // identity
         let with_fx = compose(
-            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] },
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![l] },
             &mut Halves(Rgba8::RED, Rgba8::BLUE),
             W,
             H,
@@ -1538,6 +1756,7 @@ pub(crate) mod tests {
             alpha: false,
             fade: None,
             samples: Vec::new(),
+            around: None,
             out_fx: Vec::new(),
             layers: vec![layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default())],
         };
@@ -1547,7 +1766,7 @@ pub(crate) mod tests {
         let mut l = layer(vec![Item::Event(event(&m, PanCrop::default(), 1.0))], Composite::SourceAlpha, 1.0, Motion::default());
         l.fx = vec![inv.clone()];
         let track = compose(
-            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: Vec::new(), layers: vec![l] },
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![l] },
             &mut Halves(Rgba8::RED, Rgba8::BLUE),
             W,
             H,
@@ -1557,7 +1776,7 @@ pub(crate) mod tests {
         assert!(track.pixels == out.pixels);
         // Video Output FX run on the finished frame, black background included.
         let white = compose(
-            &FramePlan { alpha: false, fade: None, samples: Vec::new(), out_fx: vec![inv], layers: Vec::new() },
+            &FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: vec![inv], layers: Vec::new() },
             &mut Halves(Rgba8::RED, Rgba8::BLUE),
             W,
             H,

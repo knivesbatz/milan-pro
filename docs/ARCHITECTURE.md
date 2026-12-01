@@ -76,6 +76,7 @@ polls their results once per frame.
 | `milan-hw` | 1 at startup | Tests the hardware decoders and encoders once per FFmpeg and driver version (`engine/hw.rs`). |
 | `milan-plugin-scan` | while scanning | Describes new or changed plug-in binaries through host processes. |
 | `milan-ofx-watchdog`, `milan-ofx-button` | per host | Kills a host that does not answer in time; runs an OFX push button off the UI thread. |
+| `milan-ofx-overlay` | 1, from the first OFX overlay shown | Runs OFX overlay requests (draw, pen, keys) in order, off the UI thread, and keeps each instance's last drawing (`engine/ofx/overlay.rs`). |
 | `milan-thumbs` | 1, from the first OFX chooser tile | Renders the choosers' OFX preset and FX Package tiles through the plug-in host in the order they were asked for (tiles scrolled away are dropped), and keeps them in memory and in `%LOCALAPPDATA%\MilanPro\thumbs` (`engine/thumbs/hosted.rs`). |
 | `milan-scopes`, `milan-loudness`, `milan-sync`, `milan-framecache`, `milan-vegas` | on demand | Video Scopes, Loudness Meters, audio-based synchronisation, the disk frame cache writer, VEGAS import. |
 | Thumbnail and waveform workers | a few | Event thumbnails and peaks; they pause while playing. |
@@ -149,19 +150,27 @@ background while editing continues. Every render writes a log of its command and
 Object as every other child, with no window or console. One host process serves one plug-in binary.
 
 - **Control channel:** a named pipe carrying length-prefixed JSON messages, one reply per request
-  (`engine/ofx/proto.rs`, shared by both binaries). OFX requests: `Load`, `Describe`, `Render`, `Button`. Audio
-  requests: `AScan`, `AOpen`, `AProcess`, `AGetState`, `ASetState`, `AEditor`, `AClose`.
+  (`engine/ofx/proto.rs`, shared by both binaries). OFX requests: `Load`, `Describe`, `Render`, `Button`, `Overlay`.
+  Audio requests: `AScan`, `AOpen`, `AProcess`, `AGetState`, `ASetState`, `AEditor`, `AClose`. During a render the
+  host may ask back before it replies (nested requests): `NeedFrame` (an AE-format checkout, an OFX plug-in's Source
+  at another time; Milan writes the frame after the output in shared memory and answers `Frame`) and `NeedValues`
+  (animated OFX parameters at another time; answered with `Values`).
 - **Data channel:** pictures and audio blocks never travel over the pipe. They are written into a shared-memory
   section that both processes map; a request only says where they are.
-- **Watchdog:** each request has a deadline (10 s to load a binary, 2 s to describe a plug-in, 30 s for a render).
+- **Watchdog:** each request has a deadline (10 s to load a binary, 2 s to describe a plug-in, 30 s for a render, its
+  nested requests included; the time Milan spends answering them is not counted).
   A host that misses it is killed; a host that dies is noticed on the pipe. Either way the effect is bypassed for the
   session with a message, and its settings stay in the project.
 - **Scanning:** new or changed binaries are described in a host and the results cached in
   `%LOCALAPPDATA%\MilanPro\plugins.json` by path, size and modified time (`engine/ofx/scan.rs`).
 - **OFX** (`bin/milan-plugin-host/host.rs`, `suites.rs`, `ofx.rs`): hand-written `#[repr(C)]` bindings to the
   OpenFX 1.4 C API and the property, image effect, parameter, memory, multithread, message, progress and time line
-  suites; Filter, General, Transition and Generator contexts at 8-bit, 16-bit, half and float depths. Interact,
-  parametric and GPU suites are not offered.
+  suites; Filter, General, Transition and Generator contexts at 8-bit, 16-bit, half and float depths. Temporal access:
+  a frame whose plug-ins read other frames carries the plans of the frames around it (`plan::Around`), from which
+  `composite::temporal_input` composes the input there (kept per compositing thread); a plug-in of the same binary run
+  while answering goes to a second host (`ofx::HOSTS` by nesting depth). Overlays (`interact.rs`): the interact suite
+  and OFX 1.5's draw suite, whose calls go back to Milan (`engine/ofx/overlay.rs`, a thread of its own) and are painted
+  over the Video Preview (`ui/ofx_overlay.rs`). Parametric and GPU suites are not offered.
 - **VST3** (`vst3.rs`, through the `vst3` crate) and **CLAP** (`clap.rs`, through `clap-sys`): stereo 32-bit float
   effects at the project rate, parameters, state, programs, latency and tail. A VST3 editor (IPlugView) or a CLAP GUI
   (`clap.gui`, embedded Win32) opens in a window the host owns on its own thread (`editor.rs`), per-monitor DPI aware

@@ -35,6 +35,8 @@ pub struct PreviewView {
     split_drag: Option<Pos2>,
     /// The output rotation the frame was last drawn with (the toolbar's Select Left / Right Half go by it).
     rot: u16,
+    /// 10.24: the OFX overlay shown over the frame.
+    ofx: super::ofx_overlay::OverlayUi,
 }
 
 impl Default for PreviewView {
@@ -53,6 +55,7 @@ impl Default for PreviewView {
             snapshot: None,
             split_drag: None,
             rot: 0,
+            ofx: Default::default(),
         }
     }
 }
@@ -60,6 +63,12 @@ impl Default for PreviewView {
 const RIGHT_HALF: [f32; 4] = [0.5, 0.0, 1.0, 1.0];
 
 impl PreviewView {
+    /// 10.24: the OFX overlay's state (where it was drawn).
+    #[cfg(test)]
+    pub fn ofx_overlay(&self) -> &super::ofx_overlay::OverlayUi {
+        &self.ofx
+    }
+
     /// The frame Split-Screen View › Clipboard puts in the region, while it is on (the scopes measure it too).
     pub fn split_snapshot(&self) -> Option<(&Arc<Rgba8Image>, [f32; 4])> {
         self.snapshot.as_ref().filter(|_| self.split && self.split_clipboard).map(|(img, _)| (img, self.split_region))
@@ -206,8 +215,17 @@ fn save_snapshot(preview: &Preview) -> Option<String> {
 }
 
 /// Body: frame in the `preview_bg` surround, a 22 px transport row and the status block. A video FX tile dropped on
-/// the picture goes on the Video Output FX (one undo step).
-pub fn draw_preview(ui: &mut Ui, project: &mut Project, history: &mut History, preview: &mut Preview, view: &mut PreviewView, pb: &mut Playback) {
+/// the picture goes on the Video Output FX (one undo step). 10.24: `overlay`, the OFX FX selected in the FX window
+/// when it has on-screen controls: they are drawn over the frame and take the pen and keys there.
+pub fn draw_preview(
+    ui: &mut Ui,
+    project: &mut Project,
+    history: &mut History,
+    preview: &mut Preview,
+    view: &mut PreviewView,
+    pb: &mut Playback,
+    overlay: Option<&Fx>,
+) {
     let t = theme::get();
     let rect = ui.max_rect();
     let p = ui.painter().clone();
@@ -318,6 +336,11 @@ pub fn draw_preview(ui: &mut Ui, project: &mut Project, history: &mut History, p
         widgets::checkbox(ui, &mut view.show_transport, "Show Transport Bar");
         widgets::checkbox(ui, &mut view.show_stats, "Show Playback Statistics");
     });
+    // 10.24: the selected OFX FX's on-screen controls, over the picture (not while the frame is muted).
+    if let Some(fx) = overlay.filter(|_| !preview.mute) {
+        let input = !view.split && grid.is_none();
+        super::ofx_overlay::show(ui, project, frame, fx, &mut view.ofx, input, t.preview_bg);
+    }
 
     // The transport row and the status block sit on a chrome bar under the picture.
     let bar = Rect::from_min_max(pos2(rect.min.x, video.max.y), rect.max);

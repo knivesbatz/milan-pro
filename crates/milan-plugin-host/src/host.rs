@@ -28,6 +28,8 @@ struct Instance {
     /// Parameters the plug-in wrote during a render action: its own working values (the render scale it saw, a
     /// cache key...), which Milan neither stores nor sets back, or every frame would change the project.
     owned: std::collections::HashSet<String>,
+    /// 10.24: its overlay interact, made when Milan first shows it.
+    interact: Option<Box<crate::interact::Interact>>,
 }
 
 pub struct Host {
@@ -179,6 +181,8 @@ impl Host {
             context: context.into(),
             params: Vec::new(),
             aex: None,
+            temporal: false,
+            overlay: 0,
         };
         if context.is_empty() {
             return Ok(out);
@@ -196,12 +200,22 @@ impl Host {
             out.depths = depths;
         }
         out.params = lock(&ctx.params.params).iter().map(|p| param_desc(&p.name, &p.kind, &p.props)).collect();
+        out.temporal = ctx.props.i0(kOfxImageEffectPropTemporalClipAccess).unwrap_or(0) != 0;
+        out.overlay = if ctx.props.p0(kOfxImageEffectPluginPropOverlayInteractV2) != 0 {
+            2
+        } else if ctx.props.p0(kOfxImageEffectPluginPropOverlayInteractV1) != 0 {
+            1
+        } else {
+            0
+        };
         self.descs.insert(index, (desc, ctx, out.clone()));
         Ok(out)
     }
 
-    pub fn render(&mut self, r: &Render) -> Reply {
-        match self.with_instance(r, true, |h, i, f| h.frame(r, i, f)) {
+    /// One frame. `pipe`: the request's pipe, for asking Milan for the input at other times and animated parameters'
+    /// values there while the plug-in runs (`suites::Nested`).
+    pub fn render(&mut self, r: &Render, pipe: &mut std::fs::File) -> Reply {
+        match self.with_instance(r, true, Some(pipe as *mut std::fs::File as usize), |h, i, f| h.frame(r, i, f)) {
             Ok(o) => Reply::Rendered(o),
             Err(e) => Reply::Error(e),
         }
@@ -227,18 +241,49 @@ impl Host {
             }
             Ok(())
         };
-        match self.with_instance(r, false, run) {
+        match self.with_instance(r, false, None, run) {
             Ok(o) => Reply::Rendered(o),
             Err(e) => Reply::Error(e),
         }
     }
 
+    /// 10.24: the instance's overlay interact (made the first time): `op`, then a draw. What the plug-in set while
+    /// handling a pen or key event comes back as its edits (a gesture of the user's, as a button's).
+    pub fn overlay(&mut self, r: &Render, view: &crate::proto::OverlayView, op: &crate::proto::OverlayOp) -> Reply {
+        let index = r.index;
+        let mut drawing = None;
+        let run = |h: &Host, i: &mut Instance, f: &Frame| {
+            if i.interact.is_none() {
+                let entry = h.descs.get(&index).map_or(0, |d| {
+                    let p = &d.1.props;
+                    Some(p.p0(kOfxImageEffectPluginPropOverlayInteractV2))
+                        .filter(|&e| e != 0)
+                        .unwrap_or_else(|| p.p0(kOfxImageEffectPluginPropOverlayInteractV1))
+                });
+                if entry == 0 {
+                    return Err("the plug-in has no overlay".to_string());
+                }
+                // SAFETY: the plug-in set this property to its interact's entry point (OfxPluginEntryPoint).
+                let entry: OfxPluginEntryPoint = unsafe { std::mem::transmute::<usize, OfxPluginEntryPoint>(entry) };
+                i.interact = Some(crate::interact::Interact::create(entry, i.effect.handle() as *const _, view)?);
+            }
+            let o = i.interact.as_ref().expect("made");
+            drawing = Some(o.run(i.effect.handle() as *const _, view, f.time, op));
+            Ok(())
+        };
+        match self.with_instance(r, false, None, run) {
+            Ok(o) => Reply::Rendered(Outcome { overlay: drawing, ..o }),
+            Err(e) => Reply::Error(e),
+        }
+    }
+
     /// Run `run` on the instance `r` names (made if needed, with Milan's values applied), then report what the plug-in
-    /// changed. `picture`: the request carries a frame in shared memory.
+    /// changed. `picture`: the request carries a frame in shared memory; `pipe`: Milan answers nested requests on it.
     fn with_instance(
         &mut self,
         r: &Render,
         picture: bool,
+        pipe: Option<usize>,
         run: impl FnOnce(&Host, &mut Instance, &Frame) -> Result<(), String>,
     ) -> Result<Outcome, String> {
         // Messages from before this request belong to nothing.
@@ -278,21 +323,34 @@ impl Host {
         };
         let key = (r.instance.clone(), r.index, r.depth);
         self.clock += 1;
-        let (mut inst, fresh) = match self.instances.remove(&key) {
-            Some(i) => (i, false),
-            None => {
-                self.evict();
-                (self.create(r, &ctx.context, frame)?, true)
-            }
-        };
-        inst.used = self.clock;
-        set_frame_props(&inst.effect, &frame);
-        *lock(&inst.effect.frame) = frame;
-        self.apply_values(r, &ctx.context, &mut inst, &frame);
-        let res = run(self, &mut inst, &frame);
-        let out = self.outcome(&mut inst, &ctx.context, fresh, fresh && !r.restored);
-        self.instances.insert(key, inst);
-        res.map(|_| out)
+        // Milan's way back, for the whole request (instance changed and frames needed may ask too). A frame Milan sends
+        // goes after the output, when the memory has room for it.
+        let slot = r.out as usize + n as usize;
+        let room = picture && (slot as u64).checked_add(n).is_some_and(|end| end <= r.shm_size);
+        *lock(&suites::NESTED) = pipe.map(|p| {
+            let animated = r.animated.iter().cloned().collect();
+            suites::Nested::new(p, base, slot, n as usize, time, r.temporal && room, animated)
+        });
+        let res = (|| {
+            let (mut inst, fresh) = match self.instances.remove(&key) {
+                Some(i) => (i, false),
+                None => {
+                    self.evict();
+                    (self.create(r, &ctx.context, frame)?, true)
+                }
+            };
+            inst.used = self.clock;
+            set_frame_props(&inst.effect, &frame);
+            set_time_props(&inst.effect, r);
+            *lock(&inst.effect.frame) = frame;
+            self.apply_values(r, &ctx.context, &mut inst, &frame);
+            let res = run(self, &mut inst, &frame);
+            let out = self.outcome(&mut inst, &ctx.context, fresh, fresh && !r.restored);
+            self.instances.insert(key, inst);
+            res.map(|_| out)
+        })();
+        let fetched = lock(&suites::NESTED).take().map(|n| n.fetched).unwrap_or_default();
+        res.map(|out| Outcome { fetched, ..out })
     }
 
     /// Milan's values into the instance: those that differ from what it holds are set, then instance changed runs for
@@ -430,6 +488,31 @@ impl Host {
             out.d(&cstring(&format!("OfxImageClipPropRoI_{}", c.name)), &rod);
         }
         self.call(index, kOfxImageEffectActionGetRegionsOfInterest, e.handle(), Some(&a), Some(&out));
+        // Temporal access: the frames of its Source the plug-in says it needs are fetched from Milan now, once each
+        // (`suites::Nested` keeps them for the render; at most `MAX_FETCH`).
+        if e.props.i0(kOfxImageEffectPropTemporalClipAccess).unwrap_or(0) != 0 {
+            let a = Props::default();
+            a.d(kOfxPropTime, &[f.time]);
+            a.d(kOfxImageEffectPropRenderScale, &scale);
+            let out = Props::default();
+            for c in lock(&e.clips).iter().filter(|c| c.name != "Output") {
+                out.d(&cstring(&format!("OfxImageClipPropFrameRange_{}", c.name)), &[f.time, f.time]);
+            }
+            if self.call(index, kOfxImageEffectActionGetFramesNeeded, e.handle(), Some(&a), Some(&out)) == kOfxStatOK {
+                let ranges = out.get_d(c"OfxImageClipPropFrameRange_Source");
+                if let Some(n) = lock(&suites::NESTED).as_mut() {
+                    'all: for r in ranges.chunks_exact(2) {
+                        let (lo, hi) = (r[0].min(r[1]).round() as i64, r[0].max(r[1]).round() as i64);
+                        for k in lo..=hi.min(lo + suites::MAX_FETCH as i64) {
+                            n.frame(k as f64);
+                            if n.fetched.len() >= suites::MAX_FETCH {
+                                break 'all;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Identity: one of the inputs passes through.
         let a = Props::default();
         a.d(kOfxPropTime, &[f.time]);
@@ -441,7 +524,14 @@ impl Host {
         out.d(kOfxPropTime, &[f.time]);
         if self.call(index, kOfxImageEffectActionIsIdentity, e.handle(), Some(&a), Some(&out)) == kOfxStatOK {
             let name = out.s0(kOfxPropName);
-            let from = f.data(&name);
+            let mut from = f.data(&name);
+            // Its input at another time passes through.
+            let at = out.get_d(kOfxPropTime).first().copied().unwrap_or(f.time);
+            if name == "Source" && (at - f.time).abs() > 1e-6 {
+                if let Some(p) = lock(&suites::NESTED).as_mut().and_then(|n| n.frame(at)) {
+                    from = p as usize;
+                }
+            }
             if from != 0 && name != "Output" {
                 let n = f.w as usize * f.h as usize * f.depth.bpp();
                 // SAFETY: both regions are inside the mapping and do not overlap.
@@ -535,7 +625,7 @@ impl Host {
                     .collect()
             })
             .unwrap_or_default();
-        Ok(Instance { effect: e, sent, began: None, used: self.clock, state, owned: Default::default() })
+        Ok(Instance { effect: e, sent, began: None, used: self.clock, state, owned: Default::default(), interact: None })
     }
 
     fn end_sequence(&self, index: u32, e: &Effect, scale: f64) {
@@ -557,6 +647,9 @@ impl Host {
     }
 
     fn destroy(&self, index: u32, i: Instance) {
+        if let Some(o) = &i.interact {
+            o.destroy();
+        }
         if let Some(scale) = i.began {
             self.end_sequence(index, &i.effect, scale);
         }
@@ -587,6 +680,19 @@ fn set_frame_props(e: &Effect, f: &Frame) {
         }
         c.props.s(kOfxImageEffectPropPreMultiplication, kOfxImagePreMultiplied);
         c.props.d(kOfxImagePropPixelAspectRatio, &[f.par]);
+    }
+}
+
+/// The input clips' frame range (Milan's, when it knows it: an event FX's event) and which parameters animate.
+fn set_time_props(e: &Effect, r: &Render) {
+    let range = r.range.unwrap_or([0.0, 1e6]);
+    for c in lock(&e.clips).iter().filter(|c| c.name != "Output") {
+        c.props.d(kOfxImageEffectPropFrameRange, &range);
+        c.props.d(kOfxImageEffectPropUnmappedFrameRange, &range);
+    }
+    for p in lock(&e.params.params).iter() {
+        p.props.i(kOfxParamPropIsAnimating, r.animated.contains(&p.name) as c_int);
+        lock(&p.at_time).clear();
     }
 }
 

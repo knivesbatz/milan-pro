@@ -15,6 +15,7 @@ mod clap;
 mod dmo;
 mod editor;
 mod host;
+mod interact;
 #[path = "../../milan-engine/src/aplug/layout.rs"]
 mod layout;
 mod ofx;
@@ -76,7 +77,7 @@ fn main() {
             },
             Req::Render(r) => match &mut aexm {
                 Some(m) => m.render(&r, &mut pipe),
-                None => host.render(&r),
+                None => host.render(&r, &mut pipe),
             },
             // An AE-format effect has no push buttons; making the instance waits for its first frame.
             Req::Button(r, name) => match &aexm {
@@ -87,7 +88,11 @@ fn main() {
                 Some(m) => m.flatten(index, &instance),
                 None => Reply::Error("no AE-format effect is loaded".into()),
             },
-            Req::Frame(_) => Reply::Error("no frame was asked for".into()),
+            Req::Frame(_) | Req::Values(_) => Reply::Error("nothing was asked for".into()),
+            Req::Overlay(r, view, op) => match &aexm {
+                Some(_) => Reply::Error("an AE-format effect has no overlay".into()),
+                None => host.overlay(&r, &view, &op),
+            },
             Req::Panic => panic!("asked to panic"),
             Req::GpuCheck => host::gpu_check(),
             Req::AScan => match &mut audio {
