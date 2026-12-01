@@ -1,6 +1,7 @@
 //! Test plug-ins for Milan Pro's VST3 host, written against the raw VST3 COM API as a C++ plug-in would be:
 //! "Milan Test Gain" (a component and a separate controller: gain and wet parameters, a 64-sample delay line whose
-//! latency is reported, a program list of three programs, state, and an IPlugView that fills a colour),
+//! latency is reported, a program list of three programs, state, and an IPlugView that fills a colour, 320 x 200 times
+//! its content scale (IPlugViewContentScaleSupport), and sets Wet to 0.25 when it gets the W key (onKeyDown)),
 //! "Milan Test Crash" (a single-component effect whose process writes to a null pointer) and "Milan Test Hang"
 //! (a single-component effect whose process never returns).
 #![allow(non_snake_case, clippy::missing_safety_doc)]
@@ -475,7 +476,8 @@ impl IEditControllerTrait for GainController {
         if name.is_null() || unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes() != b"editor" {
             return std::ptr::null_mut();
         }
-        ComWrapper::new(ColorView::default()).to_com_ptr::<IPlugView>().map_or(std::ptr::null_mut(), |p| p.into_raw())
+        let view = ColorView { handler: Mutex::new(lock(&self.handler).clone()), ..Default::default() };
+        ComWrapper::new(view).to_com_ptr::<IPlugView>().map_or(std::ptr::null_mut(), |p| p.into_raw())
     }
 }
 
@@ -560,11 +562,30 @@ impl IUnitInfoTrait for GainController {
 #[derive(Default)]
 struct ColorView {
     hwnd: Mutex<usize>,
+    /// The size the host set (onSize); (0, 0) until then: 320 x 200 times the scale.
     size: Mutex<(i32, i32)>,
+    scale: Mutex<Option<f32>>,
+    /// The controller's component handler, for the W key's edit.
+    handler: Mutex<Option<ComPtr<IComponentHandler>>>,
+}
+
+impl ColorView {
+    fn current(&self) -> (i32, i32) {
+        let (w, h) = *lock(&self.size);
+        let s = lock(&self.scale).unwrap_or(1.0);
+        if w > 0 { (w, h) } else { ((320.0 * s).round() as i32, (200.0 * s).round() as i32) }
+    }
 }
 
 impl Class for ColorView {
-    type Interfaces = (IPlugView,);
+    type Interfaces = (IPlugView, IPlugViewContentScaleSupport);
+}
+
+impl IPlugViewContentScaleSupportTrait for ColorView {
+    unsafe fn setContentScaleFactor(&self, factor: IPlugViewContentScaleSupport_::ScaleFactor) -> tresult {
+        *lock(&self.scale) = Some(factor);
+        kResultOk
+    }
 }
 
 #[cfg(windows)]
@@ -615,8 +636,7 @@ impl IPlugViewTrait for ColorView {
     }
 
     unsafe fn attached(&self, parent: *mut c_void, _t: FIDString) -> tresult {
-        let (w, h) = *lock(&self.size);
-        let (w, h) = if w > 0 { (w, h) } else { (320, 200) };
+        let (w, h) = self.current();
         #[cfg(windows)]
         {
             let hwnd = unsafe { win::create(parent as _, w, h) };
@@ -644,8 +664,19 @@ impl IPlugViewTrait for ColorView {
         kResultFalse
     }
 
-    unsafe fn onKeyDown(&self, _key: char16, _code: i16, _mods: i16) -> tresult {
-        kResultFalse
+    /// W sets Wet to 0.25, as a gesture through the component handler; every other key is the host's.
+    unsafe fn onKeyDown(&self, key: char16, _code: i16, _mods: i16) -> tresult {
+        if key != b'w' as char16 {
+            return kResultFalse;
+        }
+        if let Some(h) = lock(&self.handler).clone() {
+            unsafe {
+                h.beginEdit(1);
+                h.performEdit(1, 0.25);
+                h.endEdit(1);
+            }
+        }
+        kResultTrue
     }
 
     unsafe fn onKeyUp(&self, _key: char16, _code: i16, _mods: i16) -> tresult {
@@ -653,8 +684,7 @@ impl IPlugViewTrait for ColorView {
     }
 
     unsafe fn getSize(&self, size: *mut ViewRect) -> tresult {
-        let (w, h) = *lock(&self.size);
-        let (w, h) = if w > 0 { (w, h) } else { (320, 200) };
+        let (w, h) = self.current();
         unsafe { *size = ViewRect { left: 0, top: 0, right: w, bottom: h } };
         kResultOk
     }

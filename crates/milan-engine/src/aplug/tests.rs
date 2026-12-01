@@ -390,7 +390,9 @@ fn editor_opens_off_screen_and_closes_with_the_host() {
     let [g, ..] = ids();
     let fx = fx_of(&g, &[]);
     let st = editor(&fx, EditorOp::Open { x: 100, y: 100, offscreen: true, title: "Milan Test Gain".into() }).unwrap();
-    assert!(st.open && st.w == 320 && st.h == 200 && st.hwnd != 0, "{st:?}");
+    // 10.24: 320 x 200 at the window's content scale (its DPI).
+    let at = |v: f64| (v * st.scale as f64 / 100.0).round() as u32;
+    assert!(st.open && st.scale >= 100 && st.w == at(320.0) && st.h == at(200.0) && st.hwnd != 0, "{st:?}");
     assert_eq!(editor_state(&fx.id).map(|e| e.open), Some(true));
     // The window exists in the host process and is not the foreground window.
     #[cfg(windows)]
@@ -446,6 +448,32 @@ fn editor_scale(scale: Option<&str>) {
             None => std::env::remove_var("MILAN_EDITOR_SCALE"),
         }
     }
+}
+
+/// 10.24: a VST3 editor is given the window's content scale (IPlugViewContentScaleSupport: the test view is 320 x 200
+/// times it) and the keys pressed in its window (onKeyDown: W sets Wet to 0.25, with its gesture); a key the plug-in
+/// does not take makes no edit.
+#[test]
+#[ignore]
+fn vst3_editor_scales_and_takes_keys() {
+    editor_scale(Some("1.5"));
+    registered();
+    let [g, ..] = ids();
+    let fx = fx_of(&g, &[]);
+    let st = editor(&fx, EditorOp::Open { x: 0, y: 0, offscreen: true, title: "scaled".into() }).unwrap();
+    assert_eq!((st.scale, st.w, st.h), (150, 480, 300), "{st:?}");
+    let _ = take_edits();
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN};
+        PostMessageW(st.hwnd as usize as _, WM_KEYDOWN, b'Q' as usize, 0);
+        assert_eq!(await_edit(&fx, "p1").0, None, "Q is not the plug-in's");
+        PostMessageW(st.hwnd as usize as _, WM_KEYDOWN, b'W' as usize, 0);
+    }
+    let (v, gestures) = await_edit(&fx, "p1");
+    assert_eq!(v, Some(0.25));
+    assert_eq!(gestures, [("p1".to_string(), true), ("p1".to_string(), false)]);
+    editor_scale(None);
 }
 
 /// 10.24 acceptance: a CLAP plug-in's GUI (`clap.gui`, embedded Win32) opens in a host-owned window, off-screen and

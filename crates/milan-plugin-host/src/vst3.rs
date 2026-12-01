@@ -468,6 +468,58 @@ struct PlugView {
     frame: ComWrapper<Frame>,
     wanted: Arc<Mutex<Option<(u32, u32)>>>,
     attached: bool,
+    /// 10.24: the window's content scale.
+    scale: f64,
+}
+
+impl PlugView {
+    /// IPlugViewContentScaleSupport, when the view has it (a view without it scales itself, or not at all).
+    fn send_scale(&self) {
+        if let Some(s) = self.view.cast::<IPlugViewContentScaleSupport>() {
+            unsafe { s.setContentScaleFactor(self.scale as f32) };
+        }
+    }
+}
+
+/// 10.24: VST3's VirtualKeyCodes (keycodes.h) for the Windows keys that have one; letters, digits and punctuation go as
+/// their character with code 0.
+fn vst_key(vk: u32) -> i16 {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    let k = match vk as u16 {
+        VK_BACK => 1,
+        VK_TAB => 2,
+        VK_CLEAR => 3,
+        VK_RETURN => 4,
+        VK_PAUSE => 5,
+        VK_ESCAPE => 6,
+        VK_SPACE => 7,
+        VK_NEXT => 16,
+        VK_END => 9,
+        VK_HOME => 10,
+        VK_LEFT => 11,
+        VK_UP => 12,
+        VK_RIGHT => 13,
+        VK_DOWN => 14,
+        VK_PRIOR => 15,
+        VK_INSERT => 21,
+        VK_DELETE => 22,
+        VK_HELP => 23,
+        k @ VK_NUMPAD0..=VK_NUMPAD9 => 24 + (k - VK_NUMPAD0) as u32,
+        VK_MULTIPLY => 34,
+        VK_ADD => 35,
+        VK_SEPARATOR => 36,
+        VK_SUBTRACT => 37,
+        VK_DECIMAL => 38,
+        VK_DIVIDE => 39,
+        k @ VK_F1..=VK_F12 => 40 + (k - VK_F1) as u32,
+        VK_NUMLOCK => 52,
+        VK_SCROLL => 53,
+        VK_SHIFT => 54,
+        VK_CONTROL => 55,
+        VK_MENU => 56,
+        _ => 0,
+    };
+    k as i16
 }
 
 impl View for PlugView {
@@ -478,6 +530,8 @@ impl View for PlugView {
             }
             let frame = self.frame.as_com_ref::<IPlugFrame>().map_or(std::ptr::null_mut(), |r| r.as_ptr());
             self.view.setFrame(frame);
+            // 10.24: the scale before the size, so the size is the scaled one.
+            self.send_scale();
             let mut r = ViewRect { left: 0, top: 0, right: 400, bottom: 300 };
             self.view.getSize(&mut r);
             if !ok(self.view.attached(hwnd, kPlatformTypeHWND)) {
@@ -507,6 +561,24 @@ impl View for PlugView {
 
     fn wanted(&mut self) -> Option<(u32, u32)> {
         lock(&self.wanted).take()
+    }
+
+    fn scale(&mut self, scale: f64) {
+        self.scale = scale;
+        if self.attached {
+            self.send_scale();
+        }
+    }
+
+    fn key(&mut self, down: bool, vk: u32, ch: u16, mods: i16) -> bool {
+        if !self.attached {
+            return false;
+        }
+        let code = vst_key(vk);
+        // A key with a code goes without a character (keycodes.h); letters go lower-case, as VSTGUI sends them.
+        let ch = if code != 0 { 0 } else { char::from_u32(ch as u32).map_or(ch, |c| c.to_ascii_lowercase() as u16) };
+        let r = unsafe { if down { self.view.onKeyDown(ch, code, mods) } else { self.view.onKeyUp(ch, code, mods) } };
+        r == kResultTrue
     }
 }
 
@@ -829,7 +901,7 @@ impl Module {
                 let view = unsafe { ComPtr::from_raw(v) }.ok_or("the plug-in has no editor")?;
                 let wanted = Arc::new(Mutex::new(None));
                 let frame = ComWrapper::new(Frame { wanted: wanted.clone() });
-                let pv = PlugView { view, frame, wanted, attached: false };
+                let pv = PlugView { view, frame, wanted, attached: false, scale: 1.0 };
                 me.editor = Some(Editor::open(Box::new(pv), title, *x, *y, *offscreen)?);
             }
             EditorOp::Close => {
