@@ -519,6 +519,29 @@ pub fn set_tags(project: &mut Project, ids: &[String], tags: &[String]) -> bool 
     changed
 }
 
+/// R45a: Media Tags on several items: each of `ids` gets the tags of `add` it lacks and loses those of `remove`, keeping
+/// its others (in their order); tags compare ignoring case. True when an item changed (marked modified).
+pub fn edit_tags(project: &mut Project, ids: &[String], add: &[String], remove: &[String]) -> bool {
+    let same = |a: &str, b: &str| a.to_lowercase() == b.trim().to_lowercase();
+    let mut changed = false;
+    for m in project.media_pool.iter_mut().filter(|m| ids.contains(&m.id)) {
+        let mut tags: Vec<String> = m.tags.iter().filter(|t| !remove.iter().any(|r| same(t, r))).cloned().collect();
+        for a in add.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            if !tags.iter().any(|t| same(t, a)) {
+                tags.push(a.to_string());
+            }
+        }
+        if tags != m.tags {
+            m.tags = tags;
+            changed = true;
+        }
+    }
+    if changed {
+        project.mark_modified();
+    }
+    changed
+}
+
 /// "interview, b roll ,  Day 1" -> the tags.
 pub fn parse_tags(s: &str) -> Vec<String> {
     s.split([',', ';']).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()

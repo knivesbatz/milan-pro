@@ -100,6 +100,9 @@ the minor number for feature releases, the patch number for fixes.
   when the preferences are applied.
 - Import Preferences: the plug-ins the file turns off or on and its OFX and plug-in folders take effect at once (the
   choosers and renders followed them only after a rescan or a restart).
+- Project Media › Media Tags on several items: OK adds the tags added in the dialog to each item and takes off the ones
+  removed, keeping each item's other tags (every item got the first one's tags); the box shows the tags all of them
+  have, and the tags only some have are listed apart, each left alone unless set for all or none.
 
 ## 0.14.0
 

@@ -487,9 +487,12 @@ pub fn draw_media_browser(
             }
         }
         Some((i, ItemCmd::Tags)) => {
-            let ids = ids(view, i);
-            let text = project.media_pool[i].tags.join(", ");
-            view.dlg = Some(Dlg::Tags { ids, text });
+            let mut ids = ids(view, i);
+            // The item clicked first.
+            if let Some(k) = ids.iter().position(|id| *id == project.media_pool[i].id) {
+                ids[..=k].rotate_right(1);
+            }
+            view.dlg = Some(Dlg::tags(project, ids));
         }
         Some((_, ItemCmd::Search)) => view.dlg = Some(Dlg::search(view.search.as_deref().unwrap_or(""), None)),
         Some((i, ItemCmd::FileProps)) => actions.push(WinAction::FileProps(project.media_pool[i].id.clone())),
@@ -888,10 +891,50 @@ enum Dlg {
         edit: Option<String>,
         name: String,
     },
+    /// The items, the box's text, the tags every item had (`text` at first) and those only some had, each with what
+    /// OK does to it: None leaves it as each item has it, Some(true) gives it to all, Some(false) takes it from all.
     Tags {
         ids: Vec<String>,
         text: String,
+        common: Vec<String>,
+        mixed: Vec<(String, Option<bool>)>,
     },
+}
+
+/// Tag lists compare ignoring case.
+fn has_tag(list: &[String], t: &str) -> bool {
+    list.iter().any(|x| x.to_lowercase() == t.to_lowercase())
+}
+
+impl Dlg {
+    /// Media Tags for the items `ids` (the one clicked first): the box holds the tags they all have; the others, on some
+    /// of them only, are listed apart, each left as it is unless set for all or none.
+    fn tags(project: &Project, ids: Vec<String>) -> Dlg {
+        let items: Vec<&MediaItem> = ids.iter().filter_map(|id| project.media_pool.iter().find(|m| m.id == *id)).collect();
+        let first = items.first().map_or(&[][..], |m| &m.tags[..]);
+        let common: Vec<String> = first.iter().filter(|t| items.iter().all(|m| has_tag(&m.tags, t))).cloned().collect();
+        let mut mixed: Vec<(String, Option<bool>)> = Vec::new();
+        for t in items.iter().flat_map(|m| &m.tags) {
+            if !has_tag(&common, t) && !mixed.iter().any(|(m, _)| m.to_lowercase() == t.to_lowercase()) {
+                mixed.push((t.clone(), None));
+            }
+        }
+        Dlg::Tags { ids, text: common.join(", "), common, mixed }
+    }
+}
+
+/// Media Tags' OK on the items `ids`: one item takes the tags typed; several each get the tags typed (and those of
+/// `mixed` set for all) and lose the ones of `common` taken out of the box (and those of `mixed` set for none), keeping
+/// their others. True when something changed.
+fn tags_ok(project: &mut Project, ids: &[String], text: &str, common: &[String], mixed: &[(String, Option<bool>)]) -> bool {
+    let typed = library::parse_tags(text);
+    if ids.len() < 2 {
+        return library::set_tags(project, ids, &typed);
+    }
+    let set = |all: bool| mixed.iter().filter(move |(_, s)| *s == Some(all)).map(|(t, _)| t.clone());
+    let add: Vec<String> = typed.iter().cloned().chain(set(true)).collect();
+    let remove: Vec<String> = common.iter().cloned().chain(set(false)).filter(|t| !has_tag(&typed, t)).collect();
+    library::edit_tags(project, ids, &add, &remove)
 }
 
 /// One criterion of Search Media Bins: a field, an operator and a value.
@@ -1100,13 +1143,42 @@ fn show_dialog(ctx: &Context, project: &mut Project, history: &mut History, view
                 None => done = close,
             }
         }
-        Dlg::Tags { ids, text } => {
-            let known = view.cache.as_ref().map(|c| c.tags.iter().map(|t| t.0.clone()).collect::<Vec<_>>()).unwrap_or_default();
+        Dlg::Tags { ids, text, common, mixed } => {
+            // The tags only some of the items have are listed apart (below), not here.
+            let known: Vec<String> = view
+                .cache
+                .as_ref()
+                .map(|c| c.tags.iter().map(|t| t.0.clone()).filter(|t| !mixed.iter().any(|(m, _)| m.to_lowercase() == t.to_lowercase())).collect())
+                .unwrap_or_default();
             let title = if ids.len() > 1 { format!("Media Tags ({} items)", ids.len()) } else { "Media Tags".to_string() };
-            let (hit, close) = super::dialogs::modal(ctx, "media_tags", &title, vec2(380.0, 170.0), |ui| {
-                ui.label("Tags, separated by commas:");
+            let height = if mixed.is_empty() { 170.0 } else { 230.0 };
+            let (hit, close) = super::dialogs::modal(ctx, "media_tags", &title, vec2(380.0, height), |ui| {
+                ui.label(if ids.len() > 1 { "Tags all of these items have, separated by commas:" } else { "Tags, separated by commas:" });
                 let r = widgets::edit(ui, TextEdit::singleline(text).desired_width(f32::INFINITY).hint_text("interview, b roll, day 1"));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if !mixed.is_empty() {
+                    // Mixed: a tag some items have, left as it is (each keeps or lacks it) until set for all or none.
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("On some items:");
+                        for (t, state) in mixed.iter_mut() {
+                            let (label, on) = match state {
+                                None => (format!("{t} (some)"), false),
+                                Some(true) => (format!("{t} (all)"), true),
+                                Some(false) => (format!("{t} (none)"), false),
+                            };
+                            let rich = if *state == Some(false) { RichText::new(label).strikethrough() } else { RichText::new(label) };
+                            if ui.selectable_label(on, rich).on_hover_text("Click: give it to all, take it from all, or leave it as it is").clicked()
+                            {
+                                *state = match state {
+                                    None => Some(true),
+                                    Some(true) => Some(false),
+                                    Some(false) => None,
+                                };
+                            }
+                        }
+                    });
+                }
                 if !known.is_empty() {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -1130,7 +1202,7 @@ fn show_dialog(ctx: &Context, project: &mut Project, history: &mut History, view
             });
             match hit {
                 Some(0) => {
-                    changed = library::set_tags(project, ids, &library::parse_tags(text));
+                    changed = tags_ok(project, ids, text, common, mixed);
                     done = true;
                 }
                 Some(_) => done = true,
@@ -1360,6 +1432,36 @@ mod tests {
         click(&mut v, &items, Some(1), 4, true, false); // Ctrl E: E is the new anchor
         click(&mut v, &items, Some(4), 2, false, true);
         assert_eq!(v.sel, [3, 4, 2]);
+    }
+
+    /// Media Tags on two items: a tag added in the dialog is added to each and one taken off goes from each; each keeps
+    /// its other tags (OK gave every item the first one's tags).
+    #[test]
+    fn media_tags_on_several_items_keep_each_item_s_own_tags() {
+        let mut p = Project::new("t");
+        let item = |id: &str, tags: &[&str]| MediaItem { id: id.into(), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() };
+        p.media_pool = vec![item("a", &["interview", "day 1"]), item("b", &["b roll", "day 1"])];
+        let ids = vec!["a".to_string(), "b".to_string()];
+        let Dlg::Tags { ids, mut text, common, mut mixed } = Dlg::tags(&p, ids) else { panic!() };
+        // The user takes "day 1" off and types "keep".
+        let mut typed: Vec<String> = library::parse_tags(&text).into_iter().filter(|t| t != "day 1").collect();
+        typed.push("keep".into());
+        text = typed.join(", ");
+        assert!(tags_ok(&mut p, &ids, &text, &common, &mixed));
+        let tags = |p: &Project, k: usize| p.media_pool[k].tags.clone();
+        assert_eq!((tags(&p, 0), tags(&p, 1)), (vec!["interview".to_string(), "keep".into()], vec!["b roll".to_string(), "keep".into()]));
+        // The mixed state: the box holds what both have, the others are listed apart and left alone unless set.
+        assert_eq!((text.as_str(), common), ("keep", vec!["day 1".to_string()]));
+        let Dlg::Tags { text, common, mixed: m2, .. } = Dlg::tags(&p, ids.clone()) else { panic!() };
+        assert_eq!((text.as_str(), m2.clone()), ("keep", vec![("interview".to_string(), None), ("b roll".to_string(), None)]));
+        assert!(!tags_ok(&mut p, &ids, &text, &common, &m2), "nothing set: nothing changes");
+        mixed = m2;
+        (mixed[0].1, mixed[1].1) = (Some(true), Some(false));
+        assert!(tags_ok(&mut p, &ids, &text, &common, &mixed));
+        assert_eq!((tags(&p, 0), tags(&p, 1)), (vec!["interview".to_string(), "keep".into()], vec!["keep".to_string(), "interview".into()]));
+        // One item: the box is its tags, as typed.
+        assert!(tags_ok(&mut p, &ids[..1], "Keep, new", &[], &[]));
+        assert_eq!(tags(&p, 0), ["Keep", "new"]);
     }
 
     /// The criteria rows make the query, and a query reads back into the same rows.
