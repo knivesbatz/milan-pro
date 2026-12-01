@@ -35,11 +35,11 @@ Each row has exactly one status, in its own column:
 | Status | VEGAS Pro 15 OFX plug-ins | Named in VEGAS 15's Vfx1.xml but not in its binary | VEGAS DirectX audio plug-ins | VEGAS legacy video plug-ins | Third-party and test plug-ins, and interfaces | All |
 |---|---|---|---|---|---|---|
 | Native equivalent | 43 | 13 | 0 | 0 | 0 | 56 |
-| Standard interface | 0 | 0 | 0 | 0 | 25 | 25 |
+| Standard interface | 0 | 0 | 0 | 0 | 29 | 29 |
 | Adapter | 0 | 0 | 16 | 0 | 0 | 16 |
 | Unsupported | 36 | 16 | 22 | 7 | 2 | 83 |
 | Needs investigation | 0 | 0 | 1 | 0 | 3 | 4 |
-| **Rows** | 79 | 29 | 39 | 7 | 30 | 184 |
+| **Rows** | 79 | 29 | 39 | 7 | 34 | 188 |
 
 #### VEGAS Pro 15 OFX plug-ins (installed bundles) (79)
 
@@ -223,7 +223,7 @@ The pre-OFX generation, one row per DLL (the effects inside are not listed by an
 | VEGAS Video Plug-In Pack | `vfx1.dll` |  |  |  | VEGAS-private plug-in interface from before OFX, with no SDK; licensed with VEGAS |  |  |
 | VEGAS Video Plugins | `vidpcore.dll` |  |  |  | VEGAS-private plug-in interface from before OFX, with no SDK; licensed with VEGAS |  |  |
 
-#### Third-party and test plug-ins, and interfaces (30)
+#### Third-party and test plug-ins, and interfaces (34)
 
 **Only Milan Pro's own test plug-ins have been run.** They are written against Milan Pro's own reading of each interface, so they prove the hosts consistent with themselves, not that every third-party plug-in works. No third-party OFX, VST3, CLAP or AE-format plug-in has been run yet; those named below are candidates. The tests marked `#[ignore]` in the source need the built plug-in host: `cargo build --release`, then `cargo test --release -p milan-engine -- --ignored --test-threads=1 ofx:: aplug:: aex::`.
 
@@ -237,6 +237,10 @@ The pre-OFX generation, one row per DLL (the effects inside are not listed by an
 | Milan Test Dissolve (com.meridiannle.test.dissolve) | tools/ofx-test-plugin (Milan's own) |  | OFX: Transition context |  |  |  | `engine::ofx::tests::transition_and_generator_render_through_the_host` |
 | Milan Test Solid (com.meridiannle.test.solid) | tools/ofx-test-plugin (Milan's own) |  | OFX: Generator context |  |  |  | `engine::ofx::tests::transition_and_generator_render_through_the_host` |
 | Milan Test Params (com.meridiannle.test.params) | tools/ofx-test-plugin (Milan's own) |  | OFX: Push buttons, parameters set by the plug-in, run-time secret/enabled changes, messages |  |  |  | `engine::ofx::tests::plug_in_edits_buttons_state_and_messages` |
+| Milan Test Previous (com.meridiannle.test.previous) | tools/ofx-test-plugin (Milan's own) |  | OFX: Temporal clip access: its Source one frame earlier, on events, tracks and the Video Output |  |  |  | `engine::ofx::tests::temporal_plugins_get_milans_own_frames`<br>`engine::ofx::tests::temporal_render_matches_preview` |
+| Milan Test Average (com.meridiannle.test.average) | tools/ofx-test-plugin (Milan's own) |  | OFX: Temporal: getFramesNeeded t-2..t+2 and the mean of those frames |  |  |  | `engine::ofx::tests::temporal_plugins_get_milans_own_frames`<br>`engine::ofx::tests::temporal_render_matches_preview` |
+| Milan Test Gain Ahead (com.meridiannle.test.gain_ahead) | tools/ofx-test-plugin (Milan's own) |  | OFX: paramGetValueAtTime five frames ahead, from Milan's keyframes |  |  |  | `engine::ofx::tests::parameter_values_at_other_times_follow_the_keyframes` |
+| Milan Test Crosshair (com.meridiannle.test.crosshair) | tools/ofx-test-plugin (Milan's own) |  | OFX: Overlay interact drawn with the OFX 1.5 draw suite, dragged with the pen |  |  |  | `engine::ofx::tests::overlay_draws_and_a_pen_drag_moves_the_center` |
 | Milan Test Gain | tools/vst3-test-plugin (Milan's own) |  | VST3: Separate controller, 64-sample latency (PDC), program list, state, .vstpreset, editor window (DPI scale, keys) |  |  |  | `engine::aplug::tests::vst3_and_clap_modules_are_scanned`<br>`engine::aplug::tests::vst3_gain_applies_to_a_sine`<br>`engine::aplug::tests::pdc_aligns_a_latent_plug_in_with_a_dry_track`<br>`engine::aplug::tests::preset_round_trip_restores_parameters`<br>`engine::aplug::tests::render_matches_preview_with_a_vst3_fx`<br>`engine::aplug::tests::editor_opens_off_screen_and_closes_with_the_host`<br>`engine::aplug::tests::vst3_editor_scales_and_takes_keys` |
 | Milan Test Crash | tools/vst3-test-plugin (Milan's own) |  | VST3: Crashes in process on purpose: contained, the FX is bypassed |  |  |  | `engine::aplug::tests::crash_and_hang_are_contained` |
 | Milan Test Hang | tools/vst3-test-plugin (Milan's own) |  | VST3: Never returns from process on purpose: stopped by the watchdog, the FX is bypassed |  |  |  | `engine::aplug::tests::crash_and_hang_are_contained` |

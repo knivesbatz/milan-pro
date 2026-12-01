@@ -21,6 +21,13 @@ the minor number for feature releases, the patch number for fixes.
 - **CLAP editor windows (10.24):** Show plug-in UI opens a CLAP plug-in's GUI in a window of the plug-in host, as
   VST3 editors open; what is changed in it is written to the project (as automation while recording). Plug-in
   editors are told the display's DPI scale, and VST3 editors get the keys pressed in them.
+- **OFX temporal access:** an OFX plug-in that reads its input at other times (`clipGetImage` at another time,
+  `getFramesNeeded`) gets Milan Pro's own frames there, on events, tracks and the Video Output, identical in the preview,
+  when seeking, in the RAM preview and in renders (up to 8 frames either side, 16 per frame, composed once and kept for
+  the next frames); `paramGetValueAtTime` evaluates the parameter's keyframes at that time.
+- **OFX on-screen controls (10.24):** an OFX plug-in's overlay draws over the Video Preview while it is selected in the
+  FX window and takes pen drags and keys there (one undo step per drag, keyed at the cursor when animated), drawn
+  through the OFX 1.5 draw suite. Overlays that draw with OpenGL alone show nothing; the FX window says so.
 - The Trimmer shows the media's markers (chapters and scene changes); a click moves its cursor there.
 - Choosers: OFX plug-ins' preset tiles (VHS's eight presets among them) and FX Package tiles with OFX FX in them
   (Camcorder 2003) show the real effect, rendered in the background through the plug-in host at tile size and kept in
