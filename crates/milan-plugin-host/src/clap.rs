@@ -1,7 +1,10 @@
 //! R35: one loaded CLAP module (a `.clap` DLL) through `clap-sys`: its factory's audio effects, instances with the
 //! params, state, latency, tail and audio-ports extensions, 32-bit float stereo processing at the project rate.
 //! Parameter values are plain (the plug-in's own units). The host object a plug-in sees is below: it logs, answers
-//! thread checks, and notes latency changes and rescans; it never shows anything.
+//! thread checks, and notes latency changes and rescans. 10.24: a plug-in's GUI (`clap.gui`, the Win32 API, embedded)
+//! in a top-level window the host owns (`editor.rs`, as VST3 editors), resizable and scaled to the window's DPI; the
+//! changes made in it come back as parameter edits and gestures, from `process` while playing and from `params.flush`
+//! when Milan polls the window.
 #![allow(clippy::missing_safety_doc)]
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -11,6 +14,7 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::*;
 use clap_sys::ext::audio_ports::*;
+use clap_sys::ext::gui::*;
 use clap_sys::ext::latency::*;
 use clap_sys::ext::log::*;
 use clap_sys::ext::params::*;
@@ -23,7 +27,8 @@ use clap_sys::plugin::*;
 use clap_sys::process::*;
 use clap_sys::stream::*;
 use clap_sys::version::CLAP_VERSION;
-use crate::proto::{AInstance, AOut, AParam, AProcess, AState, AudioDesc, b64, unb64};
+use crate::editor::{Editor, View};
+use crate::proto::{AInstance, AOut, AParam, AProcess, AState, AudioDesc, EditorOp, b64, unb64};
 use crate::suites::lock;
 
 fn cstr(p: *const c_char) -> String {
@@ -43,6 +48,9 @@ struct HostState {
     rescan: bool,
     callback: bool,
     log: Vec<String>,
+    /// 10.24: a size the GUI asked for (`gui.request_resize`), and that it closed itself (`gui.closed`).
+    wanted: Option<(u32, u32)>,
+    gui_closed: bool,
 }
 
 /// The `clap_host` a plug-in gets (boxed: its address must not move), with the host's state behind `host_data`.
@@ -77,6 +85,8 @@ unsafe extern "C" fn host_get_extension(h: *const clap_host, id: *const c_char) 
         &HOST_TAIL as *const _ as *const c_void
     } else if id == CLAP_EXT_AUDIO_PORTS {
         &HOST_PORTS as *const _ as *const c_void
+    } else if id == CLAP_EXT_GUI {
+        &HOST_GUI as *const _ as *const c_void
     } else {
         std::ptr::null()
     }
@@ -155,6 +165,41 @@ static HOST_LOG: clap_host_log = clap_host_log { log: Some(log_log) };
 static HOST_THREAD: clap_host_thread_check = clap_host_thread_check { is_main_thread: Some(thread_is_main), is_audio_thread: Some(thread_is_audio) };
 static HOST_TAIL: clap_host_tail = clap_host_tail { changed: Some(tail_changed) };
 static HOST_PORTS: clap_host_audio_ports = clap_host_audio_ports { is_rescan_flag_supported: Some(ports_flag_supported), rescan: Some(ports_rescan) };
+
+unsafe extern "C" fn gui_hints_changed(_h: *const clap_host) {}
+
+unsafe extern "C" fn gui_request_resize(h: *const clap_host, w: u32, hgt: u32) -> bool {
+    match unsafe { host_of(h) } {
+        Some(host) => {
+            lock(&host.state).wanted = Some((w.max(1), hgt.max(1)));
+            true
+        }
+        None => false,
+    }
+}
+
+/// The window is the FX window's to show or hide (Show plug-in UI).
+unsafe extern "C" fn gui_request_show(_h: *const clap_host) -> bool {
+    false
+}
+
+unsafe extern "C" fn gui_request_hide(_h: *const clap_host) -> bool {
+    false
+}
+
+unsafe extern "C" fn gui_closed(h: *const clap_host, _was_destroyed: bool) {
+    if let Some(host) = unsafe { host_of(h) } {
+        lock(&host.state).gui_closed = true;
+    }
+}
+
+static HOST_GUI: clap_host_gui = clap_host_gui {
+    resize_hints_changed: Some(gui_hints_changed),
+    request_resize: Some(gui_request_resize),
+    request_show: Some(gui_request_show),
+    request_hide: Some(gui_request_hide),
+    closed: Some(gui_closed),
+};
 
 impl Host {
     fn new() -> Box<Host> {
@@ -248,6 +293,140 @@ fn param_event(id: u32, value: f64) -> clap_event_param_value {
     }
 }
 
+// ---------------------------------------------------------------- the GUI (10.24)
+
+/// A plug-in's GUI as the editor window drives it, from the window's thread: created, scaled, sized and parented
+/// there, and destroyed before the window goes.
+// shortcut: CLAP calls `gui` (like `params.flush` and `state`) main-thread functions; the GUI's run on the editor's
+// thread and the rest on the request thread, one at a time each, as the VST3 editor's do. Move the requests onto the
+// editor thread if a plug-in asserts on it.
+struct ClapView {
+    plugin: *const clap_plugin,
+    gui: *const clap_plugin_gui,
+    host: *const Host,
+    scale: f64,
+    created: bool,
+    /// The size last given to the plug-in.
+    size: (u32, u32),
+}
+
+// SAFETY: the pointers live as long as the instance, which closes its editor (joining the window's thread) before the
+// plug-in is destroyed; the window's thread is the only one to use them.
+unsafe impl Send for ClapView {}
+
+impl ClapView {
+    fn gui(&self) -> &clap_plugin_gui {
+        unsafe { &*self.gui }
+    }
+
+    fn get_size(&self) -> Option<(u32, u32)> {
+        let (mut w, mut h) = (0u32, 0u32);
+        let ok = unsafe { self.gui().get_size.is_some_and(|g| g(self.plugin, &mut w, &mut h)) };
+        (ok && w > 0 && h > 0).then_some((w, h))
+    }
+
+    fn ask(&self, size: (u32, u32)) {
+        if let Some(host) = unsafe { self.host.as_ref() } {
+            lock(&host.state).wanted = Some(size);
+        }
+    }
+}
+
+impl View for ClapView {
+    fn attached(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) -> Result<(u32, u32), String> {
+        let (p, api) = (self.plugin, CLAP_WINDOW_API_WIN32.as_ptr());
+        unsafe {
+            let gui = &*self.gui;
+            if !gui.is_api_supported.is_some_and(|f| f(p, api, false)) {
+                return Err("the plug-in's GUI cannot be embedded in a Windows window".into());
+            }
+            if !gui.create.is_some_and(|f| f(p, api, false)) {
+                return Err("the plug-in could not make its GUI".into());
+            }
+            self.created = true;
+            // The scale before the size, so the size is the scaled one (the Win32 API counts physical pixels).
+            if let Some(f) = gui.set_scale {
+                f(p, self.scale);
+            }
+            let size = self.get_size().unwrap_or((400, 300));
+            let win = clap_window { api, specific: clap_window_handle { win32: hwnd } };
+            if !gui.set_parent.is_some_and(|f| f(p, &win)) {
+                self.removed();
+                return Err("the plug-in's GUI refused the window".into());
+            }
+            if let Some(f) = gui.show {
+                f(p);
+            }
+            self.size = size;
+            Ok(size)
+        }
+    }
+
+    fn resized(&mut self, w: u32, h: u32) {
+        if !self.created || (w, h) == self.size || w == 0 || h == 0 {
+            return;
+        }
+        let p = self.plugin;
+        let gui = self.gui();
+        if unsafe { gui.can_resize.is_some_and(|f| f(p)) } {
+            let (mut aw, mut ah) = (w, h);
+            unsafe {
+                if let Some(f) = gui.adjust_size {
+                    f(p, &mut aw, &mut ah);
+                }
+                if gui.set_size.is_some_and(|f| f(p, aw, ah)) {
+                    self.size = (aw, ah);
+                }
+            }
+            if (aw, ah) != (w, h) {
+                self.ask((aw, ah));
+            }
+        } else {
+            // A fixed-size GUI: the window goes back to it.
+            self.ask(self.size);
+        }
+    }
+
+    fn removed(&mut self) {
+        if self.created {
+            unsafe {
+                if let Some(f) = self.gui().hide {
+                    f(self.plugin);
+                }
+                if let Some(f) = self.gui().destroy {
+                    f(self.plugin);
+                }
+            }
+            self.created = false;
+        }
+    }
+
+    fn wanted(&mut self) -> Option<(u32, u32)> {
+        let host = unsafe { self.host.as_ref() }?;
+        let w = lock(&host.state).wanted.take()?;
+        self.size = w;
+        Some(w)
+    }
+
+    fn scale(&mut self, scale: f64) {
+        self.scale = scale;
+        if self.created {
+            unsafe {
+                if let Some(f) = self.gui().set_scale {
+                    f(self.plugin, scale);
+                }
+            }
+            if let Some(s) = self.get_size() {
+                self.ask(s);
+            }
+        }
+    }
+
+    fn closed(&mut self) -> bool {
+        unsafe { self.host.as_ref() }.is_some_and(|h| std::mem::take(&mut lock(&h.state).gui_closed))
+    }
+}
+
 // ---------------------------------------------------------------- the module
 
 struct Instance {
@@ -267,6 +446,11 @@ struct Instance {
     block: u32,
     bufs: [Vec<f32>; 4],
     steady: i64,
+    /// 10.24: the plug-in's GUI extension, and its window while open.
+    ext_gui: *const clap_plugin_gui,
+    editor: Option<Editor>,
+    /// Output events from `params.flush` and `process` not reported yet: (type, parameter, value).
+    held: Vec<(u16, u32, f64)>,
 }
 
 pub struct Module {
@@ -350,7 +534,9 @@ impl Module {
                     desc.params = inst.params.clone();
                     desc.latency = inst.latency;
                     desc.tail = inst.tail;
-                    desc.has_editor = unsafe { inst.extension::<c_void>(clap_sys::ext::gui::CLAP_EXT_GUI) }.is_some();
+                    // 10.24: a GUI Milan can show: one that embeds in a Win32 window.
+                    desc.has_editor = unsafe { inst.extension::<clap_plugin_gui>(CLAP_EXT_GUI) }
+                        .is_some_and(|g| unsafe { g.is_api_supported.is_some_and(|f| f(inst.plugin, CLAP_WINDOW_API_WIN32.as_ptr(), false)) });
                     inst.destroy();
                 }
                 Err(e) => desc.error = e,
@@ -390,6 +576,9 @@ impl Module {
                 block: inst.block.max(1),
                 bufs: Default::default(),
                 steady: 0,
+                ext_gui: std::ptr::null(),
+                editor: None,
+                held: Vec::new(),
             };
             if !(*plugin).init.ok_or("no init")?(plugin) {
                 if let Some(d) = (*plugin).destroy {
@@ -401,6 +590,7 @@ impl Module {
             me.ext_state = me.extension::<clap_plugin_state>(CLAP_EXT_STATE).map_or(std::ptr::null(), |p| p as *const _);
             me.ext_latency = me.extension::<clap_plugin_latency>(CLAP_EXT_LATENCY).map_or(std::ptr::null(), |p| p as *const _);
             me.ext_tail = me.extension::<clap_plugin_tail>(CLAP_EXT_TAIL).map_or(std::ptr::null(), |p| p as *const _);
+            me.ext_gui = me.extension::<clap_plugin_gui>(CLAP_EXT_GUI).map_or(std::ptr::null(), |p| p as *const _);
             // Stereo main ports in and out.
             let ports = me.extension::<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS).ok_or("it has no audio ports")?;
             let count = |input: bool| ports.count.map_or(0, |c| c(plugin, input));
@@ -477,6 +667,48 @@ impl Module {
         Ok(out)
     }
 
+    /// 10.24: the plug-in's GUI in a window of the host: open it, close it, or poll it (the edits made in it since the
+    /// last request come with the reply, as params.flush gives them).
+    pub fn editor(&mut self, inst: &AInstance, op: &EditorOp) -> Result<AOut, String> {
+        let me = self.get(inst)?;
+        match op {
+            EditorOp::Open { x, y, offscreen, title } => {
+                if !me.editor.as_ref().is_some_and(|e| e.state().open) {
+                    if let Some(e) = me.editor.take() {
+                        e.close();
+                    }
+                    if me.ext_gui.is_null() {
+                        return Err("the plug-in has no GUI".into());
+                    }
+                    lock(&me.host.state).gui_closed = false;
+                    let view = ClapView { plugin: me.plugin, gui: me.ext_gui, host: &*me.host, scale: 1.0, created: false, size: (0, 0) };
+                    me.editor = Some(Editor::open(Box::new(view), title, *x, *y, *offscreen)?);
+                }
+            }
+            EditorOp::Close => {
+                if let Some(e) = me.editor.take() {
+                    e.close();
+                }
+            }
+            EditorOp::Poll => {}
+        }
+        me.flush();
+        let mut out = me.out()?;
+        me.events(&mut out);
+        if let Some(e) = &me.editor {
+            if let Some(err) = e.error() {
+                out.messages.push(err);
+            }
+        }
+        if !out.editor.as_ref().is_some_and(|e| e.open) {
+            // Closed (by the user, the plug-in or Milan): the window's thread is joined before anything else runs.
+            if let Some(e) = me.editor.take() {
+                e.close();
+            }
+        }
+        Ok(out)
+    }
+
     pub fn close(&mut self, instance: &str) {
         if let Some(mut i) = self.instances.remove(instance) {
             i.destroy();
@@ -538,6 +770,10 @@ impl Instance {
     }
 
     fn destroy(&mut self) {
+        // The GUI goes first, on its own thread, while the plug-in is still whole.
+        if let Some(e) = self.editor.take() {
+            e.close();
+        }
         let _ = self.activate(false);
         unsafe {
             if let Some(d) = (*self.plugin).destroy {
@@ -618,9 +854,11 @@ impl Instance {
         v
     }
 
-    /// Values set since the last block reach the plug-in (`params.flush`), so its state holds them.
+    /// Values set since the last block reach the plug-in (`params.flush`), so its state holds them; 10.24: what the
+    /// plug-in reports back (its GUI's edits and gestures) is returned. Flushed only with something to send or a GUI
+    /// open, as a plug-in without either has nothing to say. They wait in `held` for the next reply.
     fn flush(&mut self) {
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.editor.is_none() {
             return;
         }
         let Some(ext) = (unsafe { self.ext_params.as_ref() }) else { return };
@@ -632,6 +870,25 @@ impl Instance {
         unsafe {
             if let Some(f) = ext.flush {
                 f(self.plugin, &in_events, &out_events);
+            }
+        }
+        self.held.extend(got);
+    }
+
+    /// The plug-in's output events into `out`: values it changed itself (an edit unless Milan sent that value), and
+    /// gestures.
+    fn events(&mut self, out: &mut AOut) {
+        for (kind, id, v) in std::mem::take(&mut self.held) {
+            match kind {
+                CLAP_EVENT_PARAM_VALUE => {
+                    if self.sent.get(&id) != Some(&v) {
+                        self.sent.insert(id, v);
+                        out.edits.push((id, v));
+                    }
+                }
+                CLAP_EVENT_PARAM_GESTURE_BEGIN => out.gestures.push((id, true)),
+                CLAP_EVENT_PARAM_GESTURE_END => out.gestures.push((id, false)),
+                _ => {}
             }
         }
     }
@@ -691,6 +948,7 @@ impl Instance {
             self.activate(true)?;
         }
         let mut out = AOut { latency: self.latency, tail: self.tail, messages: log, ..Default::default() };
+        out.editor = self.editor.as_ref().map(|e| e.state());
         if rescan {
             out.values = Some(self.values());
         }
@@ -754,20 +1012,9 @@ impl Instance {
         for (k, fr) in output.chunks_exact_mut(2).enumerate() {
             (fr[0], fr[1]) = (self.bufs[2][k], self.bufs[3][k]);
         }
+        self.held.extend(got);
         let mut out = self.out()?;
-        for (kind, id, v) in got {
-            match kind {
-                CLAP_EVENT_PARAM_VALUE => {
-                    if self.sent.get(&id) != Some(&v) {
-                        self.sent.insert(id, v);
-                        out.edits.push((id, v));
-                    }
-                }
-                CLAP_EVENT_PARAM_GESTURE_BEGIN => out.gestures.push((id, true)),
-                CLAP_EVENT_PARAM_GESTURE_END => out.gestures.push((id, false)),
-                _ => {}
-            }
-        }
+        self.events(&mut out);
         Ok(out)
     }
 }

@@ -299,6 +299,9 @@ pub struct EditorState {
     pub w: u32,
     pub h: u32,
     pub hwnd: u64,
+    /// 10.24: the content scale the plug-in was given, in percent (the window's DPI / 96; 0 from an older host).
+    #[serde(default)]
+    pub scale: u32,
 }
 
 pub fn b64(bytes: &[u8]) -> String {

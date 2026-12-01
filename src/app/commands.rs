@@ -3085,15 +3085,16 @@ impl MeridianApp {
             // R34a review: the FX window on the first audio track with the first VST3 effect of MILAN_AUDIO_PLUGIN_DIR
             // (the test module's "Milan Test Gain") after the default chain; "fx-vst3-ui" also opens its editor
             // (off-screen in the harness).
-            "fx-vst3" | "fx-vst3-ui" => {
+            // 10.24 review: "fx-clap" / "fx-clap-ui" the same with the first CLAP effect ("Milan Test CLAP Gain").
+            "fx-vst3" | "fx-vst3-ui" | "fx-clap" | "fx-clap-ui" => {
                 if let Some(id) = self.project.timeline.audio_tracks.first().map(|t| t.id.clone()) {
                     let target = edit::FxTarget::Track(id);
-                    let vst: Vec<_> = crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::AudioFx)
-                        .filter(|i| i.id.starts_with(crate::engine::aplug::VST3))
-                        .collect();
+                    let prefix = if what.starts_with("fx-clap") { crate::engine::aplug::CLAP } else { crate::engine::aplug::VST3 };
+                    let vst: Vec<_> =
+                        crate::engine::plugins::catalog(crate::engine::plugins::PluginKind::AudioFx).filter(|i| i.id.starts_with(prefix)).collect();
                     if let Some(info) = vst.iter().find(|i| i.name.contains("Gain")).or(vst.first()) {
                         let fx = crate::engine::plugins::new_fx(info, None);
-                        if what == "fx-vst3-ui" {
+                        if what.ends_with("-ui") {
                             let _ = crate::engine::aplug::editor(
                                 &fx,
                                 crate::engine::aplug::EditorOp::Open { x: 0, y: 0, offscreen: true, title: info.name.to_string() },
