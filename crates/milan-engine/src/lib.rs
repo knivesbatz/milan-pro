@@ -17,6 +17,8 @@ pub mod cache;
 pub mod caches;
 pub mod camera;
 pub mod caps;
+// R59: Audio CD burning and extraction.
+pub mod cd;
 pub mod color;
 pub mod composite;
 #[cfg(test)]
@@ -31,8 +33,10 @@ pub mod generate;
 pub mod gpu;
 pub mod hw;
 pub mod loudness;
+// R59: MIDI timecode and clock.
 pub mod lut;
 pub mod media;
+pub mod midi;
 pub mod mix;
 pub mod multicam;
 pub mod mvfx;

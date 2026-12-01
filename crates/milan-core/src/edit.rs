@@ -9,6 +9,9 @@ pub use long_tail::*;
 // R57: the media long tail (Media FX, Rotate 90°, Add at Project Frame Rate, Broadcast Wave placement...).
 mod media_ops;
 pub use media_ops::*;
+// R59: the Audio CD layout.
+mod audio_cd;
+pub use audio_cd::*;
 
 /// Source length a clip may not exceed; None = unlimited (images, generated, unknown or unprobed media). A looping
 /// event's is infinite: it may run on past its media's end (which repeats), while its in point stays at or after 0.

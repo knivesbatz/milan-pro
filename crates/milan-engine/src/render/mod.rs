@@ -239,7 +239,7 @@ struct Log {
 
 /// Encode into `<out>.partial`, then put it in place of `out`. Nothing but `out` (and the log) is left behind,
 /// whatever happens.
-fn render(p: &Project, t: &Template, out: &Path, range: (f64, f64), opts: Opts, ctl: &Ctl) -> Result<(), String> {
+pub(crate) fn render(p: &Project, t: &Template, out: &Path, range: (f64, f64), opts: Opts, ctl: &Ctl) -> Result<(), String> {
     let (began, clock) = (std::time::SystemTime::now(), std::time::Instant::now());
     // R39: soft subtitles only: the subtitle track is left out of the picture.
     let soft = opts.subs != crate::render::SubsOut::BurnedIn && !opts.subs_burn;
