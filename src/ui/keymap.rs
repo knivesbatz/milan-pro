@@ -394,6 +394,19 @@ pub enum Command {
     ExportPrefs,
     ImportPrefs,
     EditButtonSet(bool),
+    /// R58: the event menu's Synchronize › By Moving / By Slipping, Create Sync Link with Selected Events, Remove Sync
+    /// Link from Selected Events and Add Missing Stream for Selected Event (VEGAS 23); the video event menu's Red Eye
+    /// Reduction...; Tools › Audio › Apply Non-Real-Time Event FX... (and the audio event menu's); Options › Slip All
+    /// Takes; the time display's Text Color (true) and Background Color (false): a colour, or None for Default.
+    SyncByMoving,
+    SyncBySlipping,
+    SyncLinkCreate,
+    SyncLinkRemove,
+    AddMissingStream,
+    RedEyeReduction,
+    ApplyNrtFx,
+    SlipAllTakes,
+    TimeDisplayColor(bool, Option<[u8; 3]>),
 }
 
 use Command::*;

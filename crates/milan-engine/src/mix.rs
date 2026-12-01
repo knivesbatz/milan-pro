@@ -1377,11 +1377,12 @@ impl Mixer {
                     let local = k as f64 / r;
                     let s = i as f32 / len;
                     let mut g = (g0 + (e.gain - g0) * s) * (v0 + (v1 - v0) * s);
+                    // R58: a fade runs from (or to) its level: -Inf dB (0) unless the fade menu set another.
                     if local < e.fade_in {
-                        g *= fade(e.fade_in_curve, local, e.fade_in);
+                        g *= e.fade_in_from + (1.0 - e.fade_in_from) * fade(e.fade_in_curve, local, e.fade_in);
                     }
                     if e.src.dur - local < e.fade_out {
-                        g *= fade(e.fade_out_curve, e.src.dur - local, e.fade_out);
+                        g *= e.fade_out_to + (1.0 - e.fade_out_to) * fade(e.fade_out_curve, e.src.dur - local, e.fade_out);
                     }
                     // Quickfade Audio Edits: a short fade at an edge without one of its own, so a cut never clicks.
                     let qf = plan.quickfade;
@@ -2447,6 +2448,25 @@ pub(crate) mod tests {
         c.fx = vec![afx("milan.afx.delay", &[("delay", 1.0), ("feedback", 0.0), ("wet", 1.0), ("dry", 0.0)])];
         let out = left(&mix(&p, &mut ones(), 0, 200));
         assert_eq!((out[47], out[48], out[60], out[150]), (0.0, 0.48, 0.6, 1.0));
+    }
+
+    /// R58: Fade In from 0 dB / 6.0 dB and Fade Out to 6.0 dB: the fade runs from (to) that level, not from silence.
+    #[test]
+    fn fades_start_at_their_level() {
+        let mut p = solo_track();
+        let c = &mut p.timeline.audio_tracks[0].clips[0];
+        (c.fade_in, c.fade_in_curve, c.duration) = (100.0 / RATE as f64, Curve::Linear, 400.0 / RATE as f64);
+        (c.fade_out, c.fade_out_curve) = (100.0 / RATE as f64, Curve::Linear);
+        let out = left(&mix(&p, &mut ones(), 0, 400));
+        assert_eq!((out[0], out[50], out[399]), (0.0, 0.5, 0.01), "-Inf dB: from silence");
+        p.timeline.audio_tracks[0].clips[0].fade_in_db = Some(0.0);
+        let out = left(&mix(&p, &mut ones(), 0, 400));
+        assert_eq!((out[0], out[50]), (1.0, 1.0), "0 dB: the fade-in is flat");
+        (p.timeline.audio_tracks[0].clips[0].fade_in_db, p.timeline.audio_tracks[0].clips[0].fade_out_db) = (Some(6.0), Some(6.0));
+        let out = left(&mix(&p, &mut ones(), 0, 400));
+        let six = crate::edit::fade_floor(Some(6.0));
+        assert!((out[0] - six).abs() < 1e-4 && (out[50] - (six + 1.0) * 0.5).abs() < 1e-4, "{:?}", &out[..2]);
+        assert!(out[200] == 1.0 && out[399] > 1.9, "the level between, the fade-out up to +6 dB: {}", out[399]);
     }
 
     #[test]

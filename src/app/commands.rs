@@ -20,6 +20,18 @@ const IMPORT_TITLE: &str = "Import VEGAS Project";
 const IMPORTED_VEGAS: &str = "The VEGAS project is open as a new, unsaved project. These parts of it did not carry over:";
 
 /// Copied events live in the app, but egui hears Ctrl+V only while the Windows clipboard holds text: put some there.
+/// R58: where Apply Non-Real-Time Event FX writes event `id`'s render: beside its media (else beside the project, else
+/// in the temp folder), "<media name> FX.wav", numbered past any file that `taken` says exists.
+fn nrt_out(p: &crate::project::Project, id: &str, taken: impl Fn(&std::path::Path) -> bool) -> std::path::PathBuf {
+    let m = p.clip(id).and_then(|c| edit::media_of(p, c));
+    let dir = m
+        .and_then(|m| m.path.parent().filter(|d| d.is_dir()).map(std::path::Path::to_path_buf))
+        .or_else(|| p.path.as_ref().and_then(|x| x.parent()).map(std::path::Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir);
+    let stem = m.and_then(|m| m.path.file_stem()).map_or_else(|| "Event".to_string(), |s| s.to_string_lossy().into_owned());
+    (1..).map(|n| dir.join(if n == 1 { format!("{stem} FX.wav") } else { format!("{stem} FX {n}.wav") })).find(|f| !taken(f)).expect("a free name")
+}
+
 fn claim_clipboard<T>(ctx: &egui::Context, copied: &[T]) {
     if !copied.is_empty() {
         ctx.copy_text("Milan Pro events".into());
@@ -193,6 +205,8 @@ impl MeridianApp {
             event_length: self.prefs.event_length,
             metronome: self.prefs.metronome,
             ui_scale: self.prefs.ui_scale.unwrap_or(0),
+            slip_all_takes: self.prefs.slip_all_takes,
+            time_colors: self.prefs.time_display_colors,
         }
     }
 
@@ -521,6 +535,8 @@ impl MeridianApp {
             media_markers: p.media_markers,
             marker_labels: p.marker_labels,
             event_length: p.event_length,
+            slip_all_takes: p.slip_all_takes,
+            time_colors: p.time_display_colors,
         }
     }
 
@@ -1293,6 +1309,60 @@ impl MeridianApp {
             SetPair(p) => {
                 let ids = self.sel.clips.clone();
                 self.edit(|pr| edit::set_pair(pr, &ids, p, crate::engine::mix::channels));
+            }
+            // R58: the event long tail.
+            SyncByMoving | SyncBySlipping => {
+                let ids = self.sel.clips.clone();
+                if !self.edit(|p| edit::synchronize(p, &ids, c == SyncBySlipping)) {
+                    self.message = Some(
+                        "Nothing to synchronize: the selected events are in sync with their grouped audio or video, or cannot move or slip that far."
+                            .into(),
+                    );
+                }
+            }
+            SyncLinkCreate | SyncLinkRemove => {
+                let ids = self.sel.clips.clone();
+                let Some(parent) = ids.last().cloned() else { return };
+                self.edit(|p| if c == SyncLinkCreate { edit::create_sync_link(p, &parent, &ids) } else { edit::remove_sync_links(p, &ids) });
+            }
+            AddMissingStream => {
+                let ids = self.sel.clips.clone();
+                let mut added = Vec::new();
+                self.edit(|p| {
+                    added = edit::add_missing_stream(p, &ids);
+                    !added.is_empty()
+                });
+                if added.is_empty() {
+                    self.message =
+                        Some("No stream is missing: the selected events' media has no other stream, or it is on the timeline with them.".into());
+                }
+            }
+            RedEyeReduction => {
+                use crate::engine::plugins::{self, RED_EYE};
+                let Some(info) = plugins::find(RED_EYE) else { return };
+                let has = |p: &crate::project::Project, id: &String| p.clip(id).is_some_and(|c| c.fx.iter().any(|f| f.plugin == RED_EYE));
+                let ids: Vec<String> = self
+                    .sel
+                    .clips
+                    .iter()
+                    .filter(|id| self.project.find_clip(id).is_some_and(|r| r.is_video) && !has(&self.project, id))
+                    .cloned()
+                    .collect();
+                self.edit(|p| {
+                    ids.iter().fold(false, |done, id| edit::add_fx(p, &edit::FxTarget::Event(id.clone()), plugins::new_fx(info, None)) | done)
+                });
+                if let Some(id) = self.focus_clip(true).filter(|id| has(&self.project, id)) {
+                    self.open_fx(edit::FxTarget::Event(id));
+                }
+            }
+            ApplyNrtFx => self.apply_nrt_fx(),
+            SlipAllTakes => {
+                self.prefs.slip_all_takes = !self.prefs.slip_all_takes;
+                self.save_prefs();
+            }
+            TimeDisplayColor(text, color) => {
+                self.prefs.time_display_colors[!text as usize] = color;
+                self.save_prefs();
             }
             AddStreamTracks => {
                 let Some(id) = self.focus_clip(false) else { return };
@@ -2844,14 +2914,17 @@ impl MeridianApp {
     pub(super) fn tick_renders(&mut self, ctx: &egui::Context) {
         for id in self.queue.tick(&crate::repaint(ctx)) {
             self.place_rendered(&id);
+            self.place_nrt(&id);
         }
-        // Cancelled or failed Render to New Track renders are not waited for.
+        // Cancelled or failed Render to New Track (and R58 Non-Real-Time Event FX) renders are not waited for.
         let queue = &self.queue;
-        self.new_tracks.retain(|(id, ..)| {
+        let waiting = |id: &String| {
             queue.job(id).is_some_and(|j| {
                 matches!(j.state, crate::render::JobState::Queued | crate::render::JobState::Paused | crate::render::JobState::Running)
             })
-        });
+        };
+        self.new_tracks.retain(|(id, ..)| waiting(id));
+        self.nrt_takes.retain(|(id, ..)| waiting(id));
         if self.exit_after_render && !self.queue.busy() {
             self.exit_after_render = false;
             self.message = None;
@@ -2876,6 +2949,58 @@ impl MeridianApp {
     fn batch_started(&mut self, ids: Vec<String>) {
         if !ids.is_empty() && !self.prefs.render_background {
             (self.queue_win.open, self.queue_win.batch) = (true, ids);
+        }
+    }
+
+    /// R58: Tools › Audio › Apply Non-Real-Time Event FX (and the audio event menu's): the focus audio event renders, with
+    /// its Audio Event FX, through the render queue to a WAV beside its media (`edit::nrt_fx_snapshot`); once rendered
+    /// the file becomes its active take (`place_nrt`).
+    pub(super) fn apply_nrt_fx(&mut self) {
+        let Some(id) = self.focus_clip(false) else { return };
+        let Some((snapshot, range)) = edit::nrt_fx_snapshot(&self.project, &id) else {
+            self.message = Some("Apply Non-Real-Time Event FX needs an unlocked audio event with media and an Audio Event FX turned on.".into());
+            return;
+        };
+        let Some(t) = crate::render::BUILTIN.iter().find(|t| t.name == "WAV audio only") else { return };
+        let out = nrt_out(&self.project, &id, |p| p.exists() || self.queue.jobs.iter().any(|j| j.out == p));
+        match self.queue.add(&snapshot, t, out.clone(), range, crate::render::Opts::default()) {
+            Ok(job) => {
+                self.nrt_takes.push((job, id, self.project_serial));
+                self.message = Some(format!("Rendering the event with its FX to {}; it becomes the event's active take when done.", out.display()));
+            }
+            Err(e) => self.message = Some(e),
+        }
+    }
+
+    /// R58: a finished Apply Non-Real-Time Event FX render: its file into Project Media, as the event's new active take
+    /// with its FX bypassed (`edit::apply_nrt_take`), in the project it was rendered from. One undo step.
+    fn place_nrt(&mut self, job: &str) {
+        let Some(k) = self.nrt_takes.iter().position(|(j, ..)| j == job) else { return };
+        let (_, id, serial) = self.nrt_takes.remove(k);
+        let Some(out) = self.queue.job(job).map(|j| j.out.clone()) else { return };
+        if serial != self.project_serial {
+            self.message = Some(format!("{} is rendered; the project it was rendered from is closed, so it is not added as a take.", out.display()));
+            return;
+        }
+        match crate::media::probe_media(&out) {
+            Ok(m) => {
+                let before = self.project.clone();
+                let media = match self.project.media_pool.iter().find(|x| x.path == m.path) {
+                    Some(x) => x.id.clone(),
+                    None => {
+                        let mid = m.id.clone();
+                        self.project.media_pool.push(m);
+                        mid
+                    }
+                };
+                if edit::apply_nrt_take(&mut self.project, &id, &media) {
+                    self.history.push(before);
+                } else {
+                    self.project = before;
+                    self.message = Some(format!("{} is rendered; its event is gone or locked, so it is not added as a take.", out.display()));
+                }
+            }
+            Err(e) => self.message = Some(format!("Apply Non-Real-Time Event FX: cannot read {}: {e}", out.display())),
         }
     }
 

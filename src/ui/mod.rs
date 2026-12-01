@@ -278,15 +278,26 @@ pub enum EditTool {
     Slip,
     Slide,
     Stretch,
+    /// R58: Edit › Editing Tool › Shuffle: dragging an event swaps it with the events it passes (`edit::shuffle`).
+    Shuffle,
+    /// R58: Split Trim: a click splits the event there; a drag from there trims the dragged side back (`edit::split_trim`).
+    SplitTrim,
+    /// R58: Zoom: a drag zooms to the band's time span (and scrolls its first track to the top); a click zooms in.
+    Zoom,
 }
 
 impl EditTool {
-    /// Next Tool (D) / Previous Tool (Shift+D): Normal → Envelope → Selection → Normal (Slip, Slide and Stretch count
-    /// as Normal).
+    /// Next Tool (D) / Previous Tool (Shift+D): Normal → Envelope → Selection → Zoom → Normal, as VEGAS's tool radios
+    /// (Slip, Slide, Stretch, Shuffle and Split Trim count as Normal).
     pub fn cycle(self, forward: bool) -> Self {
-        const RING: [EditTool; 3] = [EditTool::Normal, EditTool::Envelope, EditTool::Selection];
+        const RING: [EditTool; 4] = [EditTool::Normal, EditTool::Envelope, EditTool::Selection, EditTool::Zoom];
         let k = RING.iter().position(|t| *t == self).unwrap_or(0);
-        RING[if forward { (k + 1) % 3 } else { (k + 2) % 3 }]
+        RING[if forward { (k + 1) % 4 } else { (k + 3) % 4 }]
+    }
+
+    /// A Normal-tool variant: its drags edit events, and an empty lane rubber-bands.
+    pub fn normal(self) -> bool {
+        !matches!(self, EditTool::Envelope | EditTool::Selection | EditTool::Zoom)
     }
 }
 
@@ -322,6 +333,10 @@ pub struct EditOpts {
     pub marker_labels: bool,
     /// View › Event Length: each event's length on it.
     pub event_length: bool,
+    /// R58: Options › Slip All Takes: a slip moves the inactive takes along.
+    pub slip_all_takes: bool,
+    /// R58: the time display's Text Color and Background Color (None: the look's).
+    pub time_colors: [Option<[u8; 3]>; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -347,6 +362,10 @@ pub enum DragMode {
     StretchRight,
     /// The top edge sets the event's gain (audio) or opacity (video).
     Level,
+    /// R58: the Shuffle tool's drag inside an event: it changes places with the events it passes.
+    Shuffle,
+    /// R58: the Split Trim tool's drag: the event splits where it was pressed and the dragged side is trimmed back.
+    SplitTrim,
 }
 
 impl DragMode {
@@ -357,6 +376,8 @@ impl DragMode {
         let slide = tool == EditTool::Slide || (alt && ctrl);
         let stretch = tool == EditTool::Stretch || (ctrl && !alt);
         match self {
+            Move if tool == EditTool::Shuffle && !ctrl && !alt => Shuffle,
+            Move if tool == EditTool::SplitTrim && !ctrl && !alt => SplitTrim,
             Move if slip => Slip,
             Move if slide => Slide,
             TrimLeft if slip => SlipTrimLeft,
@@ -393,6 +414,8 @@ pub struct DragState {
     pub tracks: Vec<String>,
     pub from: f64,
     pub snaps: crate::edit::Snaps,
+    /// R58: where a Split Trim drag splits (the time pressed).
+    pub at: f64,
     /// Project before the drag; pushed to history on release if anything changed.
     pub before: crate::project::Project,
     pub changed: bool,
@@ -464,9 +487,15 @@ mod tests {
     use super::EditTool::*;
 
     #[test]
-    fn d_cycles_normal_envelope_selection() {
-        assert_eq!([Normal, Envelope, Selection, Slip].map(|t| t.cycle(true)), [Envelope, Selection, Normal, Envelope]);
-        assert_eq!([Normal, Envelope, Selection].map(|t| t.cycle(false)), [Selection, Normal, Envelope]);
+    fn d_cycles_normal_envelope_selection_zoom() {
+        assert_eq!(
+            [Normal, Envelope, Selection, Zoom, Slip, Shuffle].map(|t| t.cycle(true)),
+            [Envelope, Selection, Zoom, Normal, Envelope, Envelope]
+        );
+        assert_eq!([Normal, Envelope, Selection, Zoom].map(|t| t.cycle(false)), [Zoom, Normal, Envelope, Selection]);
+        assert!(
+            [Normal, Slip, Slide, Stretch, Shuffle, SplitTrim].iter().all(|t| t.normal()) && ![Envelope, Selection, Zoom].iter().any(|t| t.normal())
+        );
     }
 
     #[test]
@@ -483,5 +512,9 @@ mod tests {
             [D::Slip, D::RollRight, D::StretchLeft]
         );
         assert_eq!(m(D::Move, Stretch, false, false), D::Move);
+        // R58: Shuffle and Split Trim drag inside an event; their edges trim, and Alt still slips.
+        assert_eq!([D::Move, D::TrimLeft].map(|h| m(h, Shuffle, false, false)), [D::Shuffle, D::TrimLeft]);
+        assert_eq!([D::Move, D::TrimRight].map(|h| m(h, SplitTrim, false, false)), [D::SplitTrim, D::TrimRight]);
+        assert_eq!(m(D::Move, SplitTrim, false, true), D::Slip);
     }
 }

@@ -8,6 +8,18 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **Event long tail (R58):** Edit › Editing Tool › Shuffle (drag an event past others to change places with them),
+  Split Trim (click to split, drag to split and trim the dragged side) and Zoom (drag a band to zoom to it, click to
+  zoom in), also on the transport; Options › Slip All Takes; the fade handle menu's Fade In from 6.0 dB / 0 dB /
+  -Inf dB (Fade Out to ...) on audio events and Reset ASR; Create Sync Link with Selected Events and Remove Sync Link
+  (moving the parent event moves the linked ones; kept in the project); Synchronize › By Moving / By Slipping (an A/V
+  pair back in step); Add Missing Stream for Selected Event (VEGAS 23); Apply Non-Real-Time Event FX (the audio event
+  rendered with its FX to a WAV beside its media, which becomes its active take with the FX bypassed); Expand Track
+  Layers (A and B rows); Track Display Color › Color A-H and Custom; the time display's Text Color and Background Color;
+  the Trimmer's Fit to Fill (the in/out range fills the timeline's time selection at a new rate). Every edit is one
+  undo step.
+- **Red Eye Reduction:** a video FX (one or two keyframable eye circles), added by the video event menu's Red Eye
+  Reduction... with its FX window open.
 - **Media analysis in the background (14.14):** the loudness of every audio stream of imported media is measured on
   a worker thread with the Loudness Meters' meter (EBU R 128 / BS.1770-4: integrated loudness, loudness range, true
   peak, sample peak; within 0.01 LU of FFmpeg's `ebur128`), kept with the media, shown in Media Properties and as
@@ -41,6 +53,9 @@ the minor number for feature releases, the patch number for fixes.
   Four full 1080p layers now compose under the 4 ms gate (5.0 to 2.6 ms in an A/B on this machine; 4K 29 to 9 ms), and
   the decoders deliver such frames 2.5 times as fast (`docs/PERFORMANCE.md`). The CPU compositor, scaled pictures and
   float projects decode RGBA as before; frame caches, held layers and the disk cache keep and count planes.
+- Plug-ins are always listed alphabetically, built-in and third-party together: the Video FX, Transitions and Media
+  Generators windows, the Audio FX menu and its vendor submenus, the timeline's Transition menu, the slideshow's
+  effects, the command palette, the Plug-In Manager (by name within each kind) and FX Packages.
 - **VST3 and CLAP effects on mono, 5.1 and 7.1 tracks and busses:** an effect runs in the layout of the event, track,
   bus or master it is on when it takes it (VST3 `setBusArrangements` with mono, stereo, 5.1 and 7.1 arrangements;
   CLAP configurable audio ports or port configurations with the surround channel map), its channels matched to

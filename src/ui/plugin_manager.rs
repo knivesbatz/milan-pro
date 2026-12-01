@@ -186,12 +186,12 @@ impl PluginManager {
                         .any(|s| s.to_lowercase().contains(&q))
             })
             .collect();
+        // Alphabetical within each kind (built-in and third-party together), as every plug-in list is.
         v.sort_by(|a, b| {
-            (!external(a.kind), a.kind, a.group.to_lowercase(), a.name.to_lowercase()).cmp(&(
-                !external(b.kind),
+            (a.kind, plugins::alphabetical(&a.name), plugins::alphabetical(&a.group)).cmp(&(
                 b.kind,
-                b.group.to_lowercase(),
-                b.name.to_lowercase(),
+                plugins::alphabetical(&b.name),
+                plugins::alphabetical(&b.group),
             ))
         });
         v

@@ -162,6 +162,10 @@ pub struct Prefs {
     pub media_markers: bool,
     pub marker_labels: bool,
     pub event_length: bool,
+    /// R58: Options › Slip All Takes (off, as in VEGAS); the time display's Text Color and Background Color (None:
+    /// Default).
+    pub slip_all_takes: bool,
+    pub time_display_colors: [Option<[u8; 3]>; 2],
     /// R31: the OFX plug-in folders the user added and the plug-ins turned off in the Plug-In Manager.
     pub ofx: crate::engine::ofx::OfxPrefs,
     /// Overlay packs: Preferences › General › the library folder (None = Documents\Milan Pro\Overlay Packs), and the
@@ -441,6 +445,8 @@ impl Default for Prefs {
             media_markers: false,
             marker_labels: false,
             event_length: false,
+            slip_all_takes: false,
+            time_display_colors: [None, None],
             ofx: Default::default(),
             overlay_library: None,
             overlays_placed: false,
@@ -1162,6 +1168,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&r).unwrap()).unwrap(), r);
+        // R58: Slip All Takes off (VEGAS) and the time display in the look's colours; saved ones read back.
+        assert!(!d.slip_all_takes && d.time_display_colors == [None, None]);
+        let s = Prefs { slip_all_takes: true, time_display_colors: [Some([1, 2, 3]), None], ..Default::default() };
+        assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
         // R18b: no video track defaults; saved ones read back.
         assert_eq!(d.default_video_track, crate::project::VideoDefaults::default());
         let v = Prefs {
@@ -1329,6 +1339,8 @@ mod tests {
             media_markers: true,
             marker_labels: true,
             event_length: true,
+            slip_all_takes: true,
+            time_display_colors: [Some([255, 128, 0]), Some([0, 0, 64])],
             ofx: crate::engine::ofx::OfxPrefs { folders: vec![r"D:\OFX".into()], ..Default::default() },
             overlay_library: Some(r"D:\Overlays".into()),
             overlays_placed: true,

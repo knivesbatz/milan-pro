@@ -202,6 +202,8 @@ pub fn builtins() -> Vec<Package> {
 pub fn all() -> Vec<Package> {
     let mut v = builtins();
     v.extend(load_user());
+    // Listed alphabetically, built-in and the user's together, as plug-ins are.
+    v.sort_by_cached_key(|p| crate::plugins::alphabetical(&p.name));
     v
 }
 

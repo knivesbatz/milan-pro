@@ -1254,6 +1254,10 @@ pub struct AEvent {
     pub fade_out: f64,
     pub fade_in_curve: Curve,
     pub fade_out_curve: Curve,
+    /// R58: the gain (linear) the fade-in starts from and the fade-out ends at: 0 (-Inf dB) unless the fade menu set
+    /// Fade In from 6.0 dB / 0 dB (`edit::fade_floor`).
+    pub fade_in_from: f32,
+    pub fade_out_to: f32,
     /// Event volume envelope (dB), event-relative; R8c: its Pan (Balance 0 dB) and Mute envelopes.
     pub vol_env: Option<Envelope>,
     pub pan_env: Option<Envelope>,
@@ -1496,6 +1500,8 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                         fade_out: c.fade_out,
                         fade_in_curve: c.fade_in_curve,
                         fade_out_curve: c.fade_out_curve,
+                        fade_in_from: crate::edit::fade_floor(c.fade_in_db),
+                        fade_out_to: crate::edit::fade_floor(c.fade_out_db),
                         vol_env: env(&c.envelopes, EnvKind::Volume),
                         pan_env: env(&c.envelopes, EnvKind::Pan),
                         mute_env: env(&c.envelopes, EnvKind::Mute),

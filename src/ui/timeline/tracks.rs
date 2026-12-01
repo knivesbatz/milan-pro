@@ -738,7 +738,7 @@ pub(super) fn paint(p: &Painter, g: &Geo, rows: &[Row], heads: &[Head], project:
         let tr = &project.timeline.tracks(row.is_video)[row.idx];
         let l = layout(&t, g, row, tr.armed, project.timeline.audio.has_targets(), meter_opts(p.ctx()));
         let cx = send_cx(&project.timeline, tr);
-        let color = t.track_color(row.num);
+        let color = t.track_color_of(tr.color, row.num);
         let selected = sel.tracks.contains(&tr.id);
 
         // Colour strip: ≡ / ⋯, number, type badge.

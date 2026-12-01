@@ -1067,6 +1067,14 @@ pub struct Track {
     /// compositing children when it is a parent), as strong as its Level / Composite Level envelope.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adjustment: bool,
+    /// R58: Track Display Color (the track header menu): one of the palette's Color A-H or a custom colour; None = the
+    /// colour of the track's number, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<TrackColor>,
+    /// R58 (video): Expand Track Layers: the events are drawn on an A and a B row, an event that overlaps the one before
+    /// it on the other row from that one (VEGAS's A/B roll view).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expanded: bool,
     /// The bus or FX chain the header's multipurpose slider shows (a view choice: not saved).
     #[serde(skip)]
     pub send_view: Option<String>,
@@ -1080,6 +1088,13 @@ impl Track {
     pub fn send(&self, to: &str) -> Option<&AudioSend> {
         self.sends.iter().find(|s| s.to == to)
     }
+}
+
+/// R58: a track's display colour (Track Display Color): `Palette(k)` is Color A-H (k 0-7) of Preferences › Display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrackColor {
+    Palette(u8),
+    Custom([u8; 3]),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1195,6 +1210,17 @@ pub struct Clip {
     /// while it plays, through its fades and Opacity.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adjustment: bool,
+    /// R58 (audio): the fade handles' start and end levels (the fade menu's Fade In from 6.0 dB / 0 dB / -Inf dB): the
+    /// level, relative to the event's, the fade-in starts at and the fade-out ends at. None = -Inf dB (silence), the
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_in_db: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_out_db: Option<f32>,
+    /// R58: Create Sync Link with Selected Events: the event (id) this one is sync-linked to. Moving that parent event
+    /// moves this one by as much; this one still moves on its own (VEGAS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_parent: Option<String>,
 }
 
 /// One Pan/Crop mask path. Positive shows inside it, Negative hides inside it; the positive paths add together, the
@@ -2260,6 +2286,8 @@ impl Track {
             auto_controls: false,
             monitor: Monitor::Off,
             adjustment: false,
+            color: None,
+            expanded: false,
             send_view: None,
             armed: false,
         }
@@ -2355,6 +2383,9 @@ impl Clip {
             pitch_cents: 0.0,
             masks: Vec::new(),
             adjustment: false,
+            fade_in_db: None,
+            fade_out_db: None,
+            sync_parent: None,
         }
     }
 
@@ -2867,6 +2898,14 @@ mod tests {
         assert!(v["timeline"].get("audio_follows_velocity").is_none());
         assert!(v["timeline"]["video_tracks"][0]["clips"][0].get("transition_out").is_none(), "nothing written without one");
         assert!(v["timeline"]["video_tracks"][0]["clips"][0].get("pitch_cents").is_none());
+        // R58: no fade levels (-Inf dB), no sync link, no track colour, layers not expanded; none of them written.
+        assert!(c.fade_in_db.is_none() && c.fade_out_db.is_none() && c.sync_parent.is_none() && t.color.is_none() && !t.expanded);
+        let (vc, vt) = (&v["timeline"]["video_tracks"][0]["clips"][0], &v["timeline"]["video_tracks"][0]);
+        assert!(
+            ["fade_in_db", "fade_out_db", "sync_parent"].iter().all(|k| vc.get(k).is_none())
+                && vt.get("color").is_none()
+                && vt.get("expanded").is_none()
+        );
         let tr: Transition = serde_json::from_str(r#"{"plugin":"milan.tr.dissolve"}"#).unwrap();
         assert!(tr.progress.is_empty() && serde_json::to_value(&tr).unwrap().get("progress").is_none(), "an old transition is linear");
         assert_eq!(back.settings.resample, Resample::Disable);
@@ -3108,12 +3147,22 @@ mod tests {
         // R18b: an adjustment track and event.
         p.timeline.video_tracks[0].adjustment = true;
         p.timeline.video_tracks[0].clips[0].adjustment = true;
+        // R58: fade levels, a sync link, track colours and expanded layers.
+        {
+            let c = &mut p.timeline.video_tracks[0].clips[0];
+            (c.fade_in_db, c.fade_out_db, c.sync_parent) = (Some(6.0), Some(0.0), Some("parent".into()));
+            let t = &mut p.timeline.video_tracks[0];
+            (t.color, t.expanded) = (Some(TrackColor::Custom([9, 8, 7])), true);
+            p.timeline.audio_tracks[0].color = Some(TrackColor::Palette(5));
+        }
         assert_eq!(p.media_pool[0].file_time(0.5), 1.75);
         let json = serde_json::to_string(&p).unwrap();
         let back: Project = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&p).unwrap());
         assert_eq!(back.timeline.video_tracks[0].clips[0], p.timeline.video_tracks[0].clips[0]);
         assert_eq!(back.timeline.video_tracks[0].fade_colors, [[10, 20, 30], [200, 100, 50]]);
+        let (bt, ba) = (&back.timeline.video_tracks[0], &back.timeline.audio_tracks[0]);
+        assert!(bt.expanded && bt.color == Some(TrackColor::Custom([9, 8, 7])) && ba.color == Some(TrackColor::Palette(5)));
         assert_eq!(back.timeline.video_tracks[0].envelopes[3].kind, EnvKind::FadeToColor);
         assert_eq!(back.timeline.record_dir, p.timeline.record_dir);
         assert!(back.timeline.audio_follows_velocity);

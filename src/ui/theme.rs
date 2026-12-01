@@ -442,6 +442,17 @@ impl Theme {
         self.track_colors[n % self.track_colors.len()]
     }
 
+    /// R58: the n-th track's colour with its Track Display Color: one of Color A-H, a custom colour, or (None) its
+    /// number's.
+    pub fn track_color_of(&self, c: Option<crate::project::TrackColor>, n: usize) -> Color32 {
+        use crate::project::TrackColor;
+        match c {
+            None => self.track_color(n),
+            Some(TrackColor::Palette(k)) => self.track_color(k as usize),
+            Some(TrackColor::Custom([r, g, b])) => Color32::from_rgb(r, g, b),
+        }
+    }
+
     /// The text face: Tahoma (Segoe UI falls in when it is missing).
     pub fn family(&self) -> FontFamily {
         if super::fonts::installed() { FontFamily::Name(super::fonts::TAHOMA.into()) } else { FontFamily::Proportional }

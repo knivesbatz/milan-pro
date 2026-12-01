@@ -3,6 +3,10 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use crate::project::*;
 
+// R58: the event long tail (Shuffle and Split Trim edits, sync links, Synchronize, fade levels, Slip All Takes...).
+mod long_tail;
+pub use long_tail::*;
+
 /// Source length a clip may not exceed; None = unlimited (images, generated, unknown or unprobed media). A looping
 /// event's is infinite: it may run on past its media's end (which repeats), while its in point stays at or after 0.
 pub fn media_limit(project: &Project, clip: &Clip) -> Option<f64> {
@@ -116,7 +120,8 @@ fn trim_left_edge(clip: &mut Clip, orig: &Clip, new_start: f64, frame: f64, limi
         true => (orig.in_point + (start - orig.position) * orig.rate).max(0.0),
         false => orig.in_point,
     };
-    // Inactive takes move as a plain trim moves the media, also under a slip-trim (only the active take slips).
+    // Inactive takes move as a plain trim moves the media, also under a slip-trim (only the active take slips; with
+    // Options › Slip All Takes, R58, the timeline then slips them along: `slip_takes_along`).
     shift_takes(clip, orig, if orig.reverse { 0.0 } else { (start - orig.position) * orig.rate });
     rebase_keys(clip, orig, orig.position - start);
     keep_fades(clip, orig);
@@ -156,7 +161,8 @@ fn max_in(orig: &Clip, limit: Option<f64>) -> f64 {
     limit.map_or(f64::INFINITY, |l| (l - orig.duration * orig.rate).max(0.0))
 }
 
-/// Alt+drag inside an event (slip): the media moves `d` seconds under the event, which stays put.
+/// Alt+drag inside an event (slip): the media moves `d` seconds under the event, which stays put. The active take slips
+/// alone (with Options › Slip All Takes, R58, the timeline then slips the others along: `slip_takes_along`).
 pub fn slip(clip: &mut Clip, orig: &Clip, d: f64, limit: Option<f64>) {
     let dir = if orig.reverse { 1.0 } else { -1.0 };
     clip.in_point = (orig.in_point + dir * d * orig.rate).min(max_in(orig, limit)).max(0.0);
@@ -1371,6 +1377,25 @@ pub fn trim_ripple(before: &Project, o: &Clip, c: &Clip, ids: &[String], tracks:
 /// are. Touched tracks are stable-sorted by position. With `lock_env` (Lock Envelopes to Events) the tracks'
 /// envelope points under the moved events go with them (`carry_envelope_points`).
 pub fn move_clips(project: &mut Project, ids: &[String], dt: f64, dtrack: isize, lock_env: bool) -> bool {
+    // R58: the events sync-linked to the moved ones (and theirs) move by as much in time, on their own tracks.
+    let kids = sync_children(project, ids);
+    if kids.is_empty() {
+        return move_events(project, ids, dt, dtrack, lock_env);
+    }
+    let all: Vec<String> = ids.iter().chain(&kids).cloned().collect();
+    let free = |p: &Project, id: &String| {
+        p.find_clip(id).is_some_and(|r| !p.timeline.tracks(r.is_video)[r.track_idx].locked) && p.clip(id).is_some_and(|c| !c.locked)
+    };
+    let min = all.iter().filter(|id| free(project, id)).filter_map(|id| project.clip(id)).map(|c| c.position).reduce(f64::min);
+    let dt = dt.max(-min.unwrap_or(0.0));
+    if !move_events(project, ids, dt, dtrack, lock_env) {
+        return false;
+    }
+    move_events(project, &kids, dt, 0, lock_env);
+    true
+}
+
+fn move_events(project: &mut Project, ids: &[String], dt: f64, dtrack: isize, lock_env: bool) -> bool {
     let tl = &project.timeline;
     let refs: Vec<ClipRef> = project
         .find_clips(ids)
@@ -1462,6 +1487,8 @@ pub fn paste_clips(project: &mut Project, clips: &[(bool, usize, Clip)], at: f64
         return Vec::new();
     }
     let mut groups: HashMap<String, String> = HashMap::new();
+    // R58: a pasted event stays sync-linked only to a parent pasted with it (to that parent's copy).
+    let new_ids: HashMap<&str, String> = clips.iter().map(|(_, _, c)| (c.id.as_str(), uuid::Uuid::new_v4().to_string())).collect();
     let mut ids = Vec::new();
     for (v, o, c) in clips {
         let i = base(*v) + o;
@@ -1469,7 +1496,8 @@ pub fn paste_clips(project: &mut Project, clips: &[(bool, usize, Clip)], at: f64
             tl.add_track(*v);
         }
         let mut c = c.clone();
-        c.id = uuid::Uuid::new_v4().to_string();
+        c.id = new_ids[c.id.as_str()].clone();
+        c.sync_parent = c.sync_parent.as_deref().and_then(|s| new_ids.get(s)).cloned();
         c.position += at;
         c.locked = false;
         c.group = c.group.map(|g| groups.entry(g).or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone());
