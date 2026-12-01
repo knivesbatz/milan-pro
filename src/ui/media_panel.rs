@@ -48,8 +48,8 @@ struct BinDrag(String);
 
 /// The shown items, evaluated when their key changes.
 struct Cache {
-    /// (history generation, pool size, bin count, node, search)
-    key: (u64, usize, usize, Node, String),
+    /// (history generation, pool size, bin count, node, search, which items are offline)
+    key: (u64, usize, usize, Node, String, u64),
     items: Vec<usize>,
     tags: Vec<(String, usize)>,
 }
@@ -190,7 +190,14 @@ impl MediaView {
     /// The shown items, from the cache while nothing they depend on changed.
     fn items(&mut self, project: &Project, generation: u64) -> Vec<usize> {
         let search = self.search.clone().unwrap_or_default();
-        let key = (generation, project.media_pool.len(), project.bins.len(), self.node.clone(), search);
+        // Find Missing Media and relinks change what is offline without an undo step.
+        let offline = project
+            .media_pool
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.offline())
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, (i, _)| (h ^ i as u64).wrapping_mul(0x100_0000_01b3));
+        let key = (generation, project.media_pool.len(), project.bins.len(), self.node.clone(), search, offline);
         if self.cache.as_ref().is_none_or(|c| c.key != key) {
             let items = evaluate(project, &key.3, &key.4);
             let tags = library::all_tags(&project.media_pool);
@@ -1328,6 +1335,19 @@ fn list(ui: &mut Ui, project: &Project, items: &[usize], sel: &[usize]) -> Vec<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Media found again (or lost) on disk change the shown items at once: Find Missing Media is no undo step, and a
+    /// search or smart bin on `is:offline` kept its old list until the next edit.
+    #[test]
+    fn an_offline_search_follows_the_files() {
+        let mut p = Project::new("t");
+        p.media_pool = (0..3).map(|k| MediaItem { id: format!("m{k}"), sample_rate: Some(48_000), ..Default::default() }).collect();
+        p.media_pool[1].missing = true;
+        let mut v = MediaView { search: Some("is:offline".into()), ..Default::default() };
+        assert_eq!(v.items(&p, 7), [1]);
+        (p.media_pool[1].missing, p.media_pool[2].missing) = (false, true);
+        assert_eq!(v.items(&p, 7), [2], "same history generation");
+    }
 
     #[test]
     fn shift_click_keeps_the_anchor() {

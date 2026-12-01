@@ -65,6 +65,8 @@ the minor number for feature releases, the patch number for fixes.
   and of a diagnostic report's logs, crash reports and preferences (folders included), and its minidumps are left out.
 - Project Media: Remove All Unused Media keeps the file a used subclip was made from (and `is:unused` no longer lists
   it), so the subclip can still be relinked through it.
+- Project Media: a search or smart bin on `is:offline` / `is:online` updates as soon as Find Missing Media finds files
+  again or loses them (it waited for the next edit).
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0
