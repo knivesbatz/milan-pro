@@ -67,6 +67,8 @@ the minor number for feature releases, the patch number for fixes.
   it), so the subclip can still be relinked through it.
 - Project Media: a search or smart bin on `is:offline` / `is:online` updates as soon as Find Missing Media finds files
   again or loses them (it waited for the next edit).
+- Missing Media: Leave Offline (or Relink) stops a Search Folder still running instead of letting it walk the drive in
+  the background.
 - An import whose reader fails unexpectedly now ends with an error message instead of staying "Importing..." for good.
 
 ## 0.14.0

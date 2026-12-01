@@ -28,6 +28,15 @@ pub struct MissingMedia {
     pub note: String,
 }
 
+/// A search still running stops with the dialog (Leave Offline, Relink, another project).
+impl Drop for MissingMedia {
+    fn drop(&mut self) {
+        if let Some((_, _, _, stop)) = &self.search {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// What the dialog asks the app to do.
 pub enum MissingResult {
     /// Point each media id at its file (one undo step).
@@ -223,5 +232,29 @@ impl DuplicateAsk {
             None if close => Some(DupChoice::UseExisting),
             None => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Leave Offline (or anything else that closes the dialog) stops a folder search still running: a search of a whole
+    /// drive no longer walks on in the background after the dialog is gone.
+    #[test]
+    fn closing_the_dialog_stops_its_search() {
+        let mut p = Project::new("t");
+        p.media_pool.push(crate::project::MediaItem {
+            id: "m".into(),
+            name: "a.wav".into(),
+            path: "C:/gone/a.wav".into(),
+            missing: true,
+            ..Default::default()
+        });
+        let mut d = MissingMedia::new(&p).unwrap();
+        d.search_folder(&Context::default(), std::env::temp_dir().join("milan-agent").join("no-such-folder"));
+        let stop = d.search.as_ref().unwrap().3.clone();
+        drop(d);
+        assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
     }
 }
