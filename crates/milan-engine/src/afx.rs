@@ -2,6 +2,8 @@
 //! registry, `plugins.rs`), and `Chain`, which runs an event's, track's or the master's plug-in list over interleaved
 //! stereo blocks at RATE and keeps each instance's state by its id. R34a: VST3 and CLAP effects join a chain as
 //! `aplug::Node`s (their blocks go through the plug-in host); `latency` is what the mixer compensates for a chain.
+//! Buses: on a node of another width (`Chain::run_node`) an external plug-in takes all of its channels at once, in the
+//! node's layout (`aplug::layout`), and a built-in runs over each stereo pair (R10a), a DSP per pair.
 // shortcut: parameters are read once per 1024-frame block; add per-sample smoothing if zipper noise is heard.
 use crate::audio::RATE;
 use crate::plugins::{self, FxEval};
@@ -18,6 +20,13 @@ pub trait AudioFx: Send {
     fn neutral(&self, p: &FxEval) -> bool;
     /// The timeline time of the next block (an external plug-in's transport).
     fn at(&mut self, _t: f64) {}
+    /// Buses: it takes the node's whole width (an external plug-in, `layout` before each `process`); a built-in runs
+    /// once per stereo pair.
+    fn wide(&self) -> bool {
+        false
+    }
+    /// Buses: the next `process` buffers hold `ch` interleaved channels; `mono`: a mono node's two equal channels.
+    fn layout(&mut self, _ch: usize, _mono: bool) {}
 }
 
 /// The DSP of a built-in audio plug-in; None for any other id.
@@ -70,6 +79,8 @@ struct Slot {
     id: String,
     plugin: String,
     dsp: Option<Box<dyn AudioFx>>,
+    /// R10a: a built-in on a 5.1 / 7.1 node: its DSPs for the stereo pairs after the first.
+    pairs: Vec<Box<dyn AudioFx>>,
     /// Skipped last block (disabled or neutral): reset before it runs again, so no stale tail comes back.
     idle: bool,
 }
@@ -91,7 +102,7 @@ impl Chain {
             .iter()
             .map(|f| match old.iter().position(|s| s.id == f.id && s.plugin == f.plugin) {
                 Some(i) => old.swap_remove(i),
-                None => Slot { id: f.id.clone(), plugin: f.plugin.clone(), dsp: new_for(f), idle: true },
+                None => Slot { id: f.id.clone(), plugin: f.plugin.clone(), dsp: new_for(f), pairs: Vec::new(), idle: true },
             })
             .collect();
     }
@@ -103,9 +114,24 @@ impl Chain {
         self.run_with(fx, &vals, t, buf);
     }
 
+    /// Buses: `run` over a node of `ch` interleaved channels (`run_node`).
+    pub fn run_on(&mut self, fx: &[Fx], t: f64, buf: &mut [f32], ch: usize, mono: bool, scratch: &mut Vec<f32>) {
+        let vals: Vec<Option<FxEval>> = fx.iter().map(|f| f.enabled.then(|| plugins::eval(f, t)).flatten()).collect();
+        self.run_node(fx, &vals, t, buf, ch, mono, scratch);
+    }
+
     /// R9: `run` with the values already evaluated (one per plug-in of `fx`, None to pass through), so the real-time
     /// input monitor allocates nothing while the chain keeps its plug-ins. `t`: the block's timeline time.
     pub fn run_with(&mut self, fx: &[Fx], vals: &[Option<FxEval>], t: f64, buf: &mut [f32]) {
+        self.run_node(fx, vals, t, buf, 2, false, &mut Vec::new());
+    }
+
+    /// Buses: `run_with` over a node of `ch` interleaved channels (`mono`: a mono node, its two channels equal): an
+    /// external plug-in takes the whole node, a built-in each stereo pair in turn (a DSP per pair, through `scratch`).
+    /// A stereo node runs exactly as `run_with`.
+    // shortcut: a built-in dynamics plug-in is not linked across the pairs of a 5.1 / 7.1 node.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_node(&mut self, fx: &[Fx], vals: &[Option<FxEval>], t: f64, buf: &mut [f32], ch: usize, mono: bool, scratch: &mut Vec<f32>) {
         self.sync(fx);
         for (s, p) in self.slots.iter_mut().zip(vals) {
             let (Some(dsp), Some(p)) = (s.dsp.as_mut(), p) else {
@@ -118,10 +144,44 @@ impl Chain {
             }
             if s.idle {
                 dsp.reset();
+                s.pairs.iter_mut().for_each(|d| d.reset());
                 s.idle = false;
             }
             dsp.at(t);
-            dsp.process(p, buf);
+            if dsp.wide() {
+                dsp.layout(ch, mono);
+                dsp.process(p, buf);
+                continue;
+            }
+            if ch <= 2 {
+                dsp.process(p, buf);
+                continue;
+            }
+            while s.pairs.len() + 1 < ch / 2 {
+                let Some(mut d) = new(&s.plugin) else { break };
+                d.reset();
+                s.pairs.push(d);
+            }
+            let n = buf.len() / ch;
+            for pair in 0..ch / 2 {
+                let d = if pair == 0 {
+                    &mut *dsp
+                } else {
+                    match s.pairs.get_mut(pair - 1) {
+                        Some(d) => d,
+                        None => break,
+                    }
+                };
+                scratch.clear();
+                scratch.reserve(n * 2);
+                for f in buf.chunks_exact(ch) {
+                    scratch.extend_from_slice(&f[2 * pair..2 * pair + 2]);
+                }
+                d.process(p, scratch);
+                for (f, x) in buf.chunks_exact_mut(ch).zip(scratch.chunks_exact(2)) {
+                    f[2 * pair..2 * pair + 2].copy_from_slice(x);
+                }
+            }
         }
     }
 }

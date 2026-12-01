@@ -1,8 +1,12 @@
 //! R34a/R34b: one loaded VST3 module (a `.vst3` DLL) through the coupler-rs `vst3` bindings: its factory's audio
 //! effect classes, instances (IComponent + IAudioProcessor, with their IEditController, connected directly),
-//! 32-bit float stereo processing at the project rate, parameters both ways, state, program lists, and the plug-in's
+//! 32-bit float processing at the project rate, parameters both ways, state, program lists, and the plug-in's
 //! IPlugView in a host-owned window (`editor.rs`). The host objects a plug-in talks to (IHostApplication with
 //! IMessage/IAttributeList, IComponentHandler, IBStream, IParameterChanges, an empty IEventList, IPlugFrame) are below.
+//! Buses: the main buses are set to the node's speaker arrangement (`setBusArrangements`: mono, stereo, 5.1, 7.1,
+//! `layout::vst3_arrangement`) when the plug-in takes it, else to the fallback `layout::fit` picks (the front pair,
+//! one instance per channel, stereo on a mono node); its channels are mapped to Milan's order by speaker
+//! (`layout::vst3_order`). Other buses (side chains) keep their arrangement and get no audio.
 #![allow(clippy::missing_safety_doc)]
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -12,6 +16,7 @@ use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComWrapper};
 use crate::editor::{Editor, View};
+use crate::layout::{self, Fit, Scatter};
 use crate::proto::{AInstance, AOut, AParam, AProcess, AState, AudioDesc, EditorOp, b64, unb64};
 use crate::suites::lock;
 
@@ -584,6 +589,43 @@ impl View for PlugView {
 
 // ---------------------------------------------------------------- the module
 
+/// Buses: set the main input and output buses to the speaker arrangement of a node of `node` channels (the other
+/// buses keep theirs), as the plug-in must be: inactive. The node channel of each of its channels when it took it.
+fn arrange(component: &ComPtr<IComponent>, processor: &ComPtr<IAudioProcessor>, node: u32) -> Option<Vec<usize>> {
+    let arr = layout::vst3_arrangement(node)?;
+    let (din, dout) = (BusDirections_::kInput as BusDirection, BusDirections_::kOutput as BusDirection);
+    unsafe {
+        let buses = |d: BusDirection| -> Vec<u64> {
+            let n = component.getBusCount(MediaTypes_::kAudio as MediaType, d).max(1);
+            (0..n)
+                .map(|k| {
+                    let mut a = 0u64;
+                    if k == 0 {
+                        a = arr;
+                    } else {
+                        processor.getBusArrangement(d, k, &mut a);
+                    }
+                    a
+                })
+                .collect()
+        };
+        let (mut ai, mut ao) = (buses(din), buses(dout));
+        processor.setBusArrangements(ai.as_mut_ptr(), ai.len() as i32, ao.as_mut_ptr(), ao.len() as i32);
+        let took = || {
+            let (mut a, mut b) = (0u64, 0u64);
+            processor.getBusArrangement(din, 0, &mut a);
+            processor.getBusArrangement(dout, 0, &mut b);
+            a == arr && b == arr
+        };
+        if !took() && (ai.len() > 1 || ao.len() > 1) {
+            // A plug-in that wants its main buses alone (as many hosts call it).
+            let (mut i, mut o) = ([arr], [arr]);
+            processor.setBusArrangements(i.as_mut_ptr(), 1, o.as_mut_ptr(), 1);
+        }
+        if took() { layout::vst3_order(arr, node) } else { None }
+    }
+}
+
 struct Instance {
     component: ComPtr<IComponent>,
     processor: ComPtr<IAudioProcessor>,
@@ -598,11 +640,19 @@ struct Instance {
     latency: u32,
     tail: u32,
     processing: bool,
-    bufs: [Vec<f32>; 4],
+    /// Its main buses' channels, in then out.
+    bufs: Vec<Vec<f32>>,
     /// Values for the processor's next block (what Milan set, what the editor changed).
     pending: Vec<(u32, f64)>,
     editor: Option<Editor>,
     events: ComWrapper<NoEvents>,
+    /// Buses: the node's channels, how it runs there, and the node channel of each of its main bus's channels.
+    node: u32,
+    fit: Fit,
+    order: Vec<usize>,
+    /// `Fit::PerChannel`: the instances for the node's channels 1.. (this one is channel 0's), following its
+    /// parameters and loaded states.
+    twins: Vec<Instance>,
 }
 
 pub struct Module {
@@ -676,10 +726,13 @@ impl Module {
                 }
                 let probe = AInstance { id: d.id.clone(), instance: format!("scan-{}", d.id), rate: 48_000.0, block: 1024, ..Default::default() };
                 match self.make(&probe) {
-                    Ok(inst) => {
+                    Ok(mut inst) => {
                         d.params = inst.params.clone();
                         d.latency = inst.latency;
                         d.tail = inst.tail;
+                        // Buses: the layouts its main bus takes (set while inactive, as the API wants).
+                        inst.activate(false);
+                        d.layouts = layout::WIDTHS.into_iter().filter(|&w| arrange(&inst.component, &inst.processor, w).is_some()).collect();
                         d.has_editor = {
                             let v = inst.controller.createView(ViewType::kEditor);
                             match ComPtr::from_raw(v) {
@@ -710,8 +763,29 @@ impl Module {
         None
     }
 
-    /// Make an instance of class `inst.id`, set up for stereo float at `inst.rate`, with its state and values.
+    /// Make an instance of class `inst.id` for a node of `inst.channels` (stereo when 0), with its state and values;
+    /// with its twins when it runs once per channel.
     fn make(&self, inst: &AInstance) -> Result<Instance, String> {
+        let mut me = self.make_one(inst)?;
+        if me.fit == Fit::PerChannel {
+            for c in 1..me.node as usize {
+                match self.make_one(inst) {
+                    Ok(mut t) => {
+                        t.order = vec![c];
+                        me.twins.push(t);
+                    }
+                    Err(e) => {
+                        Self::destroy(me);
+                        return Err(format!("its instance for channel {}: {e}", c + 1));
+                    }
+                }
+            }
+        }
+        Ok(me)
+    }
+
+    /// One instance of class `inst.id`, its buses set for a node of `inst.channels`, float at `inst.rate`.
+    fn make_one(&self, inst: &AInstance) -> Result<Instance, String> {
         let cid = self.class_of(&inst.id).ok_or_else(|| format!("the module has no class {}", inst.id))?;
         unsafe {
             let mut obj: *mut c_void = std::ptr::null_mut();
@@ -746,23 +820,35 @@ impl Module {
                     b.connect(a.as_ptr());
                 }
             }
-            // Buses: the main stereo pair in and out; everything else stays off.
+            // Buses: the main pair in and out in the node's layout or its fallback; everything else stays off.
             let (ins, outs) = (
                 component.getBusCount(MediaTypes_::kAudio as MediaType, BusDirections_::kInput as BusDirection),
                 component.getBusCount(MediaTypes_::kAudio as MediaType, BusDirections_::kOutput as BusDirection),
             );
             if ins < 1 || outs < 1 {
-                return Err(format!("it has {ins} audio input and {outs} output buses: Milan Pro runs stereo effects"));
+                return Err(format!("it has {ins} audio input and {outs} output buses: Milan Pro runs effects (an input and an output)"));
             }
-            let mut arr_in = [SpeakerArr::kStereo];
-            let mut arr_out = [SpeakerArr::kStereo];
-            processor.setBusArrangements(arr_in.as_mut_ptr(), 1, arr_out.as_mut_ptr(), 1);
-            let (mut a_in, mut a_out) = (0u64, 0u64);
-            processor.getBusArrangement(BusDirections_::kInput as BusDirection, 0, &mut a_in);
-            processor.getBusArrangement(BusDirections_::kOutput as BusDirection, 0, &mut a_out);
-            if a_in.count_ones() != 2 || a_out.count_ones() != 2 {
-                return Err(format!("its main buses are {} in, {} out: Milan Pro runs stereo effects", a_in.count_ones(), a_out.count_ones()));
-            }
+            let node = if inst.channels == 0 { 2 } else { inst.channels };
+            let Some(fit) = layout::fit(|w| arrange(&component, &processor, w).is_some(), node) else {
+                let (mut a_in, mut a_out) = (0u64, 0u64);
+                processor.getBusArrangement(BusDirections_::kInput as BusDirection, 0, &mut a_in);
+                processor.getBusArrangement(BusDirections_::kOutput as BusDirection, 0, &mut a_out);
+                return Err(format!(
+                    "its main buses ({} in, {} out) take none of mono, stereo, 5.1 and 7.1 that fits {}",
+                    a_in.count_ones(),
+                    a_out.count_ones(),
+                    layout::name(node)
+                ));
+            };
+            let (bus, _) = fit.shape(node);
+            // `fit` stops at the one it takes, so that is set; set again for a plug-in that remembers only the first.
+            let order = arrange(&component, &processor, bus).ok_or("it took a bus arrangement and then refused it")?;
+            let order = match fit {
+                Fit::Exact => order,
+                Fit::Front => vec![0, 1],
+                Fit::PerChannel => vec![0],
+                Fit::StereoOnMono => vec![0, 0],
+            };
             if !ok(processor.canProcessSampleSize(SymbolicSampleSizes_::kSample32)) {
                 return Err("it cannot process 32-bit float samples".into());
             }
@@ -795,10 +881,14 @@ impl Module {
                 latency: 0,
                 tail: 0,
                 processing: false,
-                bufs: Default::default(),
+                bufs: vec![Vec::new(); 2 * bus as usize],
                 pending: Vec::new(),
                 editor: None,
                 events: ComWrapper::new(NoEvents),
+                node,
+                fit,
+                order,
+                twins: Vec::new(),
             };
             me.params = me.read_params();
             // The controller learns the component's starting state (the SDK's way of syncing the two).
@@ -824,6 +914,9 @@ impl Module {
     }
 
     fn destroy(mut inst: Instance) {
+        for t in std::mem::take(&mut inst.twins) {
+            Self::destroy(t);
+        }
         if let Some(e) = inst.editor.take() {
             e.close();
         }
@@ -841,7 +934,14 @@ impl Module {
     }
 
     fn get(&mut self, inst: &AInstance) -> Result<&mut Instance, String> {
-        if !self.instances.contains_key(&inst.instance) {
+        if let Some(me) = self.instances.get_mut(&inst.instance).filter(|m| inst.channels != 0 && m.node != inst.channels) {
+            // Buses: the node's layout changed (the track's): made again for it, with the state it has now.
+            let state = me.state();
+            let old = self.instances.remove(&inst.instance).expect("present");
+            Self::destroy(old);
+            let made = self.make(&AInstance { state: Some(state), ..inst.clone() })?;
+            self.instances.insert(inst.instance.clone(), made);
+        } else if !self.instances.contains_key(&inst.instance) {
             let made = self.make(inst)?;
             self.instances.insert(inst.instance.clone(), made);
         } else if inst.reset {
@@ -943,6 +1043,9 @@ impl Module {
 
 impl Instance {
     unsafe fn activate(&mut self, on: bool) {
+        for t in &mut self.twins {
+            unsafe { t.activate(on) };
+        }
         unsafe {
             if on && !self.processing {
                 self.component.setActive(1);
@@ -1037,6 +1140,9 @@ impl Instance {
         self.sent.insert(id, v);
         // The processor hears it with the next block.
         self.pending.push((id, v));
+        for t in &mut self.twins {
+            t.set_param(id, v);
+        }
     }
 
     /// Every parameter's value as the controller holds it.
@@ -1106,6 +1212,9 @@ impl Instance {
         // Milan's values are stale now: the next ones it sends are applied whatever they are.
         self.sent.clear();
         self.pending.clear();
+        for t in &mut self.twins {
+            t.load_state(st);
+        }
     }
 
     /// What this instance reports: latency, edits made in its editor, gestures, the editor's state.
@@ -1114,7 +1223,8 @@ impl Instance {
             let mut h = lock(&self.handler);
             (std::mem::take(&mut h.edits), std::mem::take(&mut h.gestures), std::mem::take(&mut h.restart))
         };
-        let mut out = AOut { latency: self.latency, tail: self.tail, edits, gestures, ..Default::default() };
+        let (bus, copies) = self.fit.shape(self.node);
+        let mut out = AOut { latency: self.latency, tail: self.tail, edits, gestures, run: (self.node, bus, copies), ..Default::default() };
         if restart & (RestartFlags_::kLatencyChanged | RestartFlags_::kIoChanged) != 0 {
             unsafe {
                 self.activate(false);
@@ -1130,22 +1240,57 @@ impl Instance {
             self.sent.insert(id, v);
             self.pending.push((id, v));
         }
+        // The twins follow its editor's edits, and restart when they ask.
+        for t in &mut self.twins {
+            for &(id, v) in &out.edits {
+                t.set_param(id, v);
+            }
+            t.out();
+        }
         out.editor = self.editor.as_ref().map(|e| e.state());
         out
     }
 
+    /// Buses: one block of `n` frames of the node (`node` interleaved channels in shared memory, the output after the
+    /// input); every instance adds its channels in, the rest pass through.
     fn process(&mut self, p: &AProcess, shm: &mut [u8]) -> Result<AOut, String> {
         let n = p.frames as usize;
-        if shm.len() < n * 16 {
+        let w = self.node as usize;
+        if shm.len() < n * w * 8 {
             return Err("the audio memory is too small for the block".into());
         }
-        let input: &[f32] = bytemuck::cast_slice(&shm[..n * 8]);
-        for b in &mut self.bufs {
+        let (input, output) = shm[..n * w * 8].split_at_mut(n * w * 4);
+        let input: &[f32] = bytemuck::cast_slice(input);
+        let mut sc = Scatter::new(n, w);
+        let changed = self.block(p, input, &mut sc)?;
+        for t in &mut self.twins {
+            t.block(p, input, &mut sc)?;
+        }
+        sc.finish(input, bytemuck::cast_slice_mut(output));
+        let mut out = self.out();
+        // Values the processor changed itself (not meters: read-only ones are left out).
+        for (id, v) in changed {
+            if self.params.iter().any(|q| q.id == id && !q.readonly) && self.sent.get(&id) != Some(&v) {
+                unsafe { self.controller.setParamNormalized(id, v) };
+                self.sent.insert(id, v);
+                out.edits.push((id, v));
+                for t in &mut self.twins {
+                    t.set_param(id, v);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Its main bus's channels of node frames `input` through the processor, added into `sc`; the values the
+    /// processor changed itself.
+    fn block(&mut self, p: &AProcess, input: &[f32], sc: &mut Scatter) -> Result<Vec<(u32, f64)>, String> {
+        let n = p.frames as usize;
+        let nb = self.bufs.len() / 2;
+        layout::gather(input, self.node as usize, &self.order, &mut self.bufs[..nb]);
+        for b in &mut self.bufs[nb..] {
             b.clear();
             b.resize(n, 0.0);
-        }
-        for (k, fr) in input.chunks_exact(2).enumerate() {
-            (self.bufs[0][k], self.bufs[1][k]) = (fr[0], fr[1]);
         }
         let changes = ComWrapper::new(Changes::default());
         for (id, v) in self.pending.drain(..) {
@@ -1166,12 +1311,12 @@ impl Instance {
         if p.playing {
             ctx.state |= ProcessContext_::StatesAndFlags_::kPlaying as u32;
         }
-        let mut in_ch = [self.bufs[0].as_mut_ptr(), self.bufs[1].as_mut_ptr()];
-        let mut out_ch = [self.bufs[2].as_mut_ptr(), self.bufs[3].as_mut_ptr()];
+        let mut ptrs: Vec<*mut f32> = self.bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
+        let (in_ch, out_ch) = ptrs.split_at_mut(nb);
         let mut inputs =
-            AudioBusBuffers { numChannels: 2, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: in_ch.as_mut_ptr() } };
+            AudioBusBuffers { numChannels: nb as i32, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: in_ch.as_mut_ptr() } };
         let mut outputs =
-            AudioBusBuffers { numChannels: 2, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: out_ch.as_mut_ptr() } };
+            AudioBusBuffers { numChannels: nb as i32, silenceFlags: 0, __field0: AudioBusBuffers__type0 { channelBuffers32: out_ch.as_mut_ptr() } };
         let events = self.events.as_com_ref::<IEventList>().expect("events").as_ptr();
         let mut data = ProcessData {
             processMode: ProcessModes_::kRealtime,
@@ -1191,19 +1336,7 @@ impl Instance {
         if !ok(r) {
             return Err(format!("process returned {r}"));
         }
-        let output: &mut [f32] = bytemuck::cast_slice_mut(&mut shm[n * 8..n * 16]);
-        for (k, fr) in output.chunks_exact_mut(2).enumerate() {
-            (fr[0], fr[1]) = (self.bufs[2][k], self.bufs[3][k]);
-        }
-        let mut out = self.out();
-        // Values the processor changed itself (not meters: read-only ones are left out).
-        for (id, v) in out_changes.values() {
-            if self.params.iter().any(|q| q.id == id && !q.readonly) && self.sent.get(&id) != Some(&v) {
-                unsafe { self.controller.setParamNormalized(id, v) };
-                self.sent.insert(id, v);
-                out.edits.push((id, v));
-            }
-        }
-        Ok(out)
+        sc.add(&self.order, &self.bufs[nb..]);
+        Ok(out_changes.values())
     }
 }

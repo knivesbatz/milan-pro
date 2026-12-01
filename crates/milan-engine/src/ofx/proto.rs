@@ -29,8 +29,8 @@ pub enum Req {
     AScan,
     /// Make (or reset) an audio plug-in instance without processing: its latency and tail, its values.
     AOpen(AInstance),
-    /// Process `frames` interleaved stereo 32-bit float frames: the input at the start of the shared memory, the output
-    /// right after it (`frames * 2 * 4` bytes each).
+    /// Process `frames` interleaved 32-bit float frames of `inst.channels` channels (stereo when 0): the input at the
+    /// start of the shared memory, the output right after it (`frames * channels * 4` bytes each).
     AProcess(AProcess),
     /// The instance's state (component and controller), for the project and `.vstpreset` files.
     AGetState(AInstance),
@@ -183,6 +183,10 @@ pub struct AudioDesc {
     /// Why it cannot run (not stereo, no audio buses, failed to set up); "" when it can.
     #[serde(default)]
     pub error: String,
+    /// Buses: the node widths (1 mono, 2 stereo, 6 5.1, 8 7.1) its main bus runs in (`aplug::layout`); empty from
+    /// a scan before it (stereo).
+    #[serde(default)]
+    pub layouts: Vec<u32>,
 }
 
 /// One parameter of an audio effect. VST3 values are normalized 0..=1 (as the API has them); CLAP values are plain.
@@ -237,6 +241,10 @@ pub struct AInstance {
     /// Start afresh (silent delay lines): the chain was idle.
     #[serde(default)]
     pub reset: bool,
+    /// Buses: the channels of the node it runs on (1, 2, 6, 8; `aplug::layout`): blocks hold that many interleaved
+    /// channels. 0: as the instance is (stereo when it is made).
+    #[serde(default)]
+    pub channels: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -277,6 +285,9 @@ pub struct AOut {
     pub editor: Option<EditorState>,
     #[serde(default)]
     pub messages: Vec<String>,
+    /// Buses: how it runs: (the node's channels, its main bus's channels, instances); zeros from an older host.
+    #[serde(default)]
+    pub run: (u32, u32, u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

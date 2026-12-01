@@ -70,6 +70,69 @@ fn parameters_map_both_ways() {
     assert_eq!(label(&id), Some("ABCDEF0123456789ABCDEF0123456789 (missing)".into()));
 }
 
+/// Buses: the channel-order mapping, explicit both ways. Milan's (FFmpeg's) order is L R C LFE BL BR SL SR (5.1:
+/// L R C LFE Ls Rs). VST3 channels are the arrangement's speakers in bit order: k51 is L R C Lfe Ls Rs, k71Music
+/// (= k71CineSideFill) L R C Lfe Ls Rs Sl Sr with Ls Rs the rear pair; CLAP channels follow the plug-in's surround
+/// channel map, whatever its order.
+#[test]
+fn layouts_map_channels_to_milans_order() {
+    use layout::*;
+    // The arrangements asked for are the SDK's constants (kMono, kStereo, k51, k71Music).
+    assert_eq!([1, 2, 6, 8].map(vst3_arrangement), [Some(1 << 19), Some(3), Some(63), Some(1599)]);
+    assert_eq!(vst3_arrangement(4), None);
+    assert_eq!(vst3_order(1 << 19, 1), Some(vec![0]));
+    assert_eq!(vst3_order(3, 2), Some(vec![0, 1]));
+    assert_eq!(vst3_order(63, 6), Some(vec![0, 1, 2, 3, 4, 5]));
+    assert_eq!(vst3_order(1599, 8), Some(vec![0, 1, 2, 3, 4, 5, 6, 7]), "k71Music: Ls Rs are Milan's BL BR, Sl Sr its SL SR");
+    // A 5.1 with side surrounds (L R C Lfe Sl Sr) lands on the same channels; k71CineFullFront (Lc Rc) has no place.
+    assert_eq!(vst3_order(0b11000001111, 6), Some(vec![0, 1, 2, 3, 4, 5]));
+    assert_eq!(vst3_order(255, 8), None, "k71CineFullFront");
+    assert_eq!(vst3_order(63, 8), None, "too few channels");
+    // CLAP: FFmpeg's order is the identity; a plug-in's own order (sides before backs) is mapped by id.
+    use clap_ch::*;
+    assert_eq!(clap_order(clap_map(6).unwrap(), 6), Some(vec![0, 1, 2, 3, 4, 5]));
+    assert_eq!(clap_order(clap_map(8).unwrap(), 8), Some(vec![0, 1, 2, 3, 4, 5, 6, 7]));
+    assert_eq!(clap_order(&[FL, FR, FC, LFE, SL, SR, BL, BR], 8), Some(vec![0, 1, 2, 3, 6, 7, 4, 5]));
+    assert_eq!(clap_order(&[FL, FR, LFE, FC, SL, SR], 6), Some(vec![0, 1, 3, 2, 4, 5]));
+    assert_eq!(clap_order(&[FL, FR, FC, LFE, BL, BL], 6), None, "a channel twice");
+    assert_eq!(clap_mask(clap_map(6).unwrap()), 0b111111);
+    // Fallbacks: the node's layout, else the front pair (stereo), else one per channel; stereo on a mono node.
+    let takes = |l: &'static [u32]| move |w| l.contains(&w);
+    assert_eq!(fit(takes(&[1, 2, 6, 8]), 6), Some(Fit::Exact));
+    assert_eq!(fit(takes(&[1, 2]), 6), Some(Fit::Front));
+    assert_eq!(fit(takes(&[2]), 8), Some(Fit::Front));
+    assert_eq!(fit(takes(&[1]), 8), Some(Fit::PerChannel));
+    assert_eq!(fit(takes(&[1]), 2), Some(Fit::PerChannel));
+    assert_eq!(fit(takes(&[2]), 1), Some(Fit::StereoOnMono));
+    assert_eq!(fit(takes(&[6]), 8), None);
+    assert_eq!(fit(takes(&[6]), 2), None);
+    assert_eq!(
+        [Fit::Exact, Fit::Front, Fit::PerChannel, Fit::StereoOnMono].map(|f| f.shape(if f == Fit::StereoOnMono { 1 } else { 6 })),
+        [(6, 1), (2, 1), (1, 6), (2, 1)]
+    );
+    for (f, node) in [(Fit::Exact, 8), (Fit::Front, 6), (Fit::PerChannel, 2), (Fit::StereoOnMono, 1), (Fit::Exact, 1)] {
+        let (bus, copies) = f.shape(node);
+        assert_eq!(Fit::of_run((node, bus, copies)), Some(f), "{f:?} on {node}");
+    }
+    assert_eq!(list(&[]), "stereo");
+    assert_eq!(list(&[1, 2, 6, 8]), "mono, stereo, 5.1, 7.1");
+    // Blocks: gathered by the order, scattered back, the rest passed through, two onto one averaged.
+    let node: Vec<f32> = (0..12).map(|k| k as f32).collect(); // two 6-channel frames
+    let mut bufs = vec![Vec::new(); 2];
+    gather(&node, 6, &[0, 1], &mut bufs);
+    assert_eq!(bufs, [vec![0.0, 6.0], vec![1.0, 7.0]]);
+    let mut sc = Scatter::new(2, 6);
+    sc.add(&[0, 1], &[vec![10.0, 16.0], vec![11.0, 17.0]]);
+    let mut out = vec![0.0; 12];
+    sc.finish(&node, &mut out);
+    assert_eq!(out, [10.0, 11.0, 2.0, 3.0, 4.0, 5.0, 16.0, 17.0, 8.0, 9.0, 10.0, 11.0]);
+    let mut sc = Scatter::new(1, 1);
+    sc.add(&[0, 0], &[vec![1.0], vec![3.0]]);
+    let mut out = vec![0.0; 1];
+    sc.finish(&[5.0], &mut out);
+    assert_eq!(out, [2.0]);
+}
+
 // ---- With the plug-in host and the test plug-ins. Run after `cargo build --release`.
 
 /// The test modules, built once, in a folder of their own under %TEMP%\milan-agent\r34\plugins.

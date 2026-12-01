@@ -666,10 +666,9 @@ pub struct Mixer {
     lines: HashMap<String, Line>,
     scratch: Vec<f32>,
     last_end: Option<i64>,
-    /// R10a: in a surround project the master FX run per stereo pair (a chain each); the pair scratch buffer; the
-    /// stems of "Enable multichannel mapping" (`AudioPlan::stems`: the busses that go to the master, kept apart); a
-    /// stereo scratch for folding the master down.
-    master_fx_n: Vec<Chain>,
+    /// R10a: the scratch buffer of FX run per stereo pair (`Chain::run_node`); the stems of "Enable multichannel
+    /// mapping" (`AudioPlan::stems`: the busses that go to the master, kept apart); a stereo scratch for folding the
+    /// master down.
     fxbuf: Vec<f32>,
     stems: Vec<Vec<f32>>,
     pub(crate) fold: Vec<f32>,
@@ -855,8 +854,9 @@ fn delayed<'a>(
     scratch
 }
 
-/// R10a: `fx` over every stereo pair of `buf` (frames `ch` wide) through the chains keyed `<id>#<pair>` (taken from
-/// `old`, put in `new`); a stereo buffer through the chain keyed `id`, as before.
+/// R10a: `fx` over `buf` (frames `ch` wide; `mono`: a mono node) through the chain keyed `id` (taken from `old`, put
+/// in `new`). Buses: external (VST3 / CLAP) plug-ins take the node in its layout (`aplug::layout`), built-ins each
+/// stereo pair (`Chain::run_node`); a stereo buffer runs as before.
 #[allow(clippy::too_many_arguments)]
 fn run_wide(
     old: &mut HashMap<String, Chain>,
@@ -866,20 +866,12 @@ fn run_wide(
     t: f64,
     buf: &mut [f32],
     ch: usize,
+    mono: bool,
     scratch: &mut Vec<f32>,
 ) {
-    if ch == 2 {
-        let mut chain = old.remove(id).unwrap_or_default();
-        chain.run(fx, t, buf);
-        new.insert(id.to_string(), chain);
-        return;
-    }
-    for pair in 0..ch / 2 {
-        let key = format!("{id}#{pair}");
-        let mut chain = old.remove(&key).unwrap_or_default();
-        run_pair(&mut chain, fx, pair, t, buf, ch, scratch);
-        new.insert(key, chain);
-    }
+    let mut chain = old.remove(id).unwrap_or_default();
+    chain.run_on(fx, t, buf, ch, mono, scratch);
+    new.insert(id.to_string(), chain);
 }
 
 /// R10a: the left-right side of channel `c` of a surround frame: -1 left, 1 right, 0 the centre and LFE.
@@ -930,30 +922,6 @@ fn route(
             *o += v;
             lv.add_ch(c, v);
         }
-    }
-}
-
-/// R10a: run `fx` over stereo pair `pair` (channels 2·pair and 2·pair + 1) of the `ch`-channel interleaved `buf` through
-/// `chain`, de-interleaved into `scratch`. Only the first pair runs external (VST3 / CLAP) plug-ins: they are stereo
-/// instances keyed by the FX id, so the other pairs run the built-in plug-ins of the chain alone.
-// shortcut: a bus or master dynamics plug-in is not linked across the pairs in a surround project.
-fn run_pair(chain: &mut Chain, fx: &[crate::project::Fx], pair: usize, t: f64, buf: &mut [f32], ch: usize, scratch: &mut Vec<f32>) {
-    let n = buf.len() / ch.max(1);
-    scratch.clear();
-    scratch.reserve(n * 2);
-    for f in buf.chunks_exact(ch) {
-        scratch.extend_from_slice(&f[2 * pair..2 * pair + 2]);
-    }
-    let own: Vec<crate::project::Fx>;
-    let run: &[crate::project::Fx] = if pair == 0 || !fx.iter().any(|f| crate::aplug::is_ext(&f.plugin)) {
-        fx
-    } else {
-        own = fx.iter().filter(|f| !crate::aplug::is_ext(&f.plugin)).cloned().collect();
-        &own
-    };
-    chain.run(run, t, scratch);
-    for (f, s) in buf.chunks_exact_mut(ch).zip(scratch.chunks_exact(2)) {
-        f[2 * pair..2 * pair + 2].copy_from_slice(s);
     }
 }
 
@@ -1023,7 +991,6 @@ impl Mixer {
             lines: HashMap::new(),
             scratch: Vec::new(),
             last_end: None,
-            master_fx_n: Vec::new(),
             fxbuf: Vec::new(),
             stems: Vec::new(),
             fold: Vec::new(),
@@ -1373,7 +1340,7 @@ impl Mixer {
                     pcm.iter_mut().for_each(|v| *v = -*v);
                 }
                 if fx_on && !e.fx.is_empty() {
-                    run_wide(&mut ev_old, &mut self.ev_fx, &e.id, &e.fx, (a - ps) as f64 / r, &mut pcm, tw, &mut self.fxbuf);
+                    run_wide(&mut ev_old, &mut self.ev_fx, &e.id, &e.fx, (a - ps) as f64 / r, &mut pcm, tw, tr.mono, &mut self.fxbuf);
                 }
                 // R34a: this event's FX are shorter than another's on the track: delayed to meet them.
                 let d = lat.event(&e.id);
@@ -1449,7 +1416,7 @@ impl Mixer {
             // R34a: this block's span in timeline seconds `s` frames back (the latency gathered before a stage).
             let back = |s: usize| ((f0 - s as i64) as f64 / r, (f1 - s as i64) as f64 / r);
             if fx_on && !tr.fx.is_empty() {
-                run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, back(es as usize).0, &mut track, tw, &mut self.fxbuf);
+                run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, back(es as usize).0, &mut track, tw, tr.mono, &mut self.fxbuf);
             } else if !heard && !tail_pending(&lines, &tr.id) {
                 continue;
             }
@@ -1584,8 +1551,8 @@ impl Mixer {
             // R10a: the bus's width, and its destination's.
             let bw = b.ch.max(2);
             if fx_on && !b.fx.is_empty() {
-                // R10a: a 5.1 / 7.1 bus runs its FX per stereo pair, a chain each (keyed "<bus>#<pair>").
-                run_wide(&mut bus_old, &mut self.bus_fx, &b.id, &b.fx, back(lat.bus_in(&b.id)).0, input, bw, &mut self.fxbuf);
+                // R10a: a 5.1 / 7.1 bus runs built-in FX per stereo pair; Buses: external ones in its layout.
+                run_wide(&mut bus_old, &mut self.bus_fx, &b.id, &b.fx, back(lat.bus_in(&b.id)).0, input, bw, b.mono, &mut self.fxbuf);
             } else if !bus_heard[k] {
                 continue;
             }
@@ -1648,15 +1615,8 @@ impl Mixer {
         if fx_on {
             // R34a: the master FX's automation at the time of the sound reaching them.
             let t = (f0 - lat.master_in() as i64) as f64 / r;
-            if ch == 2 {
-                self.master_fx.run(&plan.master_fx, t, out);
-            } else {
-                // R10a: the master FX per stereo pair.
-                self.master_fx_n.resize_with(ch / 2, Chain::default);
-                for (pair, chain) in self.master_fx_n.iter_mut().enumerate() {
-                    run_pair(chain, &plan.master_fx, pair, t, out, ch, &mut self.fxbuf);
-                }
-            }
+            // R10a: built-in master FX per stereo pair; Buses: external ones in the master's layout.
+            self.master_fx.run_on(&plan.master_fx, t, out, ch, false, &mut self.fxbuf);
         }
         // R10c: the master's Volume and Mute envelopes, ramped across the block as a track's are, after the master FX
         // and the plug-in delays, so at the timeline time the block is heard at (the master fader follows, in the

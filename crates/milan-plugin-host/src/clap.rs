@@ -5,6 +5,10 @@
 //! in a top-level window the host owns (`editor.rs`, as VST3 editors), resizable and scaled to the window's DPI; the
 //! changes made in it come back as parameter edits and gestures, from `process` while playing and from `params.flush`
 //! when Milan polls the window.
+//! Buses: the main ports are set to the node's layout (mono, stereo, 5.1, 7.1) through `clap.configurable-audio-ports`
+//! or, without it, a matching `clap.audio-ports-config`; a surround port's channels are mapped to Milan's order by
+//! the `clap.surround` channel map (FFmpeg's order assumed without it, `layout::clap_order`). A plug-in that takes no
+//! fitting layout runs in the fallback `layout::fit` picks. Other ports (side chains) get no audio.
 #![allow(clippy::missing_safety_doc)]
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -14,11 +18,14 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::*;
 use clap_sys::ext::audio_ports::*;
+use clap_sys::ext::audio_ports_config::*;
+use clap_sys::ext::configurable_audio_ports::*;
 use clap_sys::ext::gui::*;
 use clap_sys::ext::latency::*;
 use clap_sys::ext::log::*;
 use clap_sys::ext::params::*;
 use clap_sys::ext::state::*;
+use clap_sys::ext::surround::*;
 use clap_sys::ext::tail::*;
 use clap_sys::ext::thread_check::*;
 use clap_sys::factory::plugin_factory::*;
@@ -28,6 +35,7 @@ use clap_sys::process::*;
 use clap_sys::stream::*;
 use clap_sys::version::CLAP_VERSION;
 use crate::editor::{Editor, View};
+use crate::layout::{self, Fit, Scatter};
 use crate::proto::{AInstance, AOut, AParam, AProcess, AState, AudioDesc, EditorOp, b64, unb64};
 use crate::suites::lock;
 
@@ -87,6 +95,10 @@ unsafe extern "C" fn host_get_extension(h: *const clap_host, id: *const c_char) 
         &HOST_PORTS as *const _ as *const c_void
     } else if id == CLAP_EXT_GUI {
         &HOST_GUI as *const _ as *const c_void
+    } else if id == CLAP_EXT_SURROUND || id == CLAP_EXT_SURROUND_COMPAT {
+        &HOST_SURROUND as *const _ as *const c_void
+    } else if id == CLAP_EXT_AUDIO_PORTS_CONFIG {
+        &HOST_PORTS_CONFIG as *const _ as *const c_void
     } else {
         std::ptr::null()
     }
@@ -165,6 +177,14 @@ static HOST_LOG: clap_host_log = clap_host_log { log: Some(log_log) };
 static HOST_THREAD: clap_host_thread_check = clap_host_thread_check { is_main_thread: Some(thread_is_main), is_audio_thread: Some(thread_is_audio) };
 static HOST_TAIL: clap_host_tail = clap_host_tail { changed: Some(tail_changed) };
 static HOST_PORTS: clap_host_audio_ports = clap_host_audio_ports { is_rescan_flag_supported: Some(ports_flag_supported), rescan: Some(ports_rescan) };
+
+/// Buses: the ports are read again whenever Milan sets them, so a change the plug-in announces needs nothing more.
+unsafe extern "C" fn surround_changed(_h: *const clap_host) {}
+
+unsafe extern "C" fn ports_config_rescan(_h: *const clap_host) {}
+
+static HOST_SURROUND: clap_host_surround = clap_host_surround { changed: Some(surround_changed) };
+static HOST_PORTS_CONFIG: clap_host_audio_ports_config = clap_host_audio_ports_config { rescan: Some(ports_config_rescan) };
 
 unsafe extern "C" fn gui_hints_changed(_h: *const clap_host) {}
 
@@ -444,13 +464,21 @@ struct Instance {
     active: bool,
     rate: f64,
     block: u32,
-    bufs: [Vec<f32>; 4],
+    /// Its main ports' channels, in then out.
+    bufs: Vec<Vec<f32>>,
     steady: i64,
     /// 10.24: the plug-in's GUI extension, and its window while open.
     ext_gui: *const clap_plugin_gui,
     editor: Option<Editor>,
     /// Output events from `params.flush` and `process` not reported yet: (type, parameter, value).
     held: Vec<(u16, u32, f64)>,
+    /// Buses: the node's channels, how it runs there, the node channel of each channel of its main input and output
+    /// ports, and (`Fit::PerChannel`) the instances for the node's channels 1.., following this one's parameters and
+    /// loaded states.
+    node: u32,
+    fit: Fit,
+    order: (Vec<usize>, Vec<usize>),
+    twins: Vec<Instance>,
 }
 
 pub struct Module {
@@ -534,6 +562,9 @@ impl Module {
                     desc.params = inst.params.clone();
                     desc.latency = inst.latency;
                     desc.tail = inst.tail;
+                    // Buses: the layouts its main ports take (set while inactive, as the API wants).
+                    let _ = inst.activate(false);
+                    desc.layouts = layout::WIDTHS.into_iter().filter(|&w| inst.arrange(w).is_some()).collect();
                     // 10.24: a GUI Milan can show: one that embeds in a Win32 window.
                     desc.has_editor = unsafe { inst.extension::<clap_plugin_gui>(CLAP_EXT_GUI) }
                         .is_some_and(|g| unsafe { g.is_api_supported.is_some_and(|f| f(inst.plugin, CLAP_WINDOW_API_WIN32.as_ptr(), false)) });
@@ -546,7 +577,27 @@ impl Module {
         out
     }
 
+    /// An instance for a node of `inst.channels` (stereo when 0), with its twins when it runs once per channel.
     fn make(&self, inst: &AInstance) -> Result<Instance, String> {
+        let mut me = self.make_one(inst)?;
+        if me.fit == Fit::PerChannel {
+            for c in 1..me.node as usize {
+                match self.make_one(inst) {
+                    Ok(mut t) => {
+                        t.order = (vec![c], vec![c]);
+                        me.twins.push(t);
+                    }
+                    Err(e) => {
+                        me.destroy();
+                        return Err(format!("its instance for channel {}: {e}", c + 1));
+                    }
+                }
+            }
+        }
+        Ok(me)
+    }
+
+    fn make_one(&self, inst: &AInstance) -> Result<Instance, String> {
         let d = self
             .descriptors()
             .into_iter()
@@ -574,11 +625,15 @@ impl Module {
                 active: false,
                 rate: inst.rate,
                 block: inst.block.max(1),
-                bufs: Default::default(),
+                bufs: Vec::new(),
                 steady: 0,
                 ext_gui: std::ptr::null(),
                 editor: None,
                 held: Vec::new(),
+                node: if inst.channels == 0 { 2 } else { inst.channels },
+                fit: Fit::Exact,
+                order: (Vec::new(), Vec::new()),
+                twins: Vec::new(),
             };
             if !(*plugin).init.ok_or("no init")?(plugin) {
                 if let Some(d) = (*plugin).destroy {
@@ -591,25 +646,39 @@ impl Module {
             me.ext_latency = me.extension::<clap_plugin_latency>(CLAP_EXT_LATENCY).map_or(std::ptr::null(), |p| p as *const _);
             me.ext_tail = me.extension::<clap_plugin_tail>(CLAP_EXT_TAIL).map_or(std::ptr::null(), |p| p as *const _);
             me.ext_gui = me.extension::<clap_plugin_gui>(CLAP_EXT_GUI).map_or(std::ptr::null(), |p| p as *const _);
-            // Stereo main ports in and out.
-            let ports = me.extension::<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS).ok_or("it has no audio ports")?;
+            // Main ports in and out, in the node's layout or its fallback.
+            let Some(ports) = me.extension::<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS) else {
+                me.destroy();
+                return Err("it has no audio ports".into());
+            };
             let count = |input: bool| ports.count.map_or(0, |c| c(plugin, input));
             if count(true) < 1 || count(false) < 1 {
                 me.destroy();
-                return Err(format!("it has {} audio input and {} output ports: Milan Pro runs stereo effects", count(true), count(false)));
-            }
-            let channels = |input: bool| {
-                let mut info: clap_audio_port_info = std::mem::zeroed();
-                ports.get.is_some_and(|g| g(plugin, 0, input, &mut info)).then_some(info.channel_count)
-            };
-            if channels(true) != Some(2) || channels(false) != Some(2) {
-                me.destroy();
                 return Err(format!(
-                    "its main ports are {} in, {} out: Milan Pro runs stereo effects",
-                    channels(true).unwrap_or(0),
-                    channels(false).unwrap_or(0)
+                    "it has {} audio input and {} output ports: Milan Pro runs effects (an input and an output)",
+                    count(true),
+                    count(false)
                 ));
             }
+            let node = me.node;
+            let Some(fit) = layout::fit(|w| me.arrange(w).is_some(), node) else {
+                let (i, o) = (me.port(true).map_or(0, |p| p.channel_count), me.port(false).map_or(0, |p| p.channel_count));
+                me.destroy();
+                return Err(format!("its main ports ({i} in, {o} out) take none of mono, stereo, 5.1 and 7.1 that fits {}", layout::name(node)));
+            };
+            let (bus, _) = fit.shape(node);
+            let Some(order) = me.arrange(bus) else {
+                me.destroy();
+                return Err("it took a port configuration and then refused it".into());
+            };
+            me.fit = fit;
+            me.order = match fit {
+                Fit::Exact => order,
+                Fit::Front => (vec![0, 1], vec![0, 1]),
+                Fit::PerChannel => (vec![0], vec![0]),
+                Fit::StereoOnMono => (vec![0, 0], vec![0, 0]),
+            };
+            me.bufs = vec![Vec::new(); 2 * bus as usize];
             me.params = me.read_params();
             if let Some(st) = &inst.state {
                 me.load_state(st);
@@ -625,7 +694,14 @@ impl Module {
     }
 
     fn get(&mut self, inst: &AInstance) -> Result<&mut Instance, String> {
-        if !self.instances.contains_key(&inst.instance) {
+        if let Some(me) = self.instances.get_mut(&inst.instance).filter(|m| inst.channels != 0 && m.node != inst.channels) {
+            // Buses: the node's layout changed (the track's): made again for it, with the state it has now.
+            let state = me.state();
+            let mut old = self.instances.remove(&inst.instance).expect("present");
+            old.destroy();
+            let made = self.make(&AInstance { state: Some(state), ..inst.clone() })?;
+            self.instances.insert(inst.instance.clone(), made);
+        } else if !self.instances.contains_key(&inst.instance) {
             let made = self.make(inst)?;
             self.instances.insert(inst.instance.clone(), made);
         } else if inst.reset {
@@ -736,6 +812,9 @@ impl Instance {
     }
 
     fn activate(&mut self, on: bool) -> Result<(), String> {
+        for t in &mut self.twins {
+            t.activate(on)?;
+        }
         unsafe {
             let p = &*self.plugin;
             if on && !self.active {
@@ -762,6 +841,9 @@ impl Instance {
     }
 
     fn reset(&mut self) {
+        for t in &mut self.twins {
+            t.reset();
+        }
         unsafe {
             if let Some(r) = (*self.plugin).reset {
                 r(self.plugin);
@@ -770,6 +852,9 @@ impl Instance {
     }
 
     fn destroy(&mut self) {
+        for mut t in std::mem::take(&mut self.twins) {
+            t.destroy();
+        }
         // The GUI goes first, on its own thread, while the plug-in is still whole.
         if let Some(e) = self.editor.take() {
             e.close();
@@ -839,6 +924,9 @@ impl Instance {
         }
         self.sent.insert(id, v);
         self.pending.push((id, v));
+        for t in &mut self.twins {
+            t.set_param(id, v);
+        }
     }
 
     fn values(&mut self) -> Vec<(u32, f64)> {
@@ -884,6 +972,10 @@ impl Instance {
                     if self.sent.get(&id) != Some(&v) {
                         self.sent.insert(id, v);
                         out.edits.push((id, v));
+                        // The twins follow (as Milan's own values).
+                        for t in &mut self.twins {
+                            t.set_param(id, v);
+                        }
                     }
                 }
                 CLAP_EVENT_PARAM_GESTURE_BEGIN => out.gestures.push((id, true)),
@@ -923,6 +1015,9 @@ impl Instance {
         }
         self.sent.clear();
         self.pending.clear();
+        for t in &mut self.twins {
+            t.load_state(st);
+        }
     }
 
     fn out(&mut self) -> Result<AOut, String> {
@@ -947,7 +1042,11 @@ impl Instance {
             self.activate(false)?;
             self.activate(true)?;
         }
-        let mut out = AOut { latency: self.latency, tail: self.tail, messages: log, ..Default::default() };
+        for t in &mut self.twins {
+            t.out()?;
+        }
+        let (bus, copies) = self.fit.shape(self.node);
+        let mut out = AOut { latency: self.latency, tail: self.tail, messages: log, run: (self.node, bus, copies), ..Default::default() };
         out.editor = self.editor.as_ref().map(|e| e.state());
         if rescan {
             out.values = Some(self.values());
@@ -955,32 +1054,52 @@ impl Instance {
         Ok(out)
     }
 
+    /// Buses: one block of `n` frames of the node (`node` interleaved channels in shared memory, the output after the
+    /// input); every instance adds its channels in, the rest pass through.
     fn process(&mut self, p: &AProcess, shm: &mut [u8]) -> Result<AOut, String> {
         let n = p.frames as usize;
-        if shm.len() < n * 16 {
+        let w = self.node as usize;
+        if shm.len() < n * w * 8 {
             return Err("the audio memory is too small for the block".into());
         }
         if n as u32 > self.block {
             return Err(format!("a block of {n} frames exceeds the {} the plug-in was set up for", self.block));
         }
-        let input: &[f32] = bytemuck::cast_slice(&shm[..n * 8]);
-        for b in &mut self.bufs {
+        let (input, output) = shm[..n * w * 8].split_at_mut(n * w * 4);
+        let input: &[f32] = bytemuck::cast_slice(input);
+        let mut sc = Scatter::new(n, w);
+        self.block(p, input, &mut sc)?;
+        for t in &mut self.twins {
+            t.block(p, input, &mut sc)?;
+            // A twin's own output events (its values follow this instance's) are not reported.
+            t.held.clear();
+        }
+        sc.finish(input, bytemuck::cast_slice_mut(output));
+        let mut out = self.out()?;
+        self.events(&mut out);
+        Ok(out)
+    }
+
+    /// Its main ports' channels of node frames `input` through the plug-in, added into `sc`.
+    fn block(&mut self, p: &AProcess, input: &[f32], sc: &mut Scatter) -> Result<(), String> {
+        let n = p.frames as usize;
+        let nb = self.bufs.len() / 2;
+        layout::gather(input, self.node as usize, &self.order.0, &mut self.bufs[..nb]);
+        for b in &mut self.bufs[nb..] {
             b.clear();
             b.resize(n, 0.0);
-        }
-        for (k, fr) in input.chunks_exact(2).enumerate() {
-            (self.bufs[0][k], self.bufs[1][k]) = (fr[0], fr[1]);
         }
         let events: Vec<clap_event_param_value> = self.pending.drain(..).map(|(id, v)| param_event(id, v)).collect();
         let in_events =
             clap_input_events { ctx: &events as *const Vec<clap_event_param_value> as *mut c_void, size: Some(in_size), get: Some(in_get) };
         let mut got: Vec<(u16, u32, f64)> = Vec::new();
         let out_events = clap_output_events { ctx: &mut got as *mut Vec<(u16, u32, f64)> as *mut c_void, try_push: Some(out_push) };
-        let mut in_ch = [self.bufs[0].as_mut_ptr(), self.bufs[1].as_mut_ptr()];
-        let mut out_ch = [self.bufs[2].as_mut_ptr(), self.bufs[3].as_mut_ptr()];
-        let inputs = clap_audio_buffer { data32: in_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: 2, latency: 0, constant_mask: 0 };
+        let mut ptrs: Vec<*mut f32> = self.bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
+        let (in_ch, out_ch) = ptrs.split_at_mut(nb);
+        let inputs =
+            clap_audio_buffer { data32: in_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: nb as u32, latency: 0, constant_mask: 0 };
         let mut outputs =
-            clap_audio_buffer { data32: out_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: 2, latency: 0, constant_mask: 0 };
+            clap_audio_buffer { data32: out_ch.as_mut_ptr(), data64: std::ptr::null_mut(), channel_count: nb as u32, latency: 0, constant_mask: 0 };
         let mut transport: clap_event_transport = unsafe { std::mem::zeroed() };
         transport.header = clap_event_header {
             size: std::mem::size_of::<clap_event_transport>() as u32,
@@ -1008,13 +1127,97 @@ impl Instance {
             return Err("process returned CLAP_PROCESS_ERROR".into());
         }
         self.steady += n as i64;
-        let output: &mut [f32] = bytemuck::cast_slice_mut(&mut shm[n * 8..n * 16]);
-        for (k, fr) in output.chunks_exact_mut(2).enumerate() {
-            (fr[0], fr[1]) = (self.bufs[2][k], self.bufs[3][k]);
-        }
+        sc.add(&self.order.1, &self.bufs[nb..]);
         self.held.extend(got);
-        let mut out = self.out()?;
-        self.events(&mut out);
-        Ok(out)
+        Ok(())
+    }
+
+    /// Buses: the main input or output port's info.
+    fn port(&self, input: bool) -> Option<clap_audio_port_info> {
+        let ports = unsafe { self.extension::<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS) }?;
+        let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+        unsafe { ports.get.is_some_and(|g| g(self.plugin, 0, input, &mut info)) }.then_some(info)
+    }
+
+    /// Buses: the node channel of each channel of the main input or output port on a node of `node` channels; None
+    /// when it is not `node` channels wide or its channels have no place there.
+    fn order_of(&self, input: bool, node: u32) -> Option<Vec<usize>> {
+        let info = self.port(input)?;
+        if info.channel_count != node {
+            return None;
+        }
+        match node {
+            1 => Some(vec![0]),
+            2 => Some(vec![0, 1]),
+            _ => {
+                let mut map = [0u8; 8];
+                let got = unsafe { self.extension::<clap_plugin_surround>(CLAP_EXT_SURROUND) }
+                    .or_else(|| unsafe { self.extension::<clap_plugin_surround>(CLAP_EXT_SURROUND_COMPAT) })
+                    .and_then(|s| s.get_channel_map)
+                    .map_or(0, |g| unsafe { g(self.plugin, input, 0, map.as_mut_ptr(), map.len() as u32) });
+                // Without the surround extension the port is taken to be in FFmpeg's (WAVEFORMATEXTENSIBLE's) order.
+                let map: &[u8] = if got as usize == node as usize { &map[..node as usize] } else { layout::clap_map(node)? };
+                layout::clap_order(map, node)
+            }
+        }
+    }
+
+    /// Buses: set the main ports to a node of `node` channels (inactive, as the API wants): as they are when they
+    /// already fit, else through `configurable-audio-ports`, else a matching `audio-ports-config`. The node channel of
+    /// each channel in and out when it took it.
+    fn arrange(&self, node: u32) -> Option<(Vec<usize>, Vec<usize>)> {
+        let fits = || Some((self.order_of(true, node)?, self.order_of(false, node)?));
+        if let Some(o) = fits() {
+            return Some(o);
+        }
+        let kind = match node {
+            1 => CLAP_PORT_MONO,
+            2 => CLAP_PORT_STEREO,
+            _ => CLAP_PORT_SURROUND,
+        };
+        let map = layout::clap_map(node);
+        let conf = unsafe { self.extension::<clap_plugin_configurable_audio_ports>(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS) }
+            .or_else(|| unsafe { self.extension::<clap_plugin_configurable_audio_ports>(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT) });
+        if let Some(c) = conf {
+            let req = |is_input| clap_audio_port_configuration_request {
+                is_input,
+                port_index: 0,
+                channel_count: node,
+                port_type: kind.as_ptr(),
+                port_details: map.map_or(std::ptr::null(), |m| m.as_ptr() as *const c_void),
+            };
+            let reqs = [req(true), req(false)];
+            unsafe {
+                if c.can_apply_configuration.is_some_and(|f| f(self.plugin, reqs.as_ptr(), 2))
+                    && c.apply_configuration.is_some_and(|f| f(self.plugin, reqs.as_ptr(), 2))
+                {
+                    if let Some(o) = fits() {
+                        return Some(o);
+                    }
+                }
+            }
+        }
+        let cfg = unsafe { self.extension::<clap_plugin_audio_ports_config>(CLAP_EXT_AUDIO_PORTS_CONFIG) }?;
+        let n = cfg.count.map_or(0, |c| unsafe { c(self.plugin) });
+        for i in 0..n {
+            let mut c: clap_audio_ports_config = unsafe { std::mem::zeroed() };
+            if !cfg.get.is_some_and(|g| unsafe { g(self.plugin, i, &mut c) }) {
+                continue;
+            }
+            let typed = |t: *const c_char| t.is_null() || unsafe { CStr::from_ptr(t) } == kind;
+            if c.has_main_input
+                && c.has_main_output
+                && c.main_input_channel_count == node
+                && c.main_output_channel_count == node
+                && typed(c.main_input_port_type)
+                && typed(c.main_output_port_type)
+                && cfg.select.is_some_and(|s| unsafe { s(self.plugin, c.id) })
+            {
+                if let Some(o) = fits() {
+                    return Some(o);
+                }
+            }
+        }
+        None
     }
 }

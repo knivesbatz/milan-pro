@@ -10,6 +10,9 @@
 //! plug-in's own state (what is not a parameter) is kept as base64 in `Fx.text["state"]` (and `"cstate"` for a VST3
 //! controller): a project that uses a plug-in that is missing keeps all of it and shows the FX as missing.
 //! Latency is reported per plug-in (`latency`) and the mixer compensates it (`mix::Lat`), sample-exact.
+//! Buses: a node runs on a mono, stereo, 5.1 or 7.1 node in that layout when the plug-in takes it, else in a
+//! fallback (`layout`); `run_line` says which for the FX window, `layouts` lists what it takes for the Plug-In Manager.
+pub mod layout;
 pub mod preset;
 
 pub use crate::ofx::proto::EditorOp;
@@ -109,6 +112,8 @@ fn to_plug(p: &AParam, v: f32) -> f64 {
 struct Registry {
     usable: HashMap<String, Arc<Plugin>>,
     entries: Vec<Entry>,
+    /// Buses: the layouts each scanned effect takes (`AudioDesc::layouts`), by id.
+    layouts: HashMap<String, Vec<u32>>,
 }
 
 static REG: LazyLock<RwLock<Arc<Registry>>> = LazyLock::new(Default::default);
@@ -123,6 +128,8 @@ static LATENCY: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::d
 static EDITORS: LazyLock<Mutex<HashMap<String, EditorState>>> = LazyLock::new(Default::default);
 /// Per instance: the plug-in's last messages.
 static NOTES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+/// Buses: per instance, how it runs as the host last reported (`AOut::run`: node, bus, instances).
+static RUNS: LazyLock<Mutex<HashMap<String, (u32, u32, u32)>>> = LazyLock::new(Default::default);
 
 /// Values a plug-in changed itself on instance `instance` (an FX id) of `plugin`, as Milan stores them.
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +219,7 @@ pub fn set_registry(cache: &ScanCache, prefs: &OfxPrefs) {
         }
         for d in &b.audio {
             let id = id_of(d);
+            r.layouts.entry(id.clone()).or_insert_with(|| d.layouts.clone());
             let status = if prefs.disabled.contains(&id) {
                 Status::Disabled
             } else if !d.error.is_empty() {
@@ -303,6 +311,40 @@ pub fn take_edits() -> Vec<Edit> {
 
 pub fn note(instance: &str) -> Option<String> {
     lock(&NOTES).get(instance).cloned()
+}
+
+/// Buses: the layouts effect `id` takes ("mono, stereo, 5.1, 7.1"; an older scan's are stereo), for the Plug-In
+/// Manager; None for anything else.
+pub fn layouts(id: &str) -> Option<String> {
+    reg().layouts.get(id).map(|l| layout::list(l))
+}
+
+/// Buses: the node width an FX on a node of `layout` sends: 1 for mono (a mono node's two equal channels), else its
+/// channels.
+pub fn node_width(layout: crate::project::AudioLayout) -> u32 {
+    if layout == crate::project::AudioLayout::Mono { 1 } else { layout.width() as u32 }
+}
+
+/// Buses: how the effect of `fx` runs on a node of `node` channels (`node_width`), for the FX window: as its instance
+/// last reported, else as its scanned layouts say it will. None for a built-in or an effect that is not available.
+pub fn run_line(fx: &Fx, node: u32) -> Option<String> {
+    let p = find(&fx.plugin)?;
+    let run = lock(&RUNS).get(&fx.id).copied().filter(|r| r.0 == node);
+    let fit = match run.and_then(layout::Fit::of_run) {
+        Some(f) => Some(f),
+        None => {
+            let takes = if p.desc.layouts.is_empty() { vec![2] } else { p.desc.layouts.clone() };
+            layout::fit(|w| takes.contains(&w), node)
+        }
+    };
+    Some(match fit {
+        Some(f) => f.describe(node),
+        None => format!(
+            "It takes {} and none of them fits this {} node: it fails here and is bypassed.",
+            layout::list(&p.desc.layouts),
+            layout::name(node)
+        ),
+    })
 }
 
 /// The latency (samples) of plug-in `id`: what its last instance reported, else the scan's; 0 for anything else, and
@@ -421,7 +463,16 @@ fn stored_state(fx: &Fx) -> Option<AState> {
 }
 
 fn instance_of(p: &Plugin, fx_id: &str, state: Option<AState>, params: Vec<(u32, f64)>, reset: bool) -> AInstance {
-    AInstance { id: p.class().to_string(), instance: fx_id.to_string(), rate: crate::audio::RATE as f64, block: BLOCK as u32, state, params, reset }
+    AInstance {
+        id: p.class().to_string(),
+        instance: fx_id.to_string(),
+        rate: crate::audio::RATE as f64,
+        block: BLOCK as u32,
+        state,
+        params,
+        reset,
+        channels: 0,
+    }
 }
 
 /// Take in what a reply says the instance did.
@@ -437,6 +488,9 @@ fn absorb(p: &Plugin, instance: &str, o: &AOut) {
     }
     if !o.messages.is_empty() {
         lock(&NOTES).insert(instance.to_string(), o.messages.join("\n"));
+    }
+    if o.run.0 > 0 {
+        lock(&RUNS).insert(instance.to_string(), o.run);
     }
     let mut values = p.to_keys(&o.edits);
     if let Some(all) = &o.values {
@@ -470,31 +524,66 @@ pub struct Node {
     sent: Vec<(u32, f64)>,
     reset: bool,
     time: f64,
+    /// Buses: the node's interleaved channels in the buffers it is given, and whether it is a mono node (sent as one
+    /// channel, the mean of its two).
+    ch: usize,
+    mono: bool,
+    /// The mono channel sent.
+    one: Vec<f32>,
 }
 
 /// The mixer node for `fx` when it is a VST3 or CLAP effect Milan Pro can run; None otherwise.
 pub fn node(fx: &Fx) -> Option<Box<dyn AudioFx>> {
     let p = find(&fx.plugin)?;
     let stored = p.stored_values(fx);
-    Some(Box::new(Node { p, instance: fx.id.clone(), state: stored_state(fx), stored, made_in: 0, sent: Vec::new(), reset: true, time: 0.0 }))
+    Some(Box::new(Node {
+        p,
+        instance: fx.id.clone(),
+        state: stored_state(fx),
+        stored,
+        made_in: 0,
+        sent: Vec::new(),
+        reset: true,
+        time: 0.0,
+        ch: 2,
+        mono: false,
+        one: Vec::new(),
+    }))
 }
 
 impl Node {
+    /// One block of `buf` (`self.ch` interleaved channels) through the host, sent as a node of `node_w` channels.
     fn block(&mut self, vals: &[(u32, f64)], buf: &mut [f32]) -> Result<(), String> {
-        let n = buf.len() / 2;
+        let n = buf.len() / self.ch;
+        let mono = self.mono && self.ch == 2;
+        let w = if mono { 1 } else { self.ch };
+        if mono {
+            self.one.clear();
+            self.one.extend(buf.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5));
+        }
         let p = self.p.clone();
+        let one = &mut self.one;
         let o = with_host(&p.binary, |conn, generation| {
             let fresh = self.made_in != generation;
             let params = if fresh { self.stored.clone() } else { vals.iter().filter(|v| !self.sent.contains(v)).copied().collect() };
-            let inst = instance_of(&p, &self.instance, if fresh { self.state.clone() } else { None }, params, self.reset || fresh);
+            let mut inst = instance_of(&p, &self.instance, if fresh { self.state.clone() } else { None }, params, self.reset || fresh);
+            inst.channels = w as u32;
             let shm = conn.shm.as_mut().expect("made with the host");
             let bytes: &mut [u8] = shm.bytes();
-            bytes[..n * 8].copy_from_slice(bytemuck::cast_slice(&buf[..n * 2]));
+            let src: &[f32] = if mono { one } else { &buf[..n * w] };
+            bytes[..n * w * 4].copy_from_slice(bytemuck::cast_slice(src));
             let req = Req::AProcess(AProcess { inst, frames: n as u32, time: self.time, playing: true, shm: shm.name.clone(), shm_size: shm.size });
             let reply = conn.request(&req, Some(client::render_timeout()))?;
             if let Reply::AOut(_) = &reply {
                 let shm = conn.shm.as_mut().expect("made");
-                buf[..n * 2].copy_from_slice(bytemuck::cast_slice(&shm.bytes()[n * 8..n * 16]));
+                let got: &[f32] = bytemuck::cast_slice(&shm.bytes()[n * w * 4..n * w * 8]);
+                if mono {
+                    for (f, y) in buf.chunks_exact_mut(2).zip(got) {
+                        f.fill(*y);
+                    }
+                } else {
+                    buf[..n * w].copy_from_slice(got);
+                }
             }
             Ok(a_out(reply).map(|o| (o, generation)))
         })?;
@@ -519,7 +608,7 @@ impl AudioFx for Node {
             return;
         }
         let vals = self.p.values(e);
-        for chunk in buf.chunks_mut(2 * BLOCK) {
+        for chunk in buf.chunks_mut(self.ch * BLOCK) {
             if let Err(why) = self.block(&vals, chunk) {
                 fail(&self.p, why);
                 return;
@@ -537,6 +626,14 @@ impl AudioFx for Node {
 
     fn at(&mut self, t: f64) {
         self.time = t;
+    }
+
+    fn wide(&self) -> bool {
+        true
+    }
+
+    fn layout(&mut self, ch: usize, mono: bool) {
+        (self.ch, self.mono) = (ch.max(1), mono);
     }
 }
 

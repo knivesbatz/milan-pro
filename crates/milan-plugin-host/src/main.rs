@@ -15,6 +15,8 @@ mod clap;
 mod dmo;
 mod editor;
 mod host;
+#[path = "../../milan-engine/src/aplug/layout.rs"]
+mod layout;
 mod ofx;
 #[path = "../../milan-engine/src/ofx/proto.rs"]
 mod proto;
