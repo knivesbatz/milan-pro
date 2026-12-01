@@ -679,12 +679,25 @@ pub struct Mixer {
 /// R34a: plug-in delay compensation for one plan. Every path from an event to the master is delayed so that all of
 /// them take `total` samples (the longest one's latency); the mixer runs `total` samples ahead of the timeline, so the
 /// output lands on time, sample-exact. Latencies come from the plug-ins (`afx::latency`); built-ins report none.
+///
+/// Each stage's automation (envelopes, FX keyframes, event fades) is read at the timeline time of the sound passing
+/// through it, which is the mix position less the latency gathered before that point: a track's event stage is
+/// `ev_max` (its longest event FX latency) behind, its output after the track FX and delay `total - into(out)`, a bus's
+/// input `total - own - down`, the master's FX input `total - master_own`.
 #[derive(Debug, Default, PartialEq)]
 pub struct Lat {
     pub total: usize,
     event: HashMap<String, usize>,
     track: HashMap<String, usize>,
     send: HashMap<(String, String), usize>,
+    /// Per track: the longest latency of its events' FX (what every event is delayed to).
+    ev_max: HashMap<String, usize>,
+    /// Per track: its own FX's latency.
+    tr_own: HashMap<String, usize>,
+    /// Per bus: its own FX's latency, and from its output to the mix's output.
+    bus_own: HashMap<String, usize>,
+    bus_down: HashMap<String, usize>,
+    master_own: usize,
 }
 
 impl Lat {
@@ -724,7 +737,14 @@ impl Lat {
             return lat;
         }
         lat.total = total;
+        lat.master_own = master;
+        for (k, b) in plan.buses.iter().enumerate() {
+            lat.bus_own.insert(b.id.clone(), own[k]);
+            lat.bus_down.insert(b.id.clone(), down[k]);
+        }
         for (tr, (max_e, own)) in plan.tracks.iter().zip(paths) {
+            lat.ev_max.insert(tr.id.clone(), max_e);
+            lat.tr_own.insert(tr.id.clone(), own);
             for e in &tr.events {
                 let d = max_e - l(&e.fx);
                 if d > 0 {
@@ -755,6 +775,36 @@ impl Lat {
 
     fn send(&self, key: &(String, String)) -> usize {
         self.send.get(key).copied().unwrap_or(0)
+    }
+
+    /// How far behind the mix position the sound is after track `id`'s events (their FX and delays), at its track FX.
+    fn ev_shift(&self, id: &str) -> usize {
+        self.ev_max.get(id).copied().unwrap_or(0)
+    }
+
+    /// After track `id`'s FX and delay: at its envelopes and fader.
+    fn main_shift(&self, id: &str) -> usize {
+        self.ev_shift(id) + self.tr_own.get(id).copied().unwrap_or(0) + self.track(id)
+    }
+
+    /// After track `key.0`'s send `key.1` delay: at that send's post-volume fader.
+    fn send_shift(&self, key: &(String, String)) -> usize {
+        self.ev_shift(&key.0) + self.tr_own.get(&key.0).copied().unwrap_or(0) + self.send(key)
+    }
+
+    /// At bus `id`'s input (its FX); its output (its envelopes) is its FX's latency later.
+    fn bus_in(&self, id: &str) -> usize {
+        let get = |m: &HashMap<String, usize>| m.get(id).copied().unwrap_or(0);
+        self.total.saturating_sub(get(&self.bus_own) + get(&self.bus_down))
+    }
+
+    fn bus_out(&self, id: &str) -> usize {
+        self.bus_in(id) + self.bus_own.get(id).copied().unwrap_or(0)
+    }
+
+    /// At the master FX.
+    fn master_in(&self) -> usize {
+        self.total.saturating_sub(self.master_own)
     }
 }
 
@@ -1261,23 +1311,29 @@ impl Mixer {
             // A fader moved since the last block glides to its new value (a step is a click).
             let (vol0, pan0) = tr_last.remove(&tr.id).unwrap_or((tr.volume, tr.pan));
             self.tr_last.insert(tr.id.clone(), (tr.volume, tr.pan));
+            // R34a: the events are heard `es` frames after they are read (their FX and delays): each runs on that long
+            // past its end, on silence, so its plug-ins and delay line give up their last samples, and its fades and
+            // envelopes are read `es` frames back, at the time of the sound they shape.
+            let es = lat.ev_shift(&tr.id) as i64;
             for e in &tr.events {
                 let (ps, pe) = (frame(e.src.pos), frame(e.src.pos + e.src.dur));
-                let (a, b) = (f0.max(ps), f1.min(pe));
+                let (a, b) = (f0.max(ps), f1.min(pe + es));
                 if b <= a {
                     continue;
                 }
+                // What is read from the source: up to the event's end.
+                let rb = b.min(pe);
                 heard = true;
                 pcm.clear();
                 pcm.resize((b - a) as usize * tw, 0.0);
                 let wait = self.wait;
-                if let Some(v) = &e.vel {
-                    self.varispeed(e, v, a - ps, b - ps, &mut pcm, wait, stop.as_deref());
+                if let Some(v) = e.vel.as_ref().filter(|_| rb > a) {
+                    self.varispeed(e, v, a - ps, rb - ps, &mut pcm[..(rb - a) as usize * tw], wait, stop.as_deref());
                 }
                 // A looping event reads each pass through its media from a stream of its own.
                 for src in e.passes.iter().filter(|_| e.vel.is_none()) {
                     let qs = frame(src.pos);
-                    let (pa, pb) = (a.max(qs), b.min(frame(src.pos + src.dur)));
+                    let (pa, pb) = (a.max(qs), rb.min(frame(src.pos + src.dur)));
                     if pb <= pa {
                         continue;
                     }
@@ -1287,8 +1343,9 @@ impl Mixer {
                         self.error.get_or_insert(err);
                     }
                 }
-                if plan.standby && e.vel.is_none() {
-                    self.standby(e, &tr.id, (a, b, ps), heard_old.get(&tr.id), !ev_last.contains_key(&e.id), plan.quickfade, &mut pcm);
+                if plan.standby && e.vel.is_none() && rb > a {
+                    let read = &mut pcm[..(rb - a) as usize * tw];
+                    self.standby(e, &tr.id, (a, rb, ps), heard_old.get(&tr.id), !ev_last.contains_key(&e.id), plan.quickfade, read);
                 }
                 if tw == 2 {
                     map_channels(&mut pcm, e.channels, e.invert);
@@ -1308,7 +1365,9 @@ impl Mixer {
                     delayed(&mut lines, &e.id, d, self.round, &pcm, &mut scratch, tw);
                     std::mem::swap(&mut pcm, &mut scratch);
                 }
-                let (la, lb) = ((a - ps) as f64 / r, (b - ps) as f64 / r);
+                // Frames into the event of the sound now leaving its delay line.
+                let (ka, kb) = (a - ps - es, b - ps - es);
+                let (la, lb) = (ka as f64 / r, kb as f64 / r);
                 let (v0, v1) = env_gain(&e.vol_env, la, lb);
                 // R8c: the event's Mute and Pan (Balance 0 dB) envelopes.
                 let (m0, m1) = e.mute_env.as_ref().map_or((1.0, 1.0), |x| ramp(x, la, lb));
@@ -1328,7 +1387,11 @@ impl Mixer {
                     None => (true, true),
                 };
                 for (i, (o, x)) in track[(a - f0) as usize * tw..].chunks_exact_mut(tw).zip(pcm.chunks_exact(tw)).enumerate() {
-                    let local = (a - ps + i as i64) as f64 / r;
+                    let k = ka + i as i64;
+                    if k < 0 || k >= pe - ps {
+                        continue; // before the event's start, or past its end (its FX's tail, which stops there)
+                    }
+                    let local = k as f64 / r;
                     let s = i as f32 / len;
                     let mut g = (g0 + (e.gain - g0) * s) * (v0 + (v1 - v0) * s);
                     if local < e.fade_in {
@@ -1367,22 +1430,31 @@ impl Mixer {
                     }
                 }
             }
-            let (t0, t1) = (f0 as f64 / r, f1 as f64 / r);
+            // R34a: this block's span in timeline seconds `s` frames back (the latency gathered before a stage).
+            let back = |s: usize| ((f0 - s as i64) as f64 / r, (f1 - s as i64) as f64 / r);
             if fx_on && !tr.fx.is_empty() {
-                run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, t0, &mut track, tw, &mut self.fxbuf);
+                run_wide(&mut tr_old, &mut self.tr_fx, &tr.id, &tr.fx, back(es as usize).0, &mut track, tw, &mut self.fxbuf);
             } else if !heard && !tail_pending(&lines, &tr.id) {
                 continue;
             }
-            let (v0, v1) = env_gain(&tr.vol_env, t0, t1);
-            let (m0, m1) = tr.mute_env.as_ref().map_or((1.0, 1.0), |e| ramp(e, t0, t1));
+            // The volume and mute envelopes over the block, read `s` frames back.
+            let gain_env = |s: usize| {
+                let (t0, t1) = back(s);
+                let (v0, v1) = env_gain(&tr.vol_env, t0, t1);
+                let (m0, m1) = tr.mute_env.as_ref().map_or((1.0, 1.0), |e| ramp(e, t0, t1));
+                [v0, v1, m0, m1]
+            };
+            let main = gain_env(lat.main_shift(&tr.id));
+            let (t0, t1) = back(lat.main_shift(&tr.id));
             let (p0, p1) = tr.pan_env.as_ref().map_or((0.0, 0.0), |e| ramp(e, t0, t1));
             let inv = if tr.invert { -1.0 } else { 1.0 };
-            // The fader: Volume x volume and mute envelopes, at frame i.
-            let fader = |i: usize| {
+            // The fader: Volume x volume and mute envelopes `[v0, v1, m0, m1]`, at frame i.
+            let fader_of = |[v0, v1, m0, m1]: [f32; 4], i: usize| {
                 let s = i as f32 / n as f32;
                 let lerp = |a: f32, b: f32| a + (b - a) * s;
                 lerp(vol0, tr.volume) * lerp(v0, v1) * lerp(m0, m1).clamp(0.0, 1.0)
             };
+            let fader = |i: usize| fader_of(main, i);
             let mut lv = Level::default();
             // R10a: the width of what the track goes into (a bus's layout, or the master's).
             let dch = tr.out.map_or(ch, |b| plan.buses[b].ch);
@@ -1455,6 +1527,9 @@ impl Mixer {
                 let key = (tr.id.clone(), snd.id.clone());
                 let l0 = send_last.remove(&key).unwrap_or(snd.level);
                 let d = lat.send(&key);
+                // R34a: a post-volume send's fader follows the envelopes at its own delay's time.
+                let senv = gain_env(lat.send_shift(&key));
+                let fader = |i: usize| fader_of(senv, i);
                 self.send_last.insert(key, snd.level);
                 bus_heard[snd.to] = true;
                 let send_src = delayed(&mut lines, &format!("{}>{}", tr.id, snd.id), d, self.round, &track, &mut scratch, tw);
@@ -1486,7 +1561,7 @@ impl Mixer {
             }
         }
         // R8a: the busses, each after every bus that feeds it (`AudioPlan::buses` order), into a later bus or the master.
-        let (t0, t1) = (f0 as f64 / r, f1 as f64 / r);
+        let back = |s: usize| ((f0 - s as i64) as f64 / r, (f1 - s as i64) as f64 / r);
         for (k, b) in plan.buses.iter().enumerate() {
             let (head, tail) = bus_buf.split_at_mut(k + 1);
             let input = &mut head[k];
@@ -1494,7 +1569,7 @@ impl Mixer {
             let bw = b.ch.max(2);
             if fx_on && !b.fx.is_empty() {
                 // R10a: a 5.1 / 7.1 bus runs its FX per stereo pair, a chain each (keyed "<bus>#<pair>").
-                run_wide(&mut bus_old, &mut self.bus_fx, &b.id, &b.fx, t0, input, bw, &mut self.fxbuf);
+                run_wide(&mut bus_old, &mut self.bus_fx, &b.id, &b.fx, back(lat.bus_in(&b.id)).0, input, bw, &mut self.fxbuf);
             } else if !bus_heard[k] {
                 continue;
             }
@@ -1504,6 +1579,8 @@ impl Mixer {
             let dch = b.out.map_or(ch, |o| plan.buses[o].ch.max(2));
             let (vol0, pan0) = tr_last.remove(&b.id).unwrap_or((b.volume, b.pan));
             self.tr_last.insert(b.id.clone(), (b.volume, b.pan));
+            // R34a: its envelopes at the time of the sound leaving its FX.
+            let (t0, t1) = back(lat.bus_out(&b.id));
             let (v0, v1) = env_gain(&b.vol_env, t0, t1);
             let (m0, m1) = b.mute_env.as_ref().map_or((1.0, 1.0), |e| ramp(e, t0, t1));
             let (p0, p1) = b.pan_env.as_ref().map_or((0.0, 0.0), |e| ramp(e, t0, t1));
@@ -1553,13 +1630,15 @@ impl Mixer {
         }
         self.bus_buf = bus_buf;
         if fx_on {
+            // R34a: the master FX's automation at the time of the sound reaching them.
+            let t = (f0 - lat.master_in() as i64) as f64 / r;
             if ch == 2 {
-                self.master_fx.run(&plan.master_fx, f0 as f64 / r, out);
+                self.master_fx.run(&plan.master_fx, t, out);
             } else {
                 // R10a: the master FX per stereo pair.
                 self.master_fx_n.resize_with(ch / 2, Chain::default);
                 for (pair, chain) in self.master_fx_n.iter_mut().enumerate() {
-                    run_pair(chain, &plan.master_fx, pair, f0 as f64 / r, out, ch, &mut self.fxbuf);
+                    run_pair(chain, &plan.master_fx, pair, t, out, ch, &mut self.fxbuf);
                 }
             }
         }
@@ -3292,5 +3371,105 @@ pub(crate) mod tests {
         }
         assert_eq!(one, blocks);
         assert!(compile_audio(&crate::project::Project::new("t")).metronome.is_none());
+    }
+
+    /// `frames` frames of `p` from 0 in BLOCK blocks through a fresh mixer with the compensation `lat`, left channel.
+    fn pdc_run(p: &Project, lat: &Lat, frames: usize) -> Vec<f32> {
+        let plan = compile_audio(p);
+        let mut m = fake(|k| (k % 97) as f32 / 97.0 + 0.1);
+        let mut all = Vec::new();
+        for k in 0..frames.div_ceil(BLOCK) {
+            let mut out = vec![0.0; BLOCK * 2];
+            m.block_lat(&plan, (k * BLOCK) as i64, &mut out, lat);
+            all.extend(out);
+        }
+        all.truncate(frames * 2);
+        all.iter().step_by(2).copied().collect()
+    }
+
+    /// Hold steps of `kind` at `steps` (time, value).
+    fn steps(kind: EnvKind, steps: &[(f64, f32)]) -> Envelope {
+        Envelope { kind, points: Keyframes { keys: steps.iter().map(|&(t, v)| Keyframe { t, v, curve: Curve::Hold }).collect() } }
+    }
+
+    /// The built-in compressor at ratio 1 (a plain gain) with its Output stepping from 0 dB to `db` at `at` seconds.
+    fn output_step(at: f64, db: f32) -> crate::project::Fx {
+        let mut f = crate::afx::test_fx("milan.afx.compressor", &[("ratio", 1.0)]);
+        let keys = vec![Keyframe { t: 0.0, v: 0.0, curve: Curve::Hold }, Keyframe { t: at, v: db, curve: Curve::Hold }];
+        f.params.insert("output".into(), Keyframes { keys });
+        f
+    }
+
+    /// `got` equals `want` sample-exactly; else where they first differ.
+    fn same(got: &[f32], want: &[f32], what: &str) {
+        let bad = got.iter().zip(want).position(|(a, b)| (a - b).abs() > 1e-6);
+        assert!(
+            bad.is_none() && got.len() == want.len(),
+            "{what}: first differs at {bad:?}: {:?} vs {:?}",
+            bad.map(|i| &got[i..(i + 4).min(got.len())]),
+            bad.map(|i| &want[i..(i + 4).min(want.len())])
+        );
+    }
+
+    /// PDC: a dry track delayed 64 samples to meet a latent one (`Lat` as a 64-sample plug-in elsewhere makes it) plays
+    /// its track envelopes, its bus's envelopes and FX automation and the master FX automation where they are without
+    /// compensation, sample-exactly: they are evaluated at the time the compensated audio is heard at, not 64 samples
+    /// early.
+    #[test]
+    fn pdc_keeps_track_bus_and_master_automation_on_time() {
+        let mut p = with_buses(1);
+        let a = p.timeline.audio.buses[0].id.clone();
+        let tid = p.timeline.audio_tracks[0].id.clone();
+        crate::edit::set_track_out(&mut p, &[tid.clone()], &Out::Bus(a));
+        let tr = &mut p.timeline.audio_tracks[0];
+        // Each step a few samples after a block edge: envelopes are read at block edges (and ramped between), FX
+        // automation at block starts, so a step 64 samples early lands in the block before.
+        let at = |k: usize, d: usize| (k * BLOCK + d) as f64 / RATE as f64;
+        tr.envelopes = vec![steps(EnvKind::Volume, &[(0.0, -6.0), (at(2, 32), 0.0)]), steps(EnvKind::Pan, &[(0.0, 0.0), (at(3, 16), -0.5)])];
+        let bus = &mut p.timeline.audio.buses[0];
+        bus.envelopes = vec![steps(EnvKind::Volume, &[(0.0, 0.0), (at(4, 40), -3.0)]), steps(EnvKind::Mute, &[(0.0, 1.0), (at(9, 8), 0.0)])];
+        bus.fx = vec![output_step(at(6, 20), -9.0)];
+        p.timeline.master.audio_fx = vec![output_step(at(7, 20), 4.0)];
+        let lat = Lat { total: 64, track: [(tid, 64)].into(), ..Default::default() };
+        let n = 10 * BLOCK;
+        same(&pdc_run(&p, &lat, n), &pdc_run(&p, &Lat::default(), n), "compensated vs plain");
+    }
+
+    /// PDC: an event delayed 64 samples to meet a latent event FX on its track plays its fades, its gain envelope and
+    /// its quickfades where they are without compensation, the track FX automation after it too, and its delayed end is
+    /// heard to the last sample (the event's delay line kept its tail).
+    #[test]
+    fn pdc_keeps_event_fades_envelopes_and_tail_on_time() {
+        let mut p = solo_track();
+        let tid = p.timeline.audio_tracks[0].id.clone();
+        let tr = &mut p.timeline.audio_tracks[0];
+        tr.fx = vec![output_step((2 * BLOCK + 30) as f64 / RATE as f64, -6.0)];
+        let c = &mut tr.clips[0];
+        (c.duration, c.out_point) = (0.1, c.in_point + 0.1);
+        (c.fade_in, c.fade_out) = (0.01, 0.015);
+        c.envelopes = vec![steps(EnvKind::Volume, &[(0.0, 0.0), ((3 * BLOCK + 10) as f64 / RATE as f64, -12.0)])];
+        let eid = c.id.clone();
+        let lat = Lat { total: 64, event: [(eid, 64)].into(), ev_max: [(tid, 64)].into(), ..Default::default() };
+        let n = frame(0.13) as usize;
+        let plain = pdc_run(&p, &Lat::default(), n);
+        assert!(plain[frame(0.1) as usize - 2] != 0.0 && plain[frame(0.1) as usize..].iter().all(|v| *v == 0.0));
+        same(&pdc_run(&p, &lat, n), &plain, "compensated vs plain");
+        // Without fades: the quickfades (Options › Quickfade Audio Edits) at both ends.
+        let c = &mut p.timeline.audio_tracks[0].clips[0];
+        (c.fade_in, c.fade_out) = (0.0, 0.0);
+        let mut q = p.clone();
+        q.timeline.audio_tracks[0].clips[0].envelopes.clear();
+        let plan_q = |lat: &Lat| {
+            let plan = AudioPlan { quickfade: QUICKFADE, ..compile_audio(&q) };
+            let mut m = fake(|k| (k % 97) as f32 / 97.0 + 0.1);
+            let mut all = Vec::new();
+            for k in 0..n.div_ceil(BLOCK) {
+                let mut out = vec![0.0; BLOCK * 2];
+                m.block_lat(&plan, (k * BLOCK) as i64, &mut out, lat);
+                all.extend(out);
+            }
+            all.iter().step_by(2).take(n).copied().collect::<Vec<f32>>()
+        };
+        same(&plan_q(&lat), &plan_q(&Lat::default()), "quickfades, compensated vs plain");
     }
 }

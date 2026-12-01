@@ -79,6 +79,9 @@ the minor number for feature releases, the patch number for fixes.
 - Recover Projects: opening a recovered project asks to save the project shown first (a second recovered project
   replaced the first, unsaved one without asking), and a recovered project's autosave is offered again at the next start
   until it is saved or discarded.
+- Plug-in delay compensation: with a latent VST3 or CLAP effect in the project, track and bus envelopes, FX automation
+  and event fades and envelopes line up with the compensated sound sample-exactly (they came early by the plug-in's
+  latency), and an event delayed to meet a latent one plays its last samples.
 
 ## 0.14.0
 
