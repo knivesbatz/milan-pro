@@ -8,6 +8,20 @@ the minor number for feature releases, the patch number for fixes.
 ## Unreleased
 
 ### Added
+- **Out-of-sync offset on events (VEGAS):** an event out of step with the other half of its grouped A/V pair shows
+  the offset, signed, in short timecode ("+0:05") white on red at its upper left, on both halves.
+- **Edge-trimming mode by double-click (VEGAS):** a double-click on an event's edge selects that edge for trimming,
+  as [ and ] do, with the cursor on it.
+- **Reset Pitch (Ctrl+Shift+=, VEGAS):** the selected audio events play at their own pitch again (one undo step); a
+  pitch-shifted event's name shows the change in semitones, "(pitch +2.00)".
+- **Create Subclip names the subclip (VEGAS's dialog):** the event menu's and the Trimmer's Create Subclip ask for the
+  name first (opening with "<media> Subclip n"); OK makes and names it in one undo step.
+- **WAV cue points and media regions:** a WAV file's cue points import as its media markers with their labels, and
+  its regions (cue points with a length, as Sound Forge and VEGAS write them) as media regions, drawn on its events
+  and in the Trimmer; kept in the project and read again by Refresh.
+- **Edit Details Timecode In / Out and Tape Name (VEGAS):** the Events views show the source timecode each event
+  plays from and to (from the media's start timecode) and the media's reel or tape name.
+- Open in / Open Copy in Audio Editor name the preferred audio editor once one is chosen ("Open in Sound Forge").
 - **OFX parameter interacts and curves:** an OFX plug-in's own parameter controls (`kOfxParamPropInteractV1`) are
   drawn in the FX window at the size they ask for and take the pen, keys and focus (one undo step per drag); OFX
   parametric (curve) parameters run (the whole parametric parameter suite) with a curve editor in the FX window (the
@@ -123,6 +137,8 @@ the minor number for feature releases, the patch number for fixes.
   small dots, until its picture arrives, and keeps it when the plug-in fails or is missing.
 
 ### Changed
+- The Mixing Console's master fader follows the master's automation (shows and writes its Volume envelope with the
+  automation controls shown), as the Master Bus window and the Master bus track do.
 - **GPU upload:** while the GPU composes, a source drawn at its own size from an 8-bit 4:2:0 or 4:2:2 picture streams
   from its decoder as its planes (1.5 or 2 bytes a pixel instead of 4) and is drawn straight from them on the GPU,
   converted exactly as FFmpeg converts it (bit-exact on BT.601/709/2020, SMPTE 240M and FCC, limited and full range).
