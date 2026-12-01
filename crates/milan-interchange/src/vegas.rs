@@ -741,12 +741,10 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
         let (a, b) = if s.length < 0.0 { (s.t + s.length, s.t) } else { (s.t, s.t + s.length) };
         (snap(a), snap(b))
     };
-    // Media FX go onto each event of the file (Milan has no per-file chain).
+    // R57: Media FX stay on the file (`MediaItem::fx`), which every event of it runs first, as in VEGAS.
     let mut media_fx: HashMap<&str, Vec<Fx>> = HashMap::new();
     for m in e.media_fx.iter().filter(|m| !m.fx.is_empty()) {
         let file = Path::new(&m.path).file_name().map_or(m.path.clone(), |n| n.to_string_lossy().into_owned());
-        let names: Vec<&str> = m.fx.iter().map(|f| f.name.as_str()).collect();
-        warnings.push(format!("Media FX on {file} ({}) are applied to each of its events", names.join(", ")));
         let chain = m.fx.iter().map(|f| fx_from_vegas(f, &format!("Media FX on {file}"), &mut warnings)).collect();
         media_fx.insert(m.path.as_str(), chain);
     }
@@ -886,8 +884,7 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
                 }
             }
             if video {
-                c.fx = media_fx.get(ev.path.as_str()).map(|chain| fresh(chain)).unwrap_or_default();
-                c.fx.extend(ev.fx.iter().map(|f| fx_from_vegas(f, &format!("{at}: event FX"), &mut warnings)));
+                c.fx = ev.fx.iter().map(|f| fx_from_vegas(f, &format!("{at}: event FX"), &mut warnings)).collect();
                 c.transition = ev.transition_in.as_ref().map(|t| transition_from_vegas(t, &format!("{at}: transition"), &mut warnings));
                 c.transition_out = ev.transition_out.as_ref().map(|t| transition_from_vegas(t, &format!("{at}: transition"), &mut warnings));
                 for env in &ev.envelopes {
@@ -912,6 +909,12 @@ pub fn to_project(e: &VegasExport, probed: &HashMap<String, Result<MediaItem, St
             tr.clips.push(c);
         }
         p.timeline.tracks_mut(video).push(tr);
+    }
+    // R57: each file's Media FX on its items with a picture (a subclip of it keeps its own chain).
+    for m in p.media_pool.iter_mut().filter(|m| m.generator.is_none() && m.subclip.is_none() && !edit::media_fx_audio(m)) {
+        if let Some(chain) = media_fx.get(m.path.to_string_lossy().as_ref()) {
+            m.fx = fresh(chain);
+        }
     }
     let tl = &mut p.timeline;
     tl.master.video_fx = e.output_fx.iter().map(|f| fx_from_vegas(f, "Video output FX", &mut warnings)).collect();
@@ -1211,10 +1214,11 @@ mod tests {
 
         // Crop: the kept rectangle (right half, upper half; y up) as left/top/right/bottom.
         let c = &v.clips[0];
-        // Media FX first, then the event's own.
-        assert_eq!(c.fx.len(), 2);
-        assert_eq!((c.fx[0].plugin.as_str(), val(&c.fx[0], "amount")), ("milan.fx.invert", 0.75));
-        let crop = &c.fx[1];
+        // R57: the Media FX on the file, the event's own on the event.
+        assert_eq!(c.fx.len(), 1);
+        let mfx = &p.media_pool.iter().find(|m| Some(&m.id) == c.media_id.as_ref()).unwrap().fx;
+        assert_eq!((mfx.len(), mfx[0].plugin.as_str(), val(&mfx[0], "amount")), (1, "milan.fx.invert", 0.75));
+        let crop = &c.fx[0];
         assert_eq!(crop.plugin, "milan.fx.crop");
         assert_eq!((val(crop, "left"), val(crop, "right"), val(crop, "top"), val(crop, "bottom")), (0.5, 0.0, 0.5, 0.0));
         assert_eq!(c.stream, 1);
@@ -1223,7 +1227,7 @@ mod tests {
         assert_eq!((out.len(), out[0].plugin.as_str(), out[0].enabled, val(&out[0], "brightness")), (1, "milan.fx.brightness_contrast", false, 0.1));
         assert_eq!(p.timeline.master.audio_fx.iter().map(|f| f.plugin.as_str()).collect::<Vec<_>>(), ["milan.afx.limiter"]);
         assert!(w.iter().any(|x| x.contains("Acoustic Mirror is not available")), "{w:?}");
-        assert!(w.iter().any(|x| x.starts_with("Media FX on a.mp4 (VEGAS Invert)")), "{w:?}");
+        assert!(!w.iter().any(|x| x.starts_with("Media FX on a.mp4")), "kept as they are: {w:?}");
     }
 
     #[test]

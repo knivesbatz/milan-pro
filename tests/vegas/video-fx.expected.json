@@ -40,7 +40,7 @@
   "/timeline/video_tracks/1/clips/16/transition/plugin": "milan.tr.star_wipe",
   "/timeline/video_tracks/1/clips/17/transition/plugin": "milan.tr.portals",
   "/timeline/video_tracks/1/clips/18/transition/plugin": "ofx:com.sonycreativesoftware:pageloop@1",
-  "/timeline/video_tracks/1/clips/1/fx/0/params/amount/keys/0/v": 0.75,
+  "/media_pool/1/fx/0/params/amount/keys/0/v": 0.75,
   "/media_pool/2/generator/plugin": "milan.gen.solid",
   "/media_pool/2/name": "Red",
   "/media_pool/3/generator/plugin": "milan.gen.gradient",
@@ -89,7 +89,8 @@
    "milan.fx.starburst",
    "ofx:com.sonycreativesoftware:radialpixelate@1"
   ],
-  "/timeline/video_tracks/1/clips/1/fx": [
+  "/timeline/video_tracks/1/clips/1/fx": [],
+  "/media_pool/1/fx": [
    "milan.fx.invert"
   ],
   "/timeline/video_tracks/1/clips/2/fx": [],
@@ -104,8 +105,7 @@
  },
  "warnings": [
   "VEGAS Radial Pixelate (com.sonycreativesoftware:radialpixelate) is not available in Milan Pro; kept disabled as an OFX placeholder",
-  "VEGAS Page Loop (com.sonycreativesoftware:pageloop) is not available in Milan Pro; a crossfade plays until the plug-in is installed",
-  "Media FX on b.mp4 (VEGAS Invert) are applied to each of its events"
+  "VEGAS Page Loop (com.sonycreativesoftware:pageloop) is not available in Milan Pro; a crossfade plays until the plug-in is installed"
  ],
- "warning_count": 3
+ "warning_count": 2
 }

@@ -118,7 +118,9 @@ pub fn export(p: &Project) -> (VegasExport, Vec<String>) {
                     if !c.masks.is_empty() {
                         notes.push(format!("{where_}: Pan/Crop masks are not exported"));
                     }
-                    ev.fx = c.fx.iter().filter_map(|f| fx_to_vegas(f, &format!("{where_}: event FX"), &mut notes)).collect();
+                    // R57: Media FX run first on every event of the file in VEGAS as here; they go out on each event.
+                    let chain = m.fx.iter().map(|f| (f, "Media FX")).chain(c.fx.iter().map(|f| (f, "event FX")));
+                    ev.fx = chain.filter_map(|(f, kind)| fx_to_vegas(f, &format!("{where_}: {kind}"), &mut notes)).collect();
                     for e in &c.envelopes {
                         match e.kind {
                             EnvKind::Velocity => {
@@ -133,7 +135,8 @@ pub fn export(p: &Project) -> (VegasExport, Vec<String>) {
                     ev.transition_in = c.transition.as_ref().and_then(|t| transition_to_vegas(t, &format!("{where_}: transition"), &mut notes));
                     ev.transition_out = c.transition_out.as_ref().and_then(|t| transition_to_vegas(t, &format!("{where_}: transition"), &mut notes));
                 } else {
-                    ev.fx = c.fx.iter().filter_map(|f| audio_fx_to_vegas(f, &format!("{where_}: event FX"), &mut notes)).collect();
+                    let chain = m.fx.iter().map(|f| (f, "Media FX")).chain(c.fx.iter().map(|f| (f, "event FX")));
+                    ev.fx = chain.filter_map(|(f, kind)| audio_fx_to_vegas(f, &format!("{where_}: {kind}"), &mut notes)).collect();
                     if c.pitch_cents != 0.0 {
                         notes.push(format!("{where_}: the pitch change is not exported"));
                     }
@@ -648,6 +651,28 @@ pub(crate) mod tests {
     }
 
     /// R26: Milan → JSON → the R25 parser gives the same timeline.
+    #[test]
+    fn media_fx_go_out_on_each_event() {
+        let mut p = Project::new("m");
+        let mut m = MediaItem {
+            id: "m".into(),
+            path: PathBuf::from(r"C:\m.mp4"),
+            media_type: MediaType::Video,
+            duration: 10.0,
+            width: Some(1920),
+            height: Some(1080),
+            ..Default::default()
+        };
+        m.fx = vec![new_fx(find("milan.fx.invert").unwrap(), None)];
+        let mut c = Clip::from_media(&m, 0.0);
+        c.fx = vec![new_fx(find("milan.fx.sepia").unwrap(), None)];
+        p.media_pool.push(m);
+        p.timeline.video_tracks[0].clips.push(c);
+        let (e, _) = export(&p);
+        let ids: Vec<&str> = e.tracks[0].events[0].fx.iter().map(|f| f.id.as_str()).collect();
+        assert!(ids.len() == 2 && ids[0].contains("invert") && ids[1].contains("sepia"), "R57: Media FX first, then the event's: {ids:?}");
+    }
+
     #[test]
     fn round_trip_through_the_vegas_json() {
         let p = sample();
