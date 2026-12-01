@@ -3448,7 +3448,7 @@ pub(crate) mod tests {
         let mut p = with_buses(1);
         let a = p.timeline.audio.buses[0].id.clone();
         let tid = p.timeline.audio_tracks[0].id.clone();
-        crate::edit::set_track_out(&mut p, &[tid.clone()], &Out::Bus(a));
+        crate::edit::set_track_out(&mut p, std::slice::from_ref(&tid), &Out::Bus(a));
         let tr = &mut p.timeline.audio_tracks[0];
         // Each step a few samples after a block edge: envelopes are read at block edges (and ramped between), FX
         // automation at block starts, so a step 64 samples early lands in the block before.
