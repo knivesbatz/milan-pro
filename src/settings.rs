@@ -225,6 +225,8 @@ pub struct Prefs {
     pub time_shown: TimeShown,
     /// R59: Preferences › External Control & Automation (the Mackie Control surface) and Options › External Control.
     pub control: crate::engine::mcu::ControlPrefs,
+    /// R16a (2026-12-01 sweep): Edit Details' column arrangement per view and its saved column presets.
+    pub edit_details: crate::ui::ColumnPrefs,
 }
 
 /// R59: Preferences › CD Settings. Burning: the write speed (CD "x"; 0 = the drive's fastest), buffer underrun
@@ -531,6 +533,7 @@ impl Default for Prefs {
             midi: Default::default(),
             time_shown: TimeShown::Cursor,
             control: Default::default(),
+            edit_details: Default::default(),
         }
     }
 }
@@ -1548,6 +1551,7 @@ mod tests {
                 output: Some("MCU Out".into()),
                 enabled: true,
             },
+            edit_details: crate::ui::ColumnPrefs { presets: vec![Default::default()], ..Default::default() },
         };
         // Every field differs from its default, so the round trip below checks each one.
         let (mine, def) = (serde_json::to_value(&p).unwrap(), serde_json::to_value(Prefs::default()).unwrap());

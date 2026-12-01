@@ -1063,6 +1063,18 @@ fn strip(
                     }
                     project.mark_modified();
                 }
+                // R8b (2026-12-01 sweep): a bus's or assignable FX chain's Solo (input busses are not in the mix).
+                let tl = &project.timeline;
+                let solo = tl.audio.buses.iter().chain(&tl.audio.fx).find(|b| b.id == *bid).map(|b| b.solo);
+                if let Some(on) = solo {
+                    if toggle(ui, &p, btn(18.0), id.with("solo"), Some(Icon::Solo), "", on, "Solo (the master hears only soloed busses)") {
+                        history.push(project.clone());
+                        if let Some(b) = bus_mut(project, bid) {
+                            b.solo = !b.solo;
+                        }
+                        project.mark_modified();
+                    }
+                }
             }
             // The master's Mute silences playback (Options › Mute All Audio), as on the Master Bus window.
             Strip::Master => {

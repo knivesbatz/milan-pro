@@ -35,7 +35,11 @@ pub fn shortcuts_window(ctx: &Context, open: &mut bool) {
         // The list in a recessed paper box (no stripes).
         super::field_box(ui, 0, list);
         ui.add_space(4.0);
-        ui.label("Num keys are on the numeric keypad, which Milan Pro cannot tell from the top row: use the other key listed, or the menu.");
+        ui.label(if cfg!(windows) {
+            "Num keys are on the numeric keypad (Shift with one works only with NumLock off). In edge-trimming mode Ctrl, Alt and Ctrl+Alt with Num 1, 3, 4 and 6 stretch, slip-trim and roll the edge."
+        } else {
+            "Num keys are on the numeric keypad and work with NumLock off; with it on, use the other key listed, or the menu."
+        });
         ui.add_space(4.0);
         super::button_row(ui, &[("OK", true)]).is_some()
     });

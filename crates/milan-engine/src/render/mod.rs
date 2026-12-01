@@ -1306,6 +1306,7 @@ mod tests {
                 mode: crate::project::MaskMode::Negative,
                 opacity: 1.0,
                 feather: 0.05,
+                feather_type: Default::default(),
             };
             p.timeline.video_tracks[0].clips[0].masks = vec![mask];
             p.timeline.video_tracks[0].glow.on = true;

@@ -100,6 +100,12 @@ fn hit_point(path: &[[f32; 6]], src: Vec2, p: Pos2, tol: f32) -> Option<(usize, 
 
 impl PanCropWin {
     /// For video event `id`; None when it is gone or an audio event.
+    /// The screenshot harness: the Mask row selected.
+    pub fn on_mask(mut self) -> Self {
+        self.mask = true;
+        self
+    }
+
     pub fn open(project: &Project, id: &str) -> Option<Self> {
         project.find_clip(id).filter(|r| r.is_video).map(|_| Self {
             clip: id.to_string(),
@@ -200,6 +206,18 @@ impl PanCropWin {
                 if workspace::prop(&mut g, "Feather %", &mut fe, 0.1, 1, editable) {
                     m.feather = (fe / 100.0).clamp(0.0, 0.5);
                 }
+                // R7 (2026-12-01 sweep): VEGAS's Feather type: the soft edge inside, outside or across the path.
+                g.add_enabled_ui(editable, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        use crate::project::FeatherType as F;
+                        widgets::combo(ui, "pc_feather_type", 150.0, format!("Feather type: {:?}", m.feather_type), |ui| {
+                            for f in [F::In, F::Out, F::Both] {
+                                ui.selectable_value(&mut m.feather_type, f, format!("{f:?}"));
+                            }
+                        });
+                    });
+                });
                 g.horizontal(|ui| {
                     ui.add_space(14.0);
                     if widgets::push_button_enabled(ui, self.path > 0, "◀").on_hover_text("Previous path").clicked() {
@@ -266,7 +284,13 @@ impl PanCropWin {
                             Some(h) => Some(h),
                             None => {
                                 if masks.is_empty() {
-                                    masks.push(Mask { path: Keyframes::default(), mode: MaskMode::Positive, opacity: 1.0, feather: 0.0 });
+                                    masks.push(Mask {
+                                        path: Keyframes::default(),
+                                        mode: MaskMode::Positive,
+                                        opacity: 1.0,
+                                        feather: 0.0,
+                                        feather_type: Default::default(),
+                                    });
                                     self.path = 0;
                                 }
                                 let i = add_point(&mut masks[self.path], norm(p), None);
@@ -310,7 +334,13 @@ impl PanCropWin {
                     }
                 }
                 if entry(ui, "&New Mask Path", "", editable, Mark::None) {
-                    masks.push(Mask { path: Keyframes::default(), mode: MaskMode::Positive, opacity: 1.0, feather: 0.0 });
+                    masks.push(Mask {
+                        path: Keyframes::default(),
+                        mode: MaskMode::Positive,
+                        opacity: 1.0,
+                        feather: 0.0,
+                        feather_type: Default::default(),
+                    });
                     self.path = masks.len() - 1;
                 }
                 if entry(ui, "Delete Mask &Path", "", editable && !masks.is_empty(), Mark::None) {
@@ -383,7 +413,7 @@ mod tests {
     /// R7: points go into every key of a path (so keyed paths keep interpolating), handles mirror, deletes match.
     #[test]
     fn mask_point_edits_keep_keys_matching() {
-        let mut m = Mask { path: Keyframes::default(), mode: MaskMode::Positive, opacity: 1.0, feather: 0.0 };
+        let mut m = Mask { path: Keyframes::default(), mode: MaskMode::Positive, opacity: 1.0, feather: 0.0, feather_type: Default::default() };
         for p in [[0.1, 0.1], [0.9, 0.1], [0.5, 0.9]] {
             add_point(&mut m, p, None);
         }

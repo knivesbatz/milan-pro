@@ -2898,6 +2898,24 @@ pub(crate) mod tests {
         p
     }
 
+    /// R8b (2026-12-01 sweep): a soloed bus: the track through it plays, the one going straight to the master does
+    /// not; with Bus B soloed instead, nothing reaches the master; unsoloed, both play.
+    #[test]
+    fn a_soloed_bus_is_all_the_master_hears() {
+        let mut p = with_buses(2);
+        let t1 = &mut p.timeline.audio_tracks[1];
+        (t1.muted, t1.pan, t1.volume) = (false, 0.0, 1.0);
+        let a = p.timeline.audio.buses[0].id.clone();
+        let tid = p.timeline.audio_tracks[0].id.clone();
+        assert!(crate::edit::set_track_out(&mut p, &[tid], &crate::project::Out::Bus(a)));
+        let both = mix(&p, &mut ones(), 0, 4);
+        assert!(both.iter().all(|v| (v - 2.0).abs() < 1e-4), "{both:?}");
+        p.timeline.audio.buses[0].solo = true;
+        assert!(mix(&p, &mut ones(), 0, 4).iter().all(|v| (v - 1.0).abs() < 1e-4), "only the bus");
+        (p.timeline.audio.buses[0].solo, p.timeline.audio.buses[1].solo) = (false, true);
+        assert_eq!(mix(&p, &mut ones(), 0, 4), [0.0; 8], "Bus B carries nothing");
+    }
+
     /// R8a acceptance: Track → Bus A at -6 dB → Master halves the amplitude; the bus's pan and mute work as a track's,
     /// and its volume envelope multiplies its fader.
     #[test]
@@ -3468,6 +3486,50 @@ pub(crate) mod tests {
             assert!((len as f64 / RATE as f64 - 1.0).abs() < 0.03, "pitch {pitch}: lasts {len} frames");
             let hz = crossings_hz(&out[2 * 4800..2 * 43_200]);
             assert!((hz - want).abs() < want * 0.02, "pitch {pitch}: {hz} Hz");
+        }
+        remove_dir(&dir);
+    }
+
+    /// Needs ffmpeg. `cargo test --release -p milan-engine -- --ignored ffmpeg_resample_method_follows_the_rate`
+    /// R4a: with Method None (resample) a 1 kHz sine at 2x plays an octave up (2 kHz) in half the time; with the time
+    /// stretch it stays at 1 kHz.
+    #[test]
+    #[ignore]
+    fn ffmpeg_resample_method_follows_the_rate() {
+        let dir = std::env::temp_dir().join(format!("milan-mixresample-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sine.wav");
+        let ok = crate::proc::ffmpeg()
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=1000:d=2:sample_rate=48000", "-c:a", "pcm_f32le"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        for (method, want) in [(crate::project::StretchMethod::Resample, 2000.0), (crate::project::StretchMethod::Stretch, 1000.0)] {
+            let mut c = crate::project::Clip::new("a", 0.0, 1.0);
+            (c.rate, c.stretch) = (2.0, method);
+            let src = ASrc {
+                path: path.clone(),
+                pos: 0.0,
+                dur: 1.0,
+                in_point: 0.0,
+                rate: 2.0,
+                reverse: false,
+                stream: 0,
+                pitch: crate::edit::played_pitch(&c),
+                nested: None,
+                pair: None,
+                ch: 2,
+            };
+            let mut s = spawn(&src, 0).unwrap();
+            let mut out = vec![0.0; 2 * 72_000];
+            assert_eq!(s.read(&mut out, true, None), None);
+            drop(s);
+            let len = out.iter().rposition(|v| v.abs() > 1e-3).unwrap() / 2;
+            assert!((len as f64 / RATE as f64 - 1.0).abs() < 0.03, "{method:?}: lasts {len} frames");
+            let hz = crossings_hz(&out[2 * 4800..2 * 43_200]);
+            assert!((hz - want).abs() < want * 0.02, "{method:?}: {hz} Hz");
         }
         remove_dir(&dir);
     }

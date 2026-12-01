@@ -47,8 +47,10 @@ fn eight_bit_plugins_are_bit_identical_to_the_base_engine() {
     };
     let (a, b) = (at("a-r40b", 160, 90), at("m-r40b", 160, 90));
     let mut h = BASIS;
-    // Film Emulation and (R58) Red Eye Reduction came after the base engine; they are new FX, not 8-bit paths that may move.
-    for info in plugins::builtins().filter(|p| p.id != crate::film::ID && p.id != plugins::RED_EYE) {
+    // Film Emulation, (R58) Red Eye Reduction and (R7, 2026-12-01 sweep) the Mask Generator came after the base engine;
+    // they are new plug-ins, not 8-bit paths that may move.
+    let new = |id: &str| id == crate::film::ID || id == plugins::RED_EYE || id == "milan.comp.mask_generator";
+    for info in plugins::builtins().filter(|p| !new(p.id)) {
         for pr in info.presets {
             let mut e = preset_eval(info, Some(pr));
             crate::mvfx::frame_vals(&mut e, 1.3, 30.0);
@@ -138,6 +140,7 @@ fn eight_bit_render_is_bit_identical_to_the_base_engine() {
             mode: crate::project::MaskMode::Negative,
             opacity: 1.0,
             feather: 0.05,
+            feather_type: Default::default(),
         };
         t.masks = vec![mask];
         t.fx.push(fx("milan.fx.sepia"));

@@ -614,13 +614,17 @@ impl MeridianApp {
         });
     }
 
-    fn trim_edge(&mut self, e: &ui::EdgeSel, d: f64) {
+    fn trim_edge(&mut self, e: &ui::EdgeSel, d: f64, kind: edit::EdgeTrimKind) {
         let (id, end, xfade) = (e.clip.clone(), e.end, self.prefs.auto_crossfade);
         self.ripple_edit(false, |p, mode| {
             let before = p.clone();
             let r = before.find_clip(&id)?;
-            if !edit::trim_edge(p, &id, end, d) {
+            if !edit::trim_edge_as(p, &id, end, d, kind) {
                 return None;
+            }
+            // R2: a roll moves an edit point between two events: nothing after it moves.
+            if kind == edit::EdgeTrimKind::Roll {
+                return Some(Vec::new());
             }
             let (o, n) = (before.clip(&id)?, p.clip(&id)?.clone());
             let ids = vec![id.clone()];
@@ -2248,7 +2252,7 @@ impl MeridianApp {
             JogLeft | JogRight => {
                 let d = if c == JogRight { exact_frame } else { -exact_frame };
                 match self.sel.edge.clone() {
-                    Some(e) => self.trim_edge(&e, d),
+                    Some(e) => self.trim_edge(&e, d, edit::EdgeTrimKind::Trim),
                     None if !self.playing => {
                         let tl = &mut self.project.timeline;
                         tl.cursor_position = (tl.cursor_position + d).max(0.0);
@@ -2347,7 +2351,7 @@ impl MeridianApp {
                 };
                 let d = if dtrack == 0 { sign * d } else { 0.0 };
                 match self.sel.edge.clone() {
-                    Some(e) if dtrack == 0 => self.trim_edge(&e, d),
+                    Some(e) if dtrack == 0 => self.trim_edge(&e, d, edit::EdgeTrimKind::Trim),
                     _ => {
                         let ids =
                             if self.prefs.ignore_grouping { self.sel.clips.clone() } else { edit::expand_groups(&self.project, &self.sel.clips) };
@@ -2361,6 +2365,16 @@ impl MeridianApp {
                             done
                         });
                     }
+                }
+            }
+            // R2: edge-trimming mode's Ctrl / Alt / Ctrl+Alt numpad trims, by a frame or a pixel as the plain keys.
+            EdgeTrim(kind, pixel, right) => {
+                let mut d = if pixel { 1.0 / self.pps() } else { exact_frame };
+                if self.prefs.quantize {
+                    d = (d / exact_frame).round().max(1.0) * exact_frame;
+                }
+                if let Some(e) = self.sel.edge.clone() {
+                    self.trim_edge(&e, if right { d } else { -d }, kind);
                 }
             }
             PasteRepeat => {
@@ -3704,7 +3718,7 @@ impl MeridianApp {
                 }
                 self.project.modified = false; // the harness closes without a save prompt
             }
-            "mixer" | "bus-tracks" => {
+            "mixer" | "bus-tracks" | "mixer-solo" | "bus-tracks-solo" => {
                 // R8b: two busses (Bus A with a Volume envelope ramp) and an assignable FX chain, the first track
                 // sending to Bus A; the Mixing Console open, or the Audio Bus Tracks shown.
                 self.exec(ctx, InsertAudioBus);
@@ -3731,7 +3745,9 @@ impl MeridianApp {
                     let d = if k == 0 { 0.0 } else { -6.0 - 5.0 * k as f32 };
                     ui::show_level(ctx, id, [d, d - 3.0]);
                 }
-                if what == "mixer" {
+                // 2026-12-01 sweep (R8b): Bus A soloed.
+                self.project.timeline.audio.buses[0].solo = what.ends_with("-solo");
+                if what.starts_with("mixer") {
                     self.dock.open(crate::ui::dock::Panel::MixingConsole);
                 } else {
                     self.prefs.bus_tracks = true;
@@ -4007,6 +4023,97 @@ impl MeridianApp {
             }
             "take-chooser" => self.take_chooser = self.sel.clips.last().and_then(|id| dialogs::TakeChooser::open(&self.project, id, false)),
             "pan-crop" => self.exec(ctx, EventPanCrop),
+            // R7 (2026-12-01 sweep): the Pan/Crop window on its Mask row: a feathered path with Feather type In.
+            "pan-crop-mask" => {
+                use crate::project::{Curve, FeatherType, Keyframe, Keyframes, Mask, MaskMode};
+                let path = [(0.2, 0.2), (0.8, 0.25), (0.75, 0.8), (0.25, 0.75)].iter().map(|&(x, y)| [x, y, 0.0, 0.0, 0.0, 0.0]).collect();
+                let mask = Mask {
+                    path: Keyframes { keys: vec![Keyframe { t: 0.0, v: path, curve: Curve::Linear }] },
+                    mode: MaskMode::Positive,
+                    opacity: 1.0,
+                    feather: 0.08,
+                    feather_type: FeatherType::In,
+                };
+                if let Some(c) =
+                    self.focus_clip(true).and_then(|id| self.project.timeline.video_tracks.iter_mut().flat_map(|t| &mut t.clips).find(|c| c.id == id))
+                {
+                    c.masks = vec![mask];
+                }
+                self.exec(ctx, EventPanCrop);
+                self.pan_crop = self.pan_crop.take().map(ui::PanCropWin::on_mask);
+                self.project.modified = false;
+            }
+            // R7 (2026-12-01 sweep): Video 1 (the bars at the cursor) as a Mask Generator over the tracks below: a hard
+            // luminance key, its FX window open.
+            "compositor-mask" => {
+                let fx = crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.comp.mask_generator").unwrap(), None);
+                let id = self.project.timeline.video_tracks[0].id.clone();
+                edit::set_compositor(&mut self.project, std::slice::from_ref(&id), &fx);
+                if let Some(c) = self.project.timeline.video_tracks[0].compositor.as_mut() {
+                    for (k, v) in [("low", 0.45), ("high", 0.55)] {
+                        c.params.insert(
+                            k.into(),
+                            crate::project::Keyframes { keys: vec![crate::project::Keyframe { t: 0.0, v, curve: crate::project::Curve::Linear }] },
+                        );
+                    }
+                }
+                self.project.timeline.cursor_position = 8.0;
+                ui::open_tool(ctx, ui::ToolWin::Fx(edit::FxTarget::Compositor(id)));
+                self.project.modified = false;
+            }
+            // R16a (2026-12-01 sweep): Edit Details with its columns rearranged (Snap Offset after Length, File Path
+            // hidden), a snap offset on the first event and a saved preset.
+            "edit-details-columns" => {
+                let cols = &mut self.prefs.edit_details;
+                cols.views.insert(
+                    "Events".into(),
+                    ui::ViewColumns {
+                        order: ["Track", "Start", "End", "Length", "SnapOffset", "Takes", "TakeName", "TakeStart"].map(String::from).to_vec(),
+                        hidden: vec!["FilePath".into()],
+                    },
+                );
+                cols.presets.push(ui::ColumnPreset { name: "Trimming".into(), view: "Events".into(), columns: cols.views["Events"].clone() });
+                if let Some(c) = self.project.timeline.video_tracks[0].clips.first_mut() {
+                    c.snap_offset = 1.5;
+                }
+                self.dock.open(crate::ui::dock::Panel::EditDetails);
+                self.project.modified = false;
+            }
+            // R4a (2026-12-01 sweep): Event Properties on an audio event, with the Method list.
+            "event-props-audio" => {
+                let id = self.project.timeline.audio_tracks.first().and_then(|t| t.clips.first()).map(|c| c.id.clone());
+                self.event_props = id.and_then(|id| dialogs::EventProps::open(&self.project, &id));
+            }
+            // The 2026-12-01 sweep's timeline: Video 1's layers expanded (A row, transition row with a dissolve and a
+            // plain crossfade, B row), Video 2 and 3 in a track group (indented headers), a sync link from Video 3's
+            // second event to Video 2's, a snap offset on the colour event, two Audio Bus Tracks with Bus A soloed.
+            "sweep-timeline" => {
+                let tl = &mut self.project.timeline;
+                let v1 = &mut tl.video_tracks[0];
+                (v1.expanded, v1.height) = (true, 110.0);
+                if v1.clips.len() >= 2 {
+                    let mut third = v1.clips[0].clone();
+                    third.id = uuid::Uuid::new_v4().to_string();
+                    (third.position, third.in_point, third.duration) = (13.0, 0.0, 4.0);
+                    let still = &mut v1.clips[1];
+                    (still.position, still.duration, still.fade_in) = (10.0, 3.5, 0.0);
+                    still.transition = Some(crate::project::Transition { plugin: "milan.tr.dissolve".into(), ..Default::default() });
+                    v1.clips.push(third);
+                    v1.clips.sort_by(|a, b| a.position.total_cmp(&b.position));
+                }
+                let (v2, v3) = (tl.video_tracks[1].id.clone(), tl.video_tracks[2].id.clone());
+                edit::group_tracks(&mut self.project, &[v2, v3]);
+                let tl = &mut self.project.timeline;
+                let parent = tl.video_tracks[1].clips[0].id.clone();
+                tl.video_tracks[2].clips[1].sync_parent = Some(parent);
+                tl.video_tracks[2].clips[0].snap_offset = 4.5;
+                self.exec(ctx, InsertAudioBus);
+                self.exec(ctx, InsertAudioBus);
+                self.project.timeline.audio.buses[0].solo = true;
+                self.prefs.bus_tracks = true;
+                self.project.timeline.scroll_x = 0.0;
+                self.project.modified = false;
+            }
             "motion-tracking" => self.exec(ctx, MotionTracking),
             "fx" => self.exec(ctx, VideoEventFx),
             "fx-output" => self.exec(ctx, VideoOutputFx),

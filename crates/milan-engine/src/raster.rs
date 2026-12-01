@@ -2,6 +2,7 @@
 //! horizontal coverage on 4 sub-scanlines per pixel row, and feathered with the FX blur.
 use crate::{Rgba8, Rgba8Image};
 use crate::composite::{mul255, par_rows};
+pub use crate::project::FeatherType;
 
 /// One Pan/Crop mask path at a frame: anchors [x, y, in dx, in dy, out dx, out dy] normalised to the source.
 #[derive(Debug, Clone, PartialEq)]
@@ -11,6 +12,8 @@ pub struct MaskPlan {
     pub opacity: f32,
     /// A fraction of the picture height.
     pub feather: f32,
+    /// R7: which side of the path the soft edge lies on.
+    pub feather_type: FeatherType,
 }
 
 /// The closed Bezier through `path`, as a polygon in a `w` x `h` pixel picture. Straight segments (no handles) are one
@@ -78,6 +81,23 @@ pub fn coverage(poly: &[(f32, f32)], w: usize, h: usize) -> Vec<f32> {
     cov
 }
 
+/// R7: soften `cov` by about `r` pixels on the `kind` side of its edges: Both blurs across the edge; In blurs twice as
+/// far and keeps the upper half of the ramp (0 at the edge, 1 2r inside), Out the lower half (1 at the edge, 0 2r
+/// outside), so each soft edge is as wide and none crosses to the other side.
+pub fn feather_as(cov: &mut [f32], w: usize, h: usize, r: f32, kind: FeatherType, k: usize) {
+    match kind {
+        FeatherType::Both => feather(cov, w, h, r, k),
+        FeatherType::In | FeatherType::Out => {
+            if r < 0.5 {
+                return;
+            }
+            feather(cov, w, h, 2.0 * r, k);
+            let inside = kind == FeatherType::In;
+            cov.iter_mut().for_each(|v| *v = if inside { 2.0 * *v - 1.0 } else { 2.0 * *v }.clamp(0.0, 1.0));
+        }
+    }
+}
+
 /// Soften `cov` by about `r` pixels on both sides of its edges (the FX blur on an alpha picture).
 pub fn feather(cov: &mut [f32], w: usize, h: usize, r: f32, k: usize) {
     if r < 0.5 || cov.len() != w * h {
@@ -110,7 +130,7 @@ pub fn mask_values(masks: &[MaskPlan], w: usize, h: usize, k: usize) -> Vec<f32>
     let mut m = vec![if masks.iter().any(|x| !x.negative) { 0.0 } else { 1.0 }; w * h];
     for mk in masks {
         let mut c = coverage(&flatten(&mk.path, w as f32, h as f32), w, h);
-        feather(&mut c, w, h, mk.feather * h as f32, k);
+        feather_as(&mut c, w, h, mk.feather * h as f32, mk.feather_type, k);
         for (v, c) in m.iter_mut().zip(&c) {
             let c = c.min(1.0) * mk.opacity.clamp(0.0, 1.0);
             *v = if mk.negative { *v * (1.0 - c) } else { v.max(c) };
@@ -176,7 +196,7 @@ mod tests {
     /// R7 acceptance: feather 0 gives a hard edge; invert (a negative path) flips the coverage.
     #[test]
     fn hard_edge_feather_and_invert() {
-        let pos = MaskPlan { path: square(0.25, 0.0, 0.75, 1.0), negative: false, opacity: 1.0, feather: 0.0 };
+        let pos = MaskPlan { path: square(0.25, 0.0, 0.75, 1.0), negative: false, opacity: 1.0, feather: 0.0, feather_type: FeatherType::Both };
         let m = mask_values(std::slice::from_ref(&pos), 40, 10, 1);
         let row: Vec<f32> = m[..40].to_vec();
         assert!(row[..10].iter().all(|v| *v == 0.0) && row[10..30].iter().all(|v| *v == 1.0) && row[30..].iter().all(|v| *v == 0.0), "{row:?}");
@@ -188,8 +208,8 @@ mod tests {
         // Positive paths add; a negative one cuts out of them.
         let two = mask_values(
             &[
-                MaskPlan { path: square(0.0, 0.0, 0.25, 1.0), negative: false, opacity: 1.0, feather: 0.0 },
-                MaskPlan { path: square(0.0, 0.0, 0.1, 1.0), negative: true, opacity: 1.0, feather: 0.0 },
+                MaskPlan { path: square(0.0, 0.0, 0.25, 1.0), negative: false, opacity: 1.0, feather: 0.0, feather_type: FeatherType::Both },
+                MaskPlan { path: square(0.0, 0.0, 0.1, 1.0), negative: true, opacity: 1.0, feather: 0.0, feather_type: FeatherType::Both },
             ],
             40,
             10,
@@ -198,10 +218,37 @@ mod tests {
         assert_eq!((two[2], two[5], two[20]), (0.0, 1.0, 0.0));
     }
 
+    /// R7 (2026-12-01 sweep): VEGAS's feather types: In keeps the soft edge inside the path (nothing shows outside),
+    /// Out outside it (all of the inside shows), Both across it; each as wide.
+    #[test]
+    fn feather_types_put_the_soft_edge_on_their_side() {
+        let base = MaskPlan { path: square(0.25, 0.0, 0.75, 1.0), negative: false, opacity: 1.0, feather: 0.2, feather_type: FeatherType::Both };
+        let row = |f: FeatherType| mask_values(&[MaskPlan { feather_type: f, ..base.clone() }], 40, 10, 1)[..40].to_vec();
+        let (inn, out, both) = (row(FeatherType::In), row(FeatherType::Out), row(FeatherType::Both));
+        // The path covers pixels 10..30.
+        assert!(inn[..10].iter().all(|v| *v == 0.0) && inn[10] < 0.5 && inn[20] > 0.95, "In: {inn:?}");
+        assert!(out[10..30].iter().all(|v| *v == 1.0) && out[9] > 0.5 && out[2] < 0.1, "Out: {out:?}");
+        assert!(both[9] > 0.0 && both[9] < 0.5 && both[10] > 0.5 && both[10] < 1.0, "Both: {both:?}");
+        let width = |r: &[f32]| r.iter().filter(|v| **v > 0.02 && **v < 0.98).count() as i32;
+        assert!((width(&inn) - width(&out)).abs() <= 2, "as wide: {} {}", width(&inn), width(&out));
+        // Saved only when not Both.
+        let m =
+            crate::project::Mask { path: Default::default(), mode: Default::default(), opacity: 1.0, feather: 0.1, feather_type: FeatherType::In };
+        assert!(serde_json::to_string(&m).unwrap().contains("\"feather_type\":\"In\""));
+        let plain = serde_json::to_string(&crate::project::Mask { feather_type: FeatherType::Both, ..m }).unwrap();
+        assert!(!plain.contains("feather_type"));
+        let back: crate::project::Mask = serde_json::from_str(&plain).unwrap();
+        assert_eq!(back.feather_type, FeatherType::Both);
+    }
+
     #[test]
     fn masks_scale_premultiplied_pixels() {
         let mut img = Rgba8Image::new([4, 1], Rgba8::from_rgb(200, 100, 50));
-        apply(&mut img, &[MaskPlan { path: square(0.0, 0.0, 0.5, 1.0), negative: false, opacity: 0.5, feather: 0.0 }], 1);
+        apply(
+            &mut img,
+            &[MaskPlan { path: square(0.0, 0.0, 0.5, 1.0), negative: false, opacity: 0.5, feather: 0.0, feather_type: FeatherType::Both }],
+            1,
+        );
         assert_eq!((img.pixels[0].to_array(), img.pixels[3]), ([100, 50, 25, 128], Rgba8::TRANSPARENT));
         // Smooth handles pass through the points; corners have none.
         let p = smooth_path(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], true);

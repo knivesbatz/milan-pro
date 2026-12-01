@@ -221,8 +221,12 @@ fn meter_opts(ctx: &Context) -> MeterOpts {
 }
 
 /// `sends`: the project has a bus or an assignable FX chain (an audio track shows the multipurpose slider).
-fn layout(t: &Theme, g: &Geo, row: &Row, armed: bool, sends: bool, mo: MeterOpts) -> Layout {
-    let rect = Rect::from_min_size(pos2(g.rect.min.x, row.top), vec2(g.header_w, (row.h - 2.0).max(1.0)));
+/// R5 (VEGAS 23): how far a track group's member headers are indented, under the group's header.
+pub(super) const GROUP_INDENT: f32 = 10.0;
+
+/// The header of `row`, indented `indent` px (a track group's member).
+fn layout(t: &Theme, g: &Geo, row: &Row, indent: f32, armed: bool, sends: bool, mo: MeterOpts) -> Layout {
+    let rect = Rect::from_min_size(pos2(g.rect.min.x + indent, row.top), vec2(g.header_w - indent, (row.h - 2.0).max(1.0)));
     let strip = rect.with_max_x((rect.min.x + t.m.color_strip_w).min(rect.max.x));
     let body = rect.with_min_x(strip.max.x + 1.0);
     let more = Rect::from_min_size(rect.min + vec2(5.0, 4.0), vec2(14.0, 14.0));
@@ -292,6 +296,11 @@ fn head_layout(g: &Geo, h: &Head) -> HeadLayout {
     HeadLayout { rect, arrow, buttons: (mute.min.x > arrow.max.x + 40.0).then_some((mute, solo)) }
 }
 
+/// R5: the header indent of track `tr`: `GROUP_INDENT` for a track group's member, else 0.
+fn indent_of(project: &Project, tr: &Track) -> f32 {
+    if project.timeline.group_of(&tr.id).is_some() { GROUP_INDENT } else { 0.0 }
+}
+
 /// The member track ids of group `g`, in list order.
 fn members(project: &Project, g: &TrackGroup) -> Vec<String> {
     let tl = &project.timeline;
@@ -299,7 +308,8 @@ fn members(project: &Project, g: &TrackGroup) -> Vec<String> {
 }
 
 /// Group headers: a click selects the group's tracks, the disclosure collapses / expands it (view state, no undo
-/// step), M / S toggle the group's Mute / Solo (one undo step), a double-click on the name renames it.
+/// step), M / S toggle the group's Mute / Solo (one undo step), a double-click on the name renames it, and (R5) a drag
+/// moves the group's tracks of the header's kind (`edit::move_track_group`, one undo step on release).
 pub(super) fn interact_heads(
     ui: &mut Ui,
     g: &Geo,
@@ -315,9 +325,13 @@ pub(super) fn interact_heads(
         let Some(grp) = project.timeline.track_groups.get(h.group).filter(|_| l.rect.intersects(g.list)) else { continue };
         let (gid, name, mates) = (grp.id.clone(), grp.name.clone(), members(project, grp));
         let id = ui.id().with(("group_hdr", k));
-        let body = ui.interact(l.rect.intersect(g.list), id.with("body"), Sense::click());
+        let body = ui.interact(l.rect.intersect(g.list), id.with("body"), Sense::click_and_drag());
         if body.clicked() || body.secondary_clicked() {
             (sel.tracks, sel.list_focus, sel.env) = (mates.clone(), true, None);
+        }
+        if let Some(o) = ui.input(|i| i.pointer.press_origin()).filter(|o| body.drag_started() && !l.arrow.contains(*o)) {
+            let ids = project.timeline.tracks(h.is_video).iter().filter(|t| mates.contains(&t.id)).map(|t| t.id.clone()).collect();
+            st.track_drag = Some(TrackDrag { is_video: h.is_video, ids, origin_y: o.y, to: None, group: Some(gid.clone()) });
         }
         if body.double_clicked() && body.interact_pointer_pos().is_some_and(|p| p.x > l.arrow.max.x) {
             st.rename = Some((Rename::Group(gid.clone()), name));
@@ -375,6 +389,8 @@ pub(super) struct TrackDrag {
     ids: Vec<String>,
     origin_y: f32,
     to: Option<usize>,
+    /// R5: a track group dragged by its header (its id).
+    group: Option<String>,
 }
 
 /// Clicks, slider drags, renames, reorder and height drags in the visible headers.
@@ -387,7 +403,8 @@ pub(super) fn interact(ui: &mut Ui, g: &Geo, rows: &[Row], project: &mut Project
             continue;
         }
         let sends = project.timeline.audio.has_targets();
-        let l = layout(&t, g, row, project.timeline.tracks(row.is_video)[row.idx].armed, sends, meter_opts(ui.ctx()));
+        let tr = &project.timeline.tracks(row.is_video)[row.idx];
+        let l = layout(&t, g, row, indent_of(project, tr), tr.armed, sends, meter_opts(ui.ctx()));
         let id = ui.id().with(("track_hdr", row.is_video, row.idx));
         let tid = track_id(project, row);
 
@@ -428,7 +445,7 @@ pub(super) fn interact(ui: &mut Ui, g: &Geo, rows: &[Row], project: &mut Project
             } else {
                 vec![tid.clone()]
             };
-            st.track_drag = Some(TrackDrag { is_video: row.is_video, ids, origin_y: o.y, to: None });
+            st.track_drag = Some(TrackDrag { is_video: row.is_video, ids, origin_y: o.y, to: None, group: None });
         }
         if br.double_clicked() && br.interact_pointer_pos().is_some_and(|p| p.y < l.rect.min.y + 24.0 && p.x > l.body.min.x) {
             st.rename = Some((Rename::Track(row.is_video, row.idx), project.timeline.tracks(row.is_video)[row.idx].name.clone()));
@@ -664,7 +681,11 @@ pub(super) fn interact(ui: &mut Ui, g: &Geo, rows: &[Row], project: &mut Project
         if !down {
             if let Some(to) = d.to {
                 let before = project.clone();
-                if edit::move_tracks(project, d.is_video, &d.ids, to) {
+                let moved = match &d.group {
+                    Some(g) => edit::move_track_group(project, g, d.is_video, to),
+                    None => edit::move_tracks(project, d.is_video, &d.ids, to),
+                };
+                if moved {
                     history.push(before);
                 }
             }
@@ -736,7 +757,12 @@ pub(super) fn paint(p: &Painter, g: &Geo, rows: &[Row], heads: &[Head], project:
             continue;
         }
         let tr = &project.timeline.tracks(row.is_video)[row.idx];
-        let l = layout(&t, g, row, tr.armed, project.timeline.audio.has_targets(), meter_opts(p.ctx()));
+        let indent = indent_of(project, tr);
+        let l = layout(&t, g, row, indent, tr.armed, project.timeline.audio.has_targets(), meter_opts(p.ctx()));
+        if indent > 0.0 {
+            // R5: the indent of a group's member, in the group header's colour, so the group reads as one block.
+            p.rect_filled(Rect::from_min_max(pos2(g.rect.min.x, l.rect.min.y), pos2(l.rect.min.x, l.rect.max.y)), 0.0, t.track_header_bg);
+        }
         let cx = send_cx(&project.timeline, tr);
         let color = t.track_color_of(tr.color, row.num);
         let selected = sel.tracks.contains(&tr.id);

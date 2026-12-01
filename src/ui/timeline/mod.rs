@@ -196,16 +196,46 @@ struct TlState {
 }
 
 /// R58: the vertical span (top, bottom) an event of `row` is drawn and hit in: the lane, or with Expand Track Layers
-/// its A row (the upper half) or B row (the lower half), `layer` 0 or 1.
+/// (VEGAS's expanded track edit view, R2) its A row (the upper 3/8) or B row (the lower 3/8), `layer` 0 or 1; the
+/// transition row between them is `xfade_row`.
 fn ev_span(row: &Row, layer: Option<u8>) -> (f32, f32) {
     let (top, bottom) = (row.top + 1.0, row.top + row.h - 2.0);
     match layer {
         None => (top, bottom),
         Some(l) => {
-            let mid = ((top + bottom) * 0.5).round();
-            if l == 0 { (top, mid) } else { (mid, bottom) }
+            let (a, b) = xfade_row(row);
+            if l == 0 { (top, a) } else { (b, bottom) }
         }
     }
+}
+
+/// R2: the transition row (top, bottom) of a track with expanded layers: the middle quarter of the lane, where VEGAS's
+/// expanded track edit view draws the transitions and crossfades between the A and B rows.
+fn xfade_row(row: &Row) -> (f32, f32) {
+    let (top, bottom) = (row.top + 1.0, row.top + row.h - 2.0);
+    let h = bottom - top;
+    ((top + h * 0.375).round(), (bottom - h * 0.375).round())
+}
+
+/// R2: the transition under `p` when it is in the transition row of a video track with expanded layers.
+fn expanded_transition_at(project: &Project, g: &Geo, rows: &[Row], p: Pos2) -> Option<String> {
+    let row = rows.iter().find(|r| r.is_video && p.y >= r.top && p.y < r.top + r.h && g.lanes.contains(p))?;
+    let track = &project.timeline.video_tracks[row.idx];
+    let (a, b) = xfade_row(row);
+    (track.expanded && p.y >= a && p.y < b).then(|| transition_at(&track.clips, g, p.x)).flatten()
+}
+
+/// R2: the transition under `x` in the transition row of an expanded track: its owner (the event it goes into, or
+/// `<id>/out` for one out of an event into nothing), for Transition Properties. Crossfades without a transition give
+/// None.
+fn transition_at(clips: &[Clip], g: &Geo, x: f32) -> Option<String> {
+    let t = g.to_time(x);
+    clips.iter().rev().find_map(|c| {
+        [(&c.transition, false), (&c.transition_out, true)].into_iter().find_map(|(tr, out)| {
+            let (start, len) = edit::transition_span(clips, c, out).filter(|_| tr.is_some())?;
+            (t >= start && t <= start + len).then(|| if out { format!("{}{}", c.id, edit::TRANSITION_OUT) } else { c.id.clone() })
+        })
+    })
 }
 
 /// R58: the A/B row of each event of `t` when its layers are expanded (`edit::layers`).
@@ -663,8 +693,10 @@ pub fn draw_timeline(
                 let mut pos = edge.max(0.0);
                 let mut hit = None;
                 if snap_on {
-                    pos = ds.snaps.span(pos, o.duration, thr).max(0.0);
-                    hit = [pos, pos + o.duration].into_iter().find(|v| ds.snaps.hits(*v));
+                    // R16a: the event's snap offset snaps as its edges do.
+                    let off = edit::snap_offset(&o);
+                    pos = ds.snaps.span_with(pos, o.duration, off, thr).max(0.0);
+                    hit = [Some(pos), Some(pos + o.duration), off.map(|f| pos + f)].into_iter().flatten().find(|v| ds.snaps.hits(*v));
                     st.snap = hit.and_then(|v| Some((v, ds.snaps.kind_at(v)?)));
                 }
                 if hit.is_some() { pos } else { q(pos) }
@@ -1075,6 +1107,14 @@ pub fn draw_timeline(
             set_zoom(tl, tl.zoom * 2.0);
             tl.scroll_x = (anchor - px / (tl.zoom * BASE_PPS)).max(0.0);
         }
+    } else if let Some(owner) = response
+        .interact_pointer_pos()
+        .filter(|_| response.double_clicked() && tool.normal())
+        .and_then(|p| expanded_transition_at(project, &g, &rows, p))
+    {
+        // R2: a double-click on a transition in an expanded track's transition row opens its properties (its FX
+        // window), as a click on the transition does in VEGAS's expanded view.
+        crate::ui::open_tool(ui.ctx(), crate::ui::ToolWin::Fx(edit::FxTarget::Transition(owner)));
     } else if response.double_clicked() && tool.normal() && edge_at(project).is_some() {
         // VEGAS: a double-click on an event's edge enters edge-trimming mode on that edge (as [ or ] would), with the
         // event selected and the cursor on the edge.
@@ -1202,6 +1242,7 @@ pub fn draw_timeline(
 
     let hover_ref = hovered_clip.map(|(cr, _)| cr).or_else(|| drag_state.as_ref().and_then(|d| project.find_clip(&d.id)));
     let selected: std::collections::HashSet<&str> = sel.clips.iter().map(String::as_str).collect();
+    let links = edit::sync_link_marks(project); // R58
     for row in &rows {
         if row.top > g.lanes.max.y || row.top + row.h < g.lanes.min.y {
             continue;
@@ -1213,9 +1254,12 @@ pub fn draw_timeline(
         let pe = pl.with_clip_rect(lane);
         let layers = track_layers(track);
         if layers.is_some() {
-            // R58: Expand Track Layers: a line between the A and B rows.
-            let y = ev_span(row, Some(1)).0;
-            pe.hline(lane.x_range(), y, Stroke::new(1.0_f32, t.track_separator));
+            // R58 / R2: Expand Track Layers: the A row, the transition row (shaded) and the B row, with lines between.
+            let (a, b) = xfade_row(row);
+            pe.rect_filled(Rect::from_x_y_ranges(lane.x_range(), Rangef::new(a, b)), 0.0, t.track_separator.gamma_multiply(0.35));
+            for y in [a, b] {
+                pe.hline(lane.x_range(), y, Stroke::new(1.0_f32, t.track_separator));
+            }
         }
         for (j, clip) in track.clips.iter().enumerate() {
             let (x0, x1) = (g.to_x(clip.position), g.to_x(clip.position + clip.duration));
@@ -1255,12 +1299,13 @@ pub fn draw_timeline(
                 labels: opts.marker_labels,
                 length: opts.event_length.then(|| ruler::short_tc(clip.duration, fps)),
                 sync_off: events::sync_tag(project, clip, fps),
+                link: links.get(&clip.id).copied(),
             };
             let mut thumb = |src: f64| pic.and_then(|m| thumbs.get(m, src)).map(|tex| tex.id());
             paint_event(&pe, &t, &ev, t.lane_bg, wave, &mut thumb);
         }
         if row.is_video {
-            paint_transitions(&pe, &t, &g, row, &track.clips);
+            paint_transitions(&pe, &t, &g, row, &track.clips, layers.is_some());
         }
     }
     paint_edge_bracket(&pl, &g, &rows, project, sel.edge.as_ref());
@@ -1362,16 +1407,30 @@ const TRANSITION: Color32 = Color32::from_rgb(0xBF, 0x7F, 0xD3);
 
 /// Each transition on a video row: its overlap (or a lone one's fade-in, or the fade-out of one out to nothing)
 /// tinted, with the plug-in's name.
-fn paint_transitions(p: &Painter, t: &Theme, g: &Geo, row: &Row, clips: &[Clip]) {
+fn paint_transitions(p: &Painter, t: &Theme, g: &Geo, row: &Row, clips: &[Clip], expanded: bool) {
     let (t0, t1) = (g.to_time(p.clip_rect().min.x), g.to_time(p.clip_rect().max.x));
+    // R2: with expanded layers they sit in the transition row between the A and B rows.
+    let (top, bottom) = if expanded { xfade_row(row) } else { (row.top + 1.0, row.top + row.h - 2.0) };
     // Off-screen events are skipped before the overlap search, which scans the track.
     for c in clips.iter().filter(|c| c.position <= t1 && c.position + c.duration >= t0) {
         for (tr, out) in [(&c.transition, false), (&c.transition_out, true)] {
-            let (Some(tr), Some((start, len))) = (tr, edit::transition_span(clips, c, out)) else { continue };
-            let r = Rect::from_min_max(pos2(g.to_x(start), row.top + 1.0), pos2(g.to_x(start + len), row.top + row.h - 2.0));
+            let Some((start, len)) = edit::transition_span(clips, c, out) else { continue };
+            let r = Rect::from_min_max(pos2(g.to_x(start), top), pos2(g.to_x(start + len), bottom));
             if !r.intersects(p.clip_rect()) {
                 continue;
             }
+            let Some(tr) = tr else {
+                // R2: a crossfade with no transition on it shows as one in the transition row: the fade-out and fade-in
+                // lines crossing, as VEGAS draws an overlap there.
+                let overlap = !out && clips.iter().any(|a| a.position < c.position && a.position + a.duration > c.position);
+                if expanded && overlap {
+                    let s = Stroke::new(1.0_f32, t.text);
+                    p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, t.track_separator), StrokeKind::Inside);
+                    p.line_segment([r.left_top(), r.right_bottom()], s);
+                    p.line_segment([r.left_bottom(), r.right_top()], s);
+                }
+                continue;
+            };
             p.rect_filled(r, 0.0, TRANSITION.gamma_multiply(0.45));
             p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, TRANSITION), StrokeKind::Inside);
             let name = crate::engine::plugins::find(&tr.plugin).map_or(tr.plugin.as_str(), |i| i.name);
@@ -1795,6 +1854,23 @@ mod tests {
             self.frame(vec![press(false)]);
             self.frame(vec![]);
         }
+    }
+
+    /// R5 (2026-12-01 sweep): a drag of a group's header moves its tracks as a block (one undo step); member headers
+    /// are indented.
+    #[test]
+    fn a_group_header_drags_its_tracks() {
+        let mut r = Rig::new();
+        r.project.timeline.add_video_track();
+        r.project.timeline.add_video_track();
+        let ids: Vec<String> = r.project.timeline.video_tracks.iter().map(|t| t.id.clone()).collect();
+        assert!(edit::group_tracks(&mut r.project, &ids[..2]));
+        assert_eq!(tracks::GROUP_INDENT, 10.0);
+        // Header 48..70 above Video 1 (70..134) and Video 2 (134..198); Video 3 198..262. Below Video 3's middle.
+        r.drag(pos2(120.0, 58.0), pos2(120.0, 250.0));
+        let order: Vec<String> = r.project.timeline.video_tracks.iter().map(|t| t.id.clone()).collect();
+        assert_eq!(order, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+        assert_eq!((r.history.lens().0, r.project.timeline.track_groups[0].tracks.len()), (1, 2));
     }
 
     /// R5: a group header row sits above its tracks; its body selects them, ▾ collapses them (no undo step), M mutes
@@ -2425,6 +2501,51 @@ mod tests {
 
     /// VEGAS: a double-click on an event's edge enters edge-trimming mode on that edge (the event selected, the cursor
     /// there); a double-click inside the event does not, and no undo step is made.
+    #[test]
+    fn expanded_view_has_a_transition_row() {
+        let mut r = Rig::new();
+        let mut e = Clip::new("e", 5.0, 3.0); // crossfades with c (2..6) from 5 s
+        e.transition =
+            Some(crate::project::Transition { plugin: "milan.tr.dissolve".into(), params: Default::default(), progress: Default::default() });
+        let eid = e.id.clone();
+        r.project.timeline.video_tracks[0].clips.push(e);
+        r.project.timeline.video_tracks[0].expanded = true;
+        // The lane is 49..110: A row 49..72, the transition row 72..87, B row 87..110.
+        let row = Row { is_video: true, idx: 0, num: 0, top: 48.0, h: 64.0 };
+        assert_eq!((ev_span(&row, Some(0)), xfade_row(&row), ev_span(&row, Some(1))), ((49.0, 72.0), (72.0, 87.0), (87.0, 110.0)));
+        r.click(pos2(695.0, 80.0), Modifiers::NONE); // 5.5 s, in the transition row: no event there
+        assert!(r.sel.clips.is_empty());
+        let _ = crate::ui::take_tool(&r.ctx);
+        r.double_click(pos2(695.0, 80.0));
+        assert!(
+            matches!(crate::ui::take_tool(&r.ctx), Some(crate::ui::ToolWin::Fx(edit::FxTarget::Transition(o))) if o == eid),
+            "a double-click on the transition opens its properties"
+        );
+        r.double_click(pos2(800.0, 80.0)); // 7 s: no transition there
+        assert!(crate::ui::take_tool(&r.ctx).is_none());
+        r.project.timeline.video_tracks[0].clips[1].transition = None;
+        assert_eq!(transition_at(&r.project.timeline.video_tracks[0].clips, &geo_for_test(), 695.0), None, "a plain crossfade has no properties");
+        assert_eq!(r.history.lens().0, 0, "a view: no undo step");
+    }
+
+    /// The time mapping `Rig` lays out: lanes from x 255, 80 px per second at zoom 1, no scroll.
+    fn geo_for_test() -> Geo {
+        let r = Rect::from_min_max(pos2(255.0, 48.0), pos2(1180.0, 380.0));
+        Geo {
+            rect: r,
+            header_w: 249.0,
+            list: r,
+            band: r,
+            lanes: r,
+            vscroll: r,
+            hscroll: r,
+            pps: BASE_PPS,
+            scroll_x: 0.0,
+            grid: (1.0, 0.0),
+            grid_snap: false,
+        }
+    }
+
     #[test]
     fn double_click_on_an_edge_enters_edge_trimming() {
         let mut r = Rig::new();

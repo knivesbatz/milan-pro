@@ -47,6 +47,8 @@ pub(super) struct Ev<'a> {
     /// VEGAS's out-of-sync offset ("+0;05"): how far the event plays late (or early) against the other half of its
     /// A/V pair (`edit::sync_offset`); None while they are in step.
     pub sync_off: Option<String>,
+    /// R58: the sync link mark: the event moves sync-linked children (Parent) or is linked to a parent (Child).
+    pub link: Option<edit::SyncLinkMark>,
     /// View › Event Length: the event's length, shown in its lower right corner.
     pub length: Option<String>,
 }
@@ -178,6 +180,8 @@ pub(super) fn paint_event(
     paint_media_marks(p, t, ev);
     paint_length(p, t, ev, body);
     paint_sync_offset(p, ev, body);
+    paint_sync_link(p, ev, body);
+    paint_snap_offset(p, t, ev, body);
     if r.width() >= 3.0 {
         p.rect_filled(Rect::from_x_y_ranges(r.x_range(), Rangef::new(r.max.y - 1.0, r.max.y)), 0.0, mul(ev.color, 0.73));
     }
@@ -231,6 +235,48 @@ fn paint_sync_offset(p: &Painter, ev: &Ev, body: Rect) {
     let pr = p.with_clip_rect(body.intersect(p.clip_rect()));
     pr.rect_filled(r, 2.0, Color32::from_rgb(200, 32, 32));
     pr.galley(r.min + vec2(3.0, 1.0), g, Color32::WHITE);
+}
+
+/// R58: the sync link mark in the body's upper right corner: a chain link on a dark tag, gold on a parent (it moves
+/// its linked events) and white on a linked child. Assumption: VEGAS's own mark was not checked against VEGAS; this one
+/// follows the out-of-sync tag's size and sits in the corner the tag leaves free.
+fn paint_sync_link(p: &Painter, ev: &Ev, body: Rect) {
+    let Some(mark) = ev.link else { return };
+    let size = vec2(18.0, 12.0);
+    if body.width() < size.x + 8.0 || body.height() < size.y + 4.0 {
+        return;
+    }
+    let r = Rect::from_min_size(pos2(body.max.x - size.x - 2.0, body.min.y + 2.0), size);
+    let pr = p.with_clip_rect(body.intersect(p.clip_rect()));
+    pr.rect_filled(r, 2.0, Color32::from_black_alpha(150));
+    let ink = match mark {
+        edit::SyncLinkMark::Parent => Color32::from_rgb(255, 204, 64),
+        edit::SyncLinkMark::Child => Color32::WHITE,
+    };
+    // Two rings of a chain, overlapping by a third.
+    let c = r.center();
+    for dx in [-2.5, 2.5] {
+        let ring = Rect::from_center_size(c + vec2(dx, 0.0), vec2(8.0, 5.0));
+        pr.rect_stroke(ring, 2.5, Stroke::new(1.5_f32, ink), StrokeKind::Middle);
+    }
+}
+
+/// R16a: the snap offset (Edit Details › Snap Offset) as a dashed white line down the body under a small white triangle
+/// at its top, outlined dark so it shows on any picture (Milan Pro's own: it shows where the event snaps besides its
+/// edges).
+fn paint_snap_offset(p: &Painter, _t: &Theme, ev: &Ev, body: Rect) {
+    let Some(off) = edit::snap_offset(ev.clip) else { return };
+    let x = (body.min.x as f64 + off * ev.pps).round() as f32 + 0.5;
+    if x < body.min.x + 2.0 || x > body.max.x - 2.0 || body.height() < 8.0 {
+        return;
+    }
+    let pr = p.with_clip_rect(body.intersect(p.clip_rect()));
+    let (ink, edge) = (Color32::from_white_alpha(220), Color32::from_black_alpha(160));
+    let (a, b) = (pos2(x, body.min.y + 6.0), pos2(x, body.max.y - 1.0));
+    pr.line_segment([a + vec2(1.0, 0.0), b + vec2(1.0, 0.0)], Stroke::new(1.0_f32, edge));
+    pr.extend(Shape::dashed_line(&[a, b], Stroke::new(1.0_f32, ink), 3.0, 3.0));
+    let tri = vec![pos2(x - 5.0, body.min.y), pos2(x + 5.0, body.min.y), pos2(x, body.min.y + 6.0)];
+    pr.add(Shape::convex_polygon(tri, ink, Stroke::new(1.0_f32, edge)));
 }
 
 /// View › Event Length: the length in the body's lower right corner, on a tag in the event's own darker colour, when
@@ -585,6 +631,7 @@ mod tests {
                     labels: false,
                     length: None,
                     sync_off: None,
+                    link: None,
                 };
                 paint_event(&p, &t, &ev, Color32::BLACK, None, &mut |_| None);
             });
@@ -702,15 +749,17 @@ mod tests {
                 labels: true,
                 length: None,
                 sync_off: Some("+0;05".into()),
+                link: Some(edit::SyncLinkMark::Parent),
             };
             paint_event(&p, &t, &ev, Color32::BLACK, None, &mut |_| None);
         });
-        let texts: Vec<String> = full
-            .shapes
-            .into_iter()
-            .filter_map(|s| if let epaint::Shape::Text(t) = s.shape { Some(t.galley.text().to_string()) } else { None })
-            .collect();
+        let texts: Vec<String> =
+            full.shapes.iter().filter_map(|s| if let epaint::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         assert!(["+0;05", "Chorus"].iter().all(|w| texts.iter().any(|t| t == w)), "{texts:?}");
         assert!(texts.iter().any(|t| t.ends_with("(pitch +2.50)")), "{texts:?}");
+        // R58: the sync link mark: two gold rings in the upper right corner of the parent's body.
+        let gold =
+            |s: &epaint::Shape| matches!(s, epaint::Shape::Rect(r) if r.stroke.color == Color32::from_rgb(255, 204, 64) && r.rect.min.x > 380.0);
+        assert_eq!(full.shapes.iter().filter(|s| gold(&s.shape)).count(), 2);
     }
 }

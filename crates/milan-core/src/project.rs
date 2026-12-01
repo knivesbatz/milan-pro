@@ -529,6 +529,22 @@ impl Resample {
     }
 }
 
+/// R4a: Event Properties › Time stretch/pitch shift Method (audio events). VEGAS lists élastique, Classic and None;
+/// Milan Pro's engine has two of its own: FFmpeg's `atempo` time stretch (the default: a rate change keeps the
+/// pitch) and None, a plain resample (the pitch follows the rate, as a tape's does; VEGAS's None).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StretchMethod {
+    #[default]
+    Stretch,
+    Resample,
+}
+
+impl StretchMethod {
+    pub fn is_stretch(&self) -> bool {
+        *self == StretchMethod::Stretch
+    }
+}
+
 /// The audio event Channels ▸ radios.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelMap {
@@ -828,6 +844,10 @@ pub struct Bus {
     pub pan: f32,
     #[serde(default)]
     pub muted: bool,
+    /// R8b (2026-12-01 sweep): the bus's Solo (Mixing Console, Audio Bus Track): the master hears only what goes
+    /// through a soloed bus (`edit::bus_solo_silences`). Absent in projects saved before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solo: bool,
     #[serde(default)]
     pub fx: Vec<Fx>,
     /// Volume, Pan and Mute envelopes (timeline time).
@@ -853,6 +873,7 @@ impl Bus {
             volume: 1.0,
             pan: 0.0,
             muted: false,
+            solo: false,
             fx,
             envelopes: Vec::new(),
             out: Out::Master,
@@ -1239,6 +1260,10 @@ pub struct Clip {
     /// Down keys: = and - a semitone, with Ctrl a cent, with Shift an octave).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pitch_cents: f32,
+    /// R4a: Event Properties › Method (audio): how a playback rate other than 1 plays. Absent (the time stretch) in
+    /// projects saved before it.
+    #[serde(default, skip_serializing_if = "StretchMethod::is_stretch")]
+    pub stretch: StretchMethod,
     /// Event Pan/Crop › Mask (video): Bezier paths over the source picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<Mask>,
@@ -1257,6 +1282,10 @@ pub struct Clip {
     /// moves this one by as much; this one still moves on its own (VEGAS).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_parent: Option<String>,
+    /// R16a: Edit Details › Snap Offset: seconds into the event of a point that snaps when the event is moved, as its
+    /// edges do (0 = none). It stays on its frame through trims of the start and splits (`edit::shift_clip_keys`).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub snap_offset: f64,
     /// R59 (video): Motion Tracking's region over the source picture and where the tracker followed it. None until a
     /// region is drawn; a project saved before R59 has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1323,6 +1352,26 @@ pub struct Mask {
     /// Soft edge, a fraction of the source height.
     #[serde(default)]
     pub feather: f32,
+    /// R7 (2026-12-01 sweep): VEGAS's feather type: which side of the path the soft edge lies on. Absent (Both) in
+    /// projects saved before it.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "FeatherType::is_both")]
+    pub feather_type: FeatherType,
+}
+
+/// R7: a mask path's Feather type, as VEGAS's Pan/Crop has it: the soft edge inside the path (In), outside it (Out) or
+/// across it (Both, the default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FeatherType {
+    In,
+    Out,
+    #[default]
+    Both,
+}
+
+impl FeatherType {
+    pub fn is_both(&self) -> bool {
+        *self == FeatherType::Both
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1377,6 +1426,10 @@ fn one32() -> f32 {
 }
 
 fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+fn is_zero_f64(v: &f64) -> bool {
     *v == 0.0
 }
 
@@ -2502,11 +2555,13 @@ impl Clip {
             resample: None,
             undersample: None,
             pitch_cents: 0.0,
+            stretch: StretchMethod::Stretch,
             masks: Vec::new(),
             adjustment: false,
             fade_in_db: None,
             fade_out_db: None,
             sync_parent: None,
+            snap_offset: 0.0,
             motion_track: None,
         }
     }
@@ -3203,7 +3258,7 @@ mod tests {
             let path = Keyframes {
                 keys: vec![Keyframe { t: 0.0, v: vec![[0.1, 0.2, 0.0, 0.0, 0.05, 0.0], [0.5, 0.9, -0.1, 0.0, 0.1, 0.0]], curve: Curve::Linear }],
             };
-            c.masks = vec![Mask { path, mode: MaskMode::Negative, opacity: 0.5, feather: 0.02 }];
+            c.masks = vec![Mask { path, mode: MaskMode::Negative, opacity: 0.5, feather: 0.02, feather_type: FeatherType::Out }];
             let t = &mut p.timeline.video_tracks[0];
             (t.child, t.parent_mode, t.bypass_blur, t.composite) = (true, Composite::Cut, true, Composite::Custom);
             t.parent_motion =

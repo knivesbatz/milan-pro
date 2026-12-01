@@ -143,6 +143,9 @@ pub enum Command {
     NudgePixelRight,
     NudgeTrackUp,
     NudgeTrackDown,
+    /// R2: edge-trimming mode's numpad variants (Ctrl, Alt, Ctrl+Alt with Num 1 / 3 / 4 / 6): the selected edge
+    /// time-stretched, slip-trimmed or rolled, by a pixel (`true`) or a frame, to the right (`true`) or left.
+    EdgeTrim(crate::edit::EdgeTrimKind, bool, bool),
     PitchUp,
     PitchDown,
     PitchCentUp,
@@ -457,7 +460,7 @@ impl Command {
 }
 
 /// One row of §7: command, name (Help › Keyboard Shortcuts), keys. A key is "Ctrl+Shift+Z"; a chord is two strokes separated by a space ("Alt+D D"); "Num 5" is a numpad
-/// key, which egui cannot tell from the digit row, so it is listed but never matched.
+/// key, which egui cannot tell from the digit row: R2 tells them apart (`numpad`) with NumLock off, and on Windows always.
 type Row = (Command, &'static str, &'static [&'static str]);
 
 pub const TABLE: &[Row] = &[
@@ -578,6 +581,18 @@ pub const TABLE: &[Row] = &[
     (NudgePixelRight, "Move selected events right 1 pixel (edge mode: trim)", &["Num 6", "Alt+Shift+."]),
     (NudgeTrackUp, "Move selected events up a track", &["Num 8", "Alt+PageUp"]),
     (NudgeTrackDown, "Move selected events down a track", &["Num 2", "Alt+PageDown"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Stretch, false, false), "Time-stretch the selected edge left 1 frame (edge-trimming mode)", &["Ctrl+Num 1"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Stretch, false, true), "Time-stretch the selected edge right 1 frame (edge-trimming mode)", &["Ctrl+Num 3"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Stretch, true, false), "Time-stretch the selected edge left 1 pixel (edge-trimming mode)", &["Ctrl+Num 4"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Stretch, true, true), "Time-stretch the selected edge right 1 pixel (edge-trimming mode)", &["Ctrl+Num 6"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Slip, false, false), "Slip-trim the selected edge left 1 frame (edge-trimming mode)", &["Alt+Num 1"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Slip, false, true), "Slip-trim the selected edge right 1 frame (edge-trimming mode)", &["Alt+Num 3"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Slip, true, false), "Slip-trim the selected edge left 1 pixel (edge-trimming mode)", &["Alt+Num 4"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Slip, true, true), "Slip-trim the selected edge right 1 pixel (edge-trimming mode)", &["Alt+Num 6"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Roll, false, false), "Roll the selected edge left 1 frame (edge-trimming mode)", &["Ctrl+Alt+Num 1"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Roll, false, true), "Roll the selected edge right 1 frame (edge-trimming mode)", &["Ctrl+Alt+Num 3"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Roll, true, false), "Roll the selected edge left 1 pixel (edge-trimming mode)", &["Ctrl+Alt+Num 4"]),
+    (EdgeTrim(crate::edit::EdgeTrimKind::Roll, true, true), "Roll the selected edge right 1 pixel (edge-trimming mode)", &["Ctrl+Alt+Num 6"]),
     (PitchUp, "Pitch up a semitone", &["="]),
     (PitchDown, "Pitch down a semitone", &["-"]),
     (PitchCentUp, "Pitch up a cent", &["Ctrl+="]),
@@ -797,7 +812,8 @@ fn stroke_text(s: Stroke) -> String {
         s.key.name()
     };
     let mods = [(s.ctrl, "Ctrl+"), (s.alt, "Alt+"), (s.shift, "Shift+")];
-    mods.iter().filter(|m| m.0).map(|m| m.1).collect::<String>() + key
+    let key = if s.num { format!("Num {key}") } else { key.to_string() };
+    mods.iter().filter(|m| m.0).map(|m| m.1).collect::<String>() + key.as_str()
 }
 
 /// R15: the key pressed this frame (Customize Keyboard's Shortcut keys box), taken out of the input.
@@ -829,7 +845,7 @@ pub fn shortcut_text(cmd: Command) -> String {
 
 /// A table key for display: chords as "Alt+D, D".
 pub fn fmt_key(k: &str) -> String {
-    if k.starts_with("Num ") { k.to_string() } else { k.replace(' ', ", ") }
+    if k.contains("Num ") { k.to_string() } else { k.replace(' ', ", ") }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -838,9 +854,11 @@ struct Stroke {
     alt: bool,
     shift: bool,
     key: Key,
+    /// R2: the key is on the numpad ("Num 5": `key` is its digit).
+    num: bool,
 }
 
-/// None for a numpad key ("Num 5") or a typo; a test checks every table entry parses.
+/// None for a typo; a test checks every table entry parses. "Num 5" (with modifiers: "Ctrl+Num 1") is a numpad key.
 fn parse_stroke(s: &str) -> Option<Stroke> {
     let (mut ctrl, mut alt, mut shift) = (false, false, false);
     let mut parts: Vec<&str> = s.split('+').collect();
@@ -854,13 +872,16 @@ fn parse_stroke(s: &str) -> Option<Stroke> {
             _ => return None,
         }
     }
-    Some(Stroke { ctrl, alt, shift, key: Key::from_name(name)? })
+    if let Some(d) = name.strip_prefix("Num ") {
+        return Some(Stroke { ctrl, alt, shift, key: Key::from_name(d).filter(|k| super::numpad::digit(*k).is_some())?, num: true });
+    }
+    Some(Stroke { ctrl, alt, shift, key: Key::from_name(name)?, num: false })
 }
 
 /// (first stroke of a chord, stroke) for one table key string.
 fn parse(k: &str) -> Option<(Option<Stroke>, Stroke)> {
-    if k.starts_with("Num ") {
-        return None;
+    if k.contains("Num ") {
+        return Some((None, parse_stroke(k)?));
     }
     match k.split_once(' ') {
         Some((a, b)) => Some((Some(parse_stroke(a)?), parse_stroke(b)?)),
@@ -922,9 +943,12 @@ impl Keymap {
     pub fn poll(&mut self, ctx: &Context, scope: Scope) -> Vec<Command> {
         if scope.blocked {
             self.chord = None;
+            super::numpad::clear();
             return Vec::new();
         }
-        self.poll_with(ctx, &ACTIVE.read().unwrap(), scope)
+        let out = self.poll_with(ctx, &ACTIVE.read().unwrap(), scope);
+        super::numpad::clear(); // presses the hook saw that egui did not pass on
+        out
     }
 
     fn poll_with(&mut self, ctx: &Context, binds: &Bindings, scope: Scope) -> Vec<Command> {
@@ -978,7 +1002,17 @@ fn press(e: &Event, mods: Modifiers) -> Option<(Stroke, bool)> {
         Event::Paste(_) => (if mods.command { Key::V } else { Key::Insert }, None, false, mods),
         _ => return None,
     };
-    Some((Stroke { ctrl: m.ctrl || m.command, alt: m.alt, shift: m.shift, key: stroke_key(key, physical) }, repeat))
+    let (ctrl, alt, shift) = (m.ctrl || m.command, m.alt, m.shift);
+    // R2: a numpad key: a navigation key from a digit position (NumLock off), else a digit the hook saw come from the
+    // numpad. Shift+Insert arrives as Paste (no physical key), so Shift+Num 0 with NumLock off stays Paste.
+    let nav = super::numpad::nav_digit(key, physical);
+    let d = nav.or_else(|| physical.or(Some(key)).and_then(super::numpad::digit));
+    // The hook's entry for this press is taken either way, so it cannot stand for a later press.
+    if let Some(d) = d.filter(|d| super::numpad::take(*d) || nav.is_some()) {
+        let key = Key::from_name(&d.to_string())?;
+        return Some((Stroke { ctrl, alt, shift, key, num: true }, repeat));
+    }
+    Some((Stroke { ctrl, alt, shift, key: stroke_key(key, physical), num: false }, repeat))
 }
 
 /// The key a stroke matches on. Letters follow the key's label (Ctrl+Z is Undo on QWERTZ and AZERTY too); digits and
@@ -1037,9 +1071,6 @@ mod tests {
         let mut seen: Vec<(Option<Stroke>, Stroke, Command)> = Vec::new();
         for row in TABLE {
             for k in default_keys(row.0) {
-                if k.starts_with("Num ") {
-                    continue;
-                }
                 let p = parse(k).unwrap_or_else(|| panic!("bad key {k:?}"));
                 if let Some(d) = seen.iter().find(|s| s.0 == p.0 && s.1 == p.1) {
                     panic!("{k} bound to both {:?} and {:?}", d.2, row.0);
@@ -1099,6 +1130,45 @@ mod tests {
         assert_eq!(over(key(Key::Num9, Modifiers::NONE)), vec![]);
         assert_eq!(over(key(Key::D, Modifiers::ALT)), vec![]);
         assert_eq!(over(key(Key::Num9, Modifiers::NONE)), vec![LayoutUser(9)]);
+    }
+
+    /// R2: numpad keys bind apart from the digit row: with NumLock off (a navigation key from a digit position) and
+    /// through the Windows hook's queue (NumLock on), the Ctrl / Alt / Ctrl+Alt trims included.
+    #[test]
+    fn numpad_keys_bind_apart_from_the_digit_row() {
+        use crate::edit::EdgeTrimKind as K;
+        let ctx = Context::default();
+        let mut km = Keymap::default();
+        let press = |k: Key, phys: Key, m: Modifiers| -> Vec<Event> {
+            [true, false].map(|pressed| Event::Key { key: k, physical_key: Some(phys), pressed, repeat: false, modifiers: m }).to_vec()
+        };
+        let mut run = |events: Vec<Event>| {
+            let mut out = Vec::new();
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                out = km.poll(ctx, Scope { blocked: false, over_dock: false });
+            });
+            out
+        };
+        // NumLock off: Num 7 sends Home from the 7 position, Num 3 PageDown from the 3.
+        assert_eq!(run(press(Key::Home, Key::Num7, Modifiers::NONE)), vec![SelectEventStart]);
+        assert_eq!(run(press(Key::PageDown, Key::Num3, Modifiers::NONE)), vec![NudgeFrameRight]);
+        assert_eq!(run(press(Key::Home, Key::Home, Modifiers::NONE)), vec![SelOrViewStart], "the editing block's Home");
+        // NumLock on: the hook says which digit presses came from the numpad.
+        crate::ui::numpad::push(3, false);
+        assert_eq!(run(press(Key::Num3, Key::Num3, Modifiers::NONE)), vec![Marker(3)], "the digit row");
+        crate::ui::numpad::push(3, true);
+        assert_eq!(run(press(Key::Num3, Key::Num3, Modifiers::NONE)), vec![NudgeFrameRight]);
+        crate::ui::numpad::push(1, true);
+        assert_eq!(run(press(Key::Num1, Key::Num1, Modifiers::CTRL)), vec![EdgeTrim(K::Stretch, false, false)]);
+        crate::ui::numpad::push(6, true);
+        assert_eq!(run(press(Key::Num6, Key::Num6, Modifiers::ALT)), vec![EdgeTrim(K::Slip, true, true)]);
+        crate::ui::numpad::push(4, true);
+        assert_eq!(run(press(Key::ArrowLeft, Key::Num4, Modifiers::CTRL | Modifiers::ALT)), vec![EdgeTrim(K::Roll, true, false)]);
+        assert_eq!(run(press(Key::Num3, Key::Num3, Modifiers::NONE)), vec![Marker(3)], "nothing left queued");
+        // Help › Keyboard Shortcuts writes them as the table does; Customize Keyboard captures them so.
+        assert_eq!(fmt_key("Ctrl+Num 1"), "Ctrl+Num 1");
+        let s = Stroke { ctrl: true, alt: false, shift: false, key: Key::Num1, num: true };
+        assert_eq!((stroke_text(s), parse("Ctrl+Num 1")), ("Ctrl+Num 1".to_string(), Some((None, s))));
     }
 
     /// QWERTZ: the key labelled Z sits where US has Y. AZERTY: A sits on Q, and "," on M.
@@ -1171,11 +1241,11 @@ mod tests {
     fn captured_keys_read_back() {
         for &key in Key::ALL {
             for (ctrl, alt, shift) in [(false, false, false), (true, false, true), (false, true, false)] {
-                let s = Stroke { ctrl, alt, shift, key };
+                let s = Stroke { ctrl, alt, shift, key, num: false };
                 assert_eq!(parse_stroke(&stroke_text(s)), Some(s), "{}", stroke_text(s));
             }
         }
-        assert_eq!(stroke_text(Stroke { ctrl: true, alt: false, shift: true, key: Key::Minus }), "Ctrl+Shift+-");
+        assert_eq!(stroke_text(Stroke { ctrl: true, alt: false, shift: true, key: Key::Minus, num: false }), "Ctrl+Shift+-");
         let ctx = Context::default();
         let mut got = None;
         let _ = ctx.run(egui::RawInput { events: vec![Event::Cut], modifiers: Modifiers::COMMAND | Modifiers::SHIFT, ..Default::default() }, |ctx| {

@@ -875,7 +875,13 @@ pub fn frame_plan_alone(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                     .masks
                     .iter()
                     .filter(|m| m.mode != MaskMode::Disabled)
-                    .map(|m| MaskPlan { path: m.path.at(la), negative: m.mode == MaskMode::Negative, opacity: m.opacity, feather: m.feather })
+                    .map(|m| MaskPlan {
+                        path: m.path.at(la),
+                        negative: m.mode == MaskMode::Negative,
+                        opacity: m.opacity,
+                        feather: m.feather,
+                        feather_type: m.feather_type,
+                    })
                     .filter(|m| m.path.len() >= 3)
                     .collect();
                 let plan = |alpha| EventPlan {
@@ -1537,6 +1543,8 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
         .collect();
     let env = |envs: &[Envelope], kind| envs.iter().find(|e| e.kind == kind && !e.points.keys.is_empty()).cloned();
     let any_solo = p.timeline.any_solo(false);
+    // R8b: a soloed bus silences the other busses and the tracks that do not go through a soloed one.
+    let (solo_silenced, solo_silences_track) = crate::edit::bus_solo_silences(&p.timeline.audio);
     let (order, outs, index) = bus_order(&p.timeline.audio);
     // Side-chain: the side-chains that play, and their sources (a muted track still feeds one: it is taken before
     // the fader).
@@ -1553,7 +1561,8 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                 .filter(|s| s.level > 0.0)
                 .filter_map(|s| Some(ASend { to: *index.get(s.to.as_str())?, id: s.to.clone(), level: s.level, pre: s.pre }))
                 .collect();
-            let muted = !p.timeline.plays(t, any_solo);
+            // A track a bus solo silences plays only its pre-volume sends, as a muted one does.
+            let muted = !p.timeline.plays(t, any_solo) || solo_silences_track(&t.out);
             if muted && !sends.iter().any(|s| s.pre) && !sources.contains(t.id.as_str()) {
                 return None; // muted or un-soloed: left out
             }
@@ -1568,7 +1577,7 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                     let m = media.get(c.media_id.as_deref()?)?;
                     // In the file: a subclip starts part way in.
                     let stream = c.stream.min(m.streams(false) - 1);
-                    let pitch = c.pitch_cents;
+                    let pitch = crate::edit::played_pitch(c); // R4a: with Method None, the rate's pitch too
                     let nested = kids.get(m.id.as_str()).map(nested_mix);
                     let src = |pos, dur, in_point| ASrc {
                         path: m.path.clone(),
@@ -1624,7 +1633,7 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                                 rate: c.rate,
                                 reverse: c.reverse,
                                 stream: c.stream.min(m.streams(false) - 1),
-                                pitch: c.pitch_cents,
+                                pitch: crate::edit::played_pitch(c),
                                 nested: None,
                                 pair: pair(c),
                                 ch,
@@ -1693,7 +1702,7 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
             ABus {
                 id: b.id.clone(),
                 fx: played_fx(&b.fx, b.automation),
-                volume: if b.muted { 0.0 } else { b.volume },
+                volume: if b.muted || solo_silenced.contains(&b.id) { 0.0 } else { b.volume },
                 pan: b.pan.clamp(-1.0, 1.0),
                 vol_env: env(e, EnvKind::Volume),
                 pan_env: env(e, EnvKind::Pan),
@@ -2242,11 +2251,12 @@ mod tests {
             mode,
             opacity: 0.5,
             feather: 0.1,
+            feather_type: Default::default(),
         };
         p.timeline.video_tracks[0].clips[0].masks =
             vec![m(MaskMode::Negative), m(MaskMode::Disabled), Mask { path: Keyframes::default(), ..m(MaskMode::Positive) }];
         let e = event_at(&p, 11.0);
-        assert_eq!(e.masks, vec![MaskPlan { path, negative: true, opacity: 0.5, feather: 0.1 }]);
+        assert_eq!(e.masks, vec![MaskPlan { path, negative: true, opacity: 0.5, feather: 0.1, feather_type: Default::default() }]);
     }
 
     #[test]

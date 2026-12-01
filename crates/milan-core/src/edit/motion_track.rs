@@ -709,6 +709,7 @@ mod tests {
             mode: MaskMode::Positive,
             opacity: 1.0,
             feather: 0.0,
+            feather_type: Default::default(),
         });
         let (bz, cc) = (c.fx[0].id.clone(), c.fx[1].id.clone());
         let labels: Vec<String> = motion_targets(&p, &id).into_iter().map(|t| t.1).collect();

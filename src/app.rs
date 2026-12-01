@@ -414,6 +414,10 @@ impl MeridianApp {
         ui::keymap::install(&cc.egui_ctx);
         // Tests: the app without a window; the process-wide settings below are left as they are.
         let headless = launch.headless;
+        // R2: numpad keys told from the digit row (a keyboard hook on this, the UI thread; none in tests).
+        if !headless {
+            ui::numpad::install();
+        }
         // The demo harness never reads or writes the user's preferences.
         let mut prefs = if launch.demo || headless { Prefs::default() } else { Prefs::load() };
         // Once: the Overlays window joins the saved last layout, beside Media Generators (user slots stay).
@@ -1217,12 +1221,13 @@ impl eframe::App for MeridianApp {
                         );
                     }
                     Panel::EditDetails => {
-                        ui::edit_details_toolbar(bar, &mut self.edit_details);
-                        if let Some(ops) =
-                            ui::edit_details(body, &mut self.edit_details, &mut self.project, &mut self.history, &mut self.sel, &details_opts)
-                        {
+                        ui::edit_details_toolbar(bar, &mut self.edit_details, &mut self.prefs.edit_details);
+                        let (v, cols) = (&mut self.edit_details, &mut self.prefs.edit_details);
+                        if let Some(ops) = ui::edit_details(body, v, cols, &mut self.project, &mut self.history, &mut self.sel, &details_opts) {
                             details_edit = Some(ops);
                         }
+                        // R16a: a column moved, shown, hidden or a preset saved: kept in the preferences.
+                        console_prefs |= std::mem::take(&mut self.edit_details.prefs_changed);
                     }
                     Panel::ProjectNotes => ui::project_notes(body, &mut self.project),
                     Panel::VideoScopes => {
@@ -2659,5 +2664,50 @@ o such folder\clip.mp4"
         assert_eq!((take.path.as_path(), c.in_point, c.takes.len()), (out.as_path(), 0.0, 1));
         assert!((take.duration - 2.0).abs() < 0.05 && !c.fx[0].enabled && app.history.lens().0 == 1, "{}", take.duration);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R2 (2026-12-01 sweep): numpad keys reach edge-trimming mode through the app's keymap: Num 9 selects the end
+    /// edge, Ctrl+Alt+Num 3 rolls the edit point a frame right (nothing ripples), Ctrl+Num 1 time-stretches, Alt+Num 4
+    /// slip-trims; each one undo step; the variants are greyed outside the mode.
+    #[test]
+    fn numpad_keys_trim_in_edge_mode() {
+        use crate::edit::EdgeTrimKind as K;
+        use crate::project::{Clip, MediaItem, MediaType};
+        use eframe::App;
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        app.project.settings.frame_rate = 25.0;
+        let m = MediaItem { id: "m".into(), name: "clip".into(), duration: 20.0, media_type: MediaType::Video, ..Default::default() };
+        app.project.media_pool.push(m.clone());
+        let (mut a, mut b) = (Clip::from_media(&m, 0.0), Clip::from_media(&m, 4.0));
+        (a.duration, b.duration, a.in_point, b.in_point) = (4.0, 4.0, 1.0, 6.0);
+        let (aid, bid) = (a.id.clone(), b.id.clone());
+        app.project.timeline.video_tracks[0].clips = vec![a, b];
+        app.sel.clips = vec![aid.clone()];
+        assert!(!app.cmd_state().enabled(Command::EdgeTrim(K::Roll, false, true)), "greyed outside edge-trimming mode");
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut d = ui::input::Driver::with(ctx.clone());
+        let mut key = |app: &mut MeridianApp, k: egui::Key, phys: egui::Key, m: egui::Modifiers, numpad: Option<u8>| {
+            if let Some(n) = numpad {
+                ui::numpad::push(n, true); // the hook's word that it came from the numpad
+            }
+            let ev = |pressed| egui::Event::Key { key: k, physical_key: Some(phys), pressed, repeat: false, modifiers: m };
+            d.frame(vec![ev(true), ev(false)], |c| app.update(c, &mut frame));
+            d.frame(vec![], |c| app.update(c, &mut frame));
+        };
+        // NumLock off: Num 9 arrives as PageUp from the 9 position.
+        key(&mut app, egui::Key::PageUp, egui::Key::Num9, egui::Modifiers::NONE, None);
+        assert!(app.sel.edge.as_ref().is_some_and(|e| e.clip == aid && e.end), "{:?}", app.sel.edge);
+        key(&mut app, egui::Key::Num3, egui::Key::Num3, egui::Modifiers::CTRL | egui::Modifiers::ALT, Some(3));
+        let span = |app: &MeridianApp, id: &str| app.project.clip(id).map(|c| (c.position, c.duration, c.in_point, c.rate)).unwrap();
+        let near = |x: (f64, f64, f64, f64), y: (f64, f64, f64, f64)| [x.0 - y.0, x.1 - y.1, x.2 - y.2, x.3 - y.3].iter().all(|d| d.abs() < 1e-9);
+        assert!(near(span(&app, &aid), (0.0, 4.04, 1.0, 1.0)) && near(span(&app, &bid), (4.04, 3.96, 6.04, 1.0)), "rolled");
+        assert_eq!(app.history.lens().0, 1);
+        key(&mut app, egui::Key::Num1, egui::Key::Num1, egui::Modifiers::CTRL, Some(1));
+        let (_, len, _, rate) = span(&app, &aid);
+        assert!((len - 4.0).abs() < 1e-9 && (rate - 4.04 / 4.0).abs() < 1e-9, "stretched: {len} {rate}");
+        key(&mut app, egui::Key::Num4, egui::Key::Num4, egui::Modifiers::ALT, Some(4));
+        assert_eq!(app.history.lens().0, 3);
+        assert!(app.project.clip(&aid).unwrap().duration < 4.0, "slip-trimmed");
     }
 }

@@ -2,12 +2,16 @@
 //! views: Audio CD Track List, Commands, Events, Markers, Regions, Selected Events). A heading click sorts by that
 //! column (again: the other way), a double-click edits a cell, a click toggles a check cell. Edits go through the same
 //! edit functions as the timeline (`apply`), so locks, grouping, Auto Ripple and auto crossfades behave the same, and
-//! each is one undo step.
+//! each is one undo step. 2026-12-01 sweep: a heading dragged sideways moves its column, the headings' right-click menu
+//! shows and hides columns, and the toolbar's Preset box saves and recalls a view's columns (`ColumnPrefs`, kept in
+//! the preferences: a view, not an edit, so no undo step).
 use eframe::egui::*;
 use crate::edit::{self, RippleOp};
 use crate::history::History;
 use crate::project::{Clip, Project, exact_fps, format_timecode};
 use super::{EditOpts, Selection, theme, widgets};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Show {
@@ -31,9 +35,9 @@ impl Show {
         match self {
             Show::AudioCd => &[CdTrack, Start, End, Length, Name, Isrc, Prot, Emph],
             Show::Commands => &[Position, Command, Parameter, Comment],
-            // VEGAS's Snap Offset column is left out: Milan Pro keeps no snap offsets.
+            // R16a: Snap Offset after File Path (assumption: VEGAS's column order there was not checked).
             Show::Events | Show::SelectedEvents => {
-                &[Track, Start, End, Length, Takes, TakeName, TakeStart, FilePath, TcIn, TcOut, Tape, Select, Mute, Loop, Lock, Normalize]
+                &[Track, Start, End, Length, Takes, TakeName, TakeStart, FilePath, SnapOffset, TcIn, TcOut, Tape, Select, Mute, Loop, Lock, Normalize]
             }
             Show::Markers => &[Position, Name],
             Show::Regions => &[Start, End, Length, Name],
@@ -52,6 +56,8 @@ pub enum Col {
     TakeName,
     TakeStart,
     FilePath,
+    /// R16a: the event's snap offset (`Clip::snap_offset`), a length into it.
+    SnapOffset,
     /// The source timecode where the event's active take starts and ends playing (`source_tc`); the reel or tape.
     TcIn,
     TcOut,
@@ -84,6 +90,7 @@ impl Col {
             TakeName => "Active Take Name",
             TakeStart => "Take Start",
             FilePath => "File Path",
+            SnapOffset => "Snap Offset",
             TcIn => "Timecode In",
             TcOut => "Timecode Out",
             Tape => "Tape Name",
@@ -165,7 +172,113 @@ pub enum Input {
     Toggle,
 }
 
-/// The window's state (not saved).
+/// The columns of the views as the user arranged them, and the saved column presets (Preferences: `Prefs::edit_details`).
+/// Columns are named as `Col` writes them ("TakeName"); names a later version drops are ignored, columns it adds show.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColumnPrefs {
+    /// By view name: its columns in the order shown, and those hidden.
+    pub views: BTreeMap<String, ViewColumns>,
+    /// The toolbar's Preset box: named column arrangements of a view.
+    pub presets: Vec<ColumnPreset>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewColumns {
+    pub order: Vec<String>,
+    pub hidden: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColumnPreset {
+    pub name: String,
+    pub view: String,
+    pub columns: ViewColumns,
+}
+
+fn col_name(c: Col) -> String {
+    format!("{c:?}")
+}
+
+/// The columns `show` displays with `prefs`, in order, as indexes into `show.cols()`: the saved order (columns it does
+/// not name after it, in VEGAS's order), less the hidden ones. Never empty.
+pub fn shown_cols(show: Show, prefs: &ColumnPrefs) -> Vec<usize> {
+    let all = show.cols();
+    let idx = |n: &String| all.iter().position(|c| col_name(*c) == *n);
+    let Some(v) = prefs.views.get(show.name()) else { return (0..all.len()).collect() };
+    let mut out: Vec<usize> = v.order.iter().filter_map(idx).collect();
+    out.dedup();
+    let rest: Vec<usize> = (0..all.len()).filter(|k| !out.contains(k)).collect();
+    out.extend(rest);
+    let hidden: Vec<usize> = v.hidden.iter().filter_map(idx).collect();
+    let shown: Vec<usize> = out.iter().copied().filter(|k| !hidden.contains(k)).collect();
+    if shown.is_empty() { out } else { shown }
+}
+
+/// Keep `cols` (indexes into `show.cols()`, in order; the rest hidden) as `show`'s columns.
+fn set_cols(show: Show, prefs: &mut ColumnPrefs, cols: &[usize]) {
+    let all = show.cols();
+    let mut order: Vec<String> = cols.iter().map(|k| col_name(all[*k])).collect();
+    let hidden: Vec<String> = (0..all.len()).filter(|k| !cols.contains(k)).map(|k| col_name(all[k])).collect();
+    order.extend(hidden.iter().cloned());
+    prefs.views.insert(show.name().to_string(), ViewColumns { order, hidden });
+}
+
+/// Move shown column `from` to before shown column `to` (`cols.len()`: last). False when nothing moves.
+pub fn move_col(show: Show, prefs: &mut ColumnPrefs, from: usize, to: usize) -> bool {
+    let mut cols = shown_cols(show, prefs);
+    if from >= cols.len() || to == from || to == from + 1 {
+        return false;
+    }
+    let c = cols.remove(from);
+    cols.insert(if to > from { to - 1 } else { to }.min(cols.len()), c);
+    set_cols(show, prefs, &cols);
+    true
+}
+
+/// Show or hide column `k` of `show.cols()` (the last shown one stays).
+pub fn toggle_col(show: Show, prefs: &mut ColumnPrefs, k: usize) -> bool {
+    let mut cols = shown_cols(show, prefs);
+    match cols.iter().position(|c| *c == k) {
+        Some(_) if cols.len() == 1 => return false,
+        Some(i) => {
+            cols.remove(i);
+        }
+        None => {
+            // Back where VEGAS's order has it among the shown columns.
+            let at = cols.iter().position(|c| *c > k).unwrap_or(cols.len());
+            cols.insert(at, k);
+        }
+    }
+    set_cols(show, prefs, &cols);
+    true
+}
+
+/// Save `show`'s columns as preset `name` (replacing one of that name for that view).
+pub fn save_preset(show: Show, prefs: &mut ColumnPrefs, name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    let cols = shown_cols(show, prefs);
+    set_cols(show, prefs, &cols);
+    let columns = prefs.views[show.name()].clone();
+    prefs.presets.retain(|p| !(p.view == show.name() && p.name == name));
+    prefs.presets.push(ColumnPreset { name: name.to_string(), view: show.name().to_string(), columns });
+    true
+}
+
+/// Recall preset `name` of `show`. False when there is none.
+pub fn load_preset(show: Show, prefs: &mut ColumnPrefs, name: &str) -> bool {
+    let Some(p) = prefs.presets.iter().find(|p| p.view == show.name() && p.name == name) else { return false };
+    let columns = p.columns.clone();
+    prefs.views.insert(show.name().to_string(), columns);
+    true
+}
+
+/// The window's state (the column arrangement lives in the preferences).
 pub struct EditDetails {
     show: Show,
     /// The column sorted by, descending when true.
@@ -174,11 +287,17 @@ pub struct EditDetails {
     editing: Option<(Item, Col, String, bool)>,
     /// The row clicked last (highlighted).
     row: Option<Item>,
+    /// The heading being dragged (shown column index) and where it was pressed.
+    col_drag: Option<(usize, f32)>,
+    /// The Preset box's name field.
+    preset: String,
+    /// The column preferences changed: the app saves them.
+    pub prefs_changed: bool,
 }
 
 impl Default for EditDetails {
     fn default() -> Self {
-        Self { show: Show::Events, sort: None, editing: None, row: None }
+        Self { show: Show::Events, sort: None, editing: None, row: None, col_drag: None, preset: String::new(), prefs_changed: false }
     }
 }
 
@@ -191,8 +310,9 @@ impl EditDetails {
     }
 }
 
-/// The toolbar: Show ▾.
-pub fn edit_details_toolbar(ui: &mut Ui, v: &mut EditDetails) {
+/// The toolbar: Show ▾, and the Preset box (a saved column arrangement of this view: pick one to recall it, type a
+/// name and Save, or Delete the one named).
+pub fn edit_details_toolbar(ui: &mut Ui, v: &mut EditDetails, prefs: &mut ColumnPrefs) {
     ui.add_space(6.0);
     ui.label("Show:");
     let before = v.show;
@@ -202,23 +322,62 @@ pub fn edit_details_toolbar(ui: &mut Ui, v: &mut EditDetails) {
         }
     });
     if v.show != before {
-        (v.sort, v.editing, v.row) = (None, None, None);
+        (v.sort, v.editing, v.row, v.col_drag) = (None, None, None, None);
+        v.preset.clear();
+    }
+    ui.add_space(12.0);
+    ui.label("Preset:");
+    let names: Vec<String> = prefs.presets.iter().filter(|p| p.view == v.show.name()).map(|p| p.name.clone()).collect();
+    let mut pick = None;
+    widgets::combo(ui, "ed_preset", 90.0, "Presets", |ui| {
+        if names.is_empty() {
+            ui.label("No presets saved for this view");
+        }
+        for n in &names {
+            if ui.selectable_label(v.preset == *n, n.as_str()).clicked() {
+                pick = Some(n.clone());
+            }
+        }
+    });
+    widgets::edit(ui, TextEdit::singleline(&mut v.preset).desired_width(120.0).hint_text("Preset name"));
+    if let Some(n) = pick {
+        v.prefs_changed |= load_preset(v.show, prefs, &n);
+        v.preset = n;
+    }
+    if widgets::push_button_enabled(ui, !v.preset.trim().is_empty(), "Save").on_hover_text("Save this view's columns as the preset named").clicked() {
+        v.prefs_changed |= save_preset(v.show, prefs, &v.preset);
+    }
+    let named = names.iter().any(|n| *n == v.preset.trim());
+    if widgets::push_button_enabled(ui, named, "Delete").on_hover_text("Delete the preset named").clicked() {
+        let (view, name) = (v.show.name(), v.preset.trim().to_string());
+        prefs.presets.retain(|p| !(p.view == view && p.name == name));
+        v.preset.clear();
+        v.prefs_changed = true;
     }
 }
 
 /// The table. Some(ripple) after an edit (one undo step): what Post-Edit Ripple may still apply (empty when Auto
 /// Ripple already did, or for an edit that does not ripple).
+#[allow(clippy::too_many_arguments)]
 pub fn edit_details(
     ui: &mut Ui,
     v: &mut EditDetails,
+    prefs: &mut ColumnPrefs,
     project: &mut Project,
     history: &mut History,
     sel: &mut Selection,
     opts: &EditOpts,
 ) -> Option<Vec<RippleOp>> {
     let t = theme::get();
-    let cols = v.show.cols();
+    let all = v.show.cols();
+    let shown = shown_cols(v.show, prefs);
+    let cols: Vec<Col> = shown.iter().map(|k| all[*k]).collect();
     let mut rows = rows(project, &sel.clips, v.show);
+    // The cells in the order shown.
+    for r in &mut rows {
+        let mut cells: Vec<_> = std::mem::take(&mut r.cells).into_iter().map(Some).collect();
+        r.cells = shown.iter().filter_map(|k| cells.get_mut(*k).and_then(Option::take)).collect();
+    }
     if let Some(k) = v.sort.and_then(|(c, _)| cols.iter().position(|x| *x == c)) {
         let desc = v.sort.is_some_and(|s| s.1);
         rows.sort_by(|a, b| if desc { b.cells[k].1.cmp(&a.cells[k].1) } else { a.cells[k].1.cmp(&b.cells[k].1) });
@@ -233,10 +392,67 @@ pub fn edit_details(
                 _ => c.title().to_string(),
             })
             .collect();
-        let head: Vec<(&str, f32)> = titles.iter().zip(cols).map(|(s, c)| (s.as_str(), c.width())).collect();
-        if let Some(k) = widgets::header_row(ui, &head) {
-            v.sort = Some((cols[k], v.sort == Some((cols[k], false))));
+        let head: Vec<(&str, f32)> = titles.iter().zip(&cols).map(|(s, c)| (s.as_str(), c.width())).collect();
+        let origin = ui.cursor().min;
+        widgets::header_row(ui, &head);
+        // The headings: a click sorts, a sideways drag moves the column, a right-click shows or hides columns.
+        let width: f32 = head.iter().map(|h| h.1).sum();
+        let bar = Rect::from_min_size(origin, vec2(width, 20.0));
+        let resp = ui.interact(bar, ui.id().with("ed_headings"), Sense::click_and_drag());
+        let col_at = |x: f32| {
+            let mut end = bar.min.x;
+            head.iter().position(|h| {
+                end += h.1;
+                x < end
+            })
+        };
+        // The gap nearest `x`: before column k (k = the count: after the last).
+        let gap_at = |x: f32| {
+            let mut end = bar.min.x;
+            let mut best = (0, f32::INFINITY);
+            for k in 0..=head.len() {
+                if (x - end).abs() < best.1 {
+                    best = (k, (x - end).abs());
+                }
+                end += head.get(k).map_or(0.0, |h| h.1);
+            }
+            best.0
+        };
+        if resp.clicked() {
+            if let Some(k) = resp.interact_pointer_pos().and_then(|p| col_at(p.x)) {
+                v.sort = Some((cols[k], v.sort == Some((cols[k], false))));
+            }
         }
+        if resp.drag_started() {
+            v.col_drag = ui.input(|i| i.pointer.press_origin()).and_then(|p| Some((col_at(p.x)?, p.x)));
+        }
+        if let (Some((from, x0)), Some(p)) = (v.col_drag, ui.input(|i| i.pointer.latest_pos())) {
+            let moved = (p.x - x0).abs() > 4.0;
+            let gap = gap_at(p.x);
+            if moved && gap != from && gap != from + 1 {
+                let x = bar.min.x + head[..gap].iter().map(|h| h.1).sum::<f32>();
+                ui.painter().rect_filled(Rect::from_min_max(pos2(x - 1.0, bar.min.y), pos2(x + 1.0, bar.max.y)), 0.0, t.accent);
+            }
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                if moved {
+                    v.prefs_changed |= move_col(v.show, prefs, from, gap);
+                }
+                v.col_drag = None;
+            }
+        }
+        resp.context_menu(|ui| {
+            for (k, c) in all.iter().enumerate() {
+                let on = shown.contains(&k);
+                if super::menus::entry(ui, c.title(), "", !on || shown.len() > 1, super::menus::Mark::Check(on)) {
+                    v.prefs_changed |= toggle_col(v.show, prefs, k);
+                }
+            }
+            super::menus::sep(ui);
+            if super::menus::entry(ui, "&Reset Columns", "", prefs.views.contains_key(v.show.name()), super::menus::Mark::None) {
+                prefs.views.remove(v.show.name());
+                v.prefs_changed = true;
+            }
+        });
         for row in &rows {
             let selected = v.row.as_ref() == Some(&row.key);
             let r = widgets::list_row(ui, ROW_H, selected);
@@ -387,6 +603,7 @@ fn rows(p: &Project, sel: &[String], show: Show) -> Vec<Row> {
                     text(&c.name, Edit::Text),
                     len(c.in_point),
                     text(&file, Edit::No),
+                    len(c.snap_offset),
                     tc(tc_in),
                     tc(tc_out),
                     text(&tape, Edit::No),
@@ -531,6 +748,8 @@ pub fn apply(p: &mut Project, key: &Item, col: Col, input: Input, opts: &EditOpt
                     match col {
                         Col::TakeName => d.name = text?.to_string(),
                         Col::TakeStart => d.in_point = s.parse_ruler_len(text?)?,
+                        // R16a: within the event (0 = none).
+                        Col::SnapOffset => d.snap_offset = s.parse_ruler_len(text?)?.clamp(0.0, d.duration),
                         Col::Mute => d.muted = !d.muted,
                         Col::Loop => d.looping = !d.looping,
                         Col::Lock => d.locked = !d.locked,
@@ -745,6 +964,78 @@ mod tests {
         assert_eq!((s.ruler_len(3.25).as_str(), s.parse_ruler_len("2")), ("1.2.384", Some(4.0)));
     }
 
+    /// R16a (2026-12-01 sweep): Snap Offset is an editable length into the event, kept within it, one undo step through
+    /// `apply_props`; read back in the column.
+    #[test]
+    fn snap_offset_column_edits_the_event() {
+        let (mut p, a, _) = project();
+        let k = Show::Events.cols().iter().position(|c| *c == Col::SnapOffset).unwrap();
+        assert_eq!(k, Show::Events.cols().iter().position(|c| *c == Col::FilePath).unwrap() + 1, "after File Path");
+        let input = Input::Text(p.settings.ruler_len(0.5));
+        assert!(apply(&mut p, &Item::Event(a.clone()), Col::SnapOffset, input, &EditOpts::default()).is_some());
+        assert_eq!(p.clip(&a).unwrap().snap_offset, 0.5);
+        assert_eq!(rows(&p, &[], Show::Events)[0].cells[k].0, p.settings.ruler_len(0.5));
+        let input = Input::Text(p.settings.ruler_len(9.0));
+        assert!(apply(&mut p, &Item::Event(a.clone()), Col::SnapOffset, input, &EditOpts::default()).is_some());
+        assert_eq!(p.clip(&a).unwrap().snap_offset, 2.0, "kept within the event");
+        p.timeline.video_tracks[0].clips[0].locked = true;
+        assert!(apply(&mut p, &Item::Event(a), Col::SnapOffset, Input::Text("0".into()), &EditOpts::default()).is_none(), "locked");
+    }
+
+    /// R16a (2026-12-01 sweep): columns move, hide and come back; a preset recalls a view's arrangement; a column a
+    /// saved arrangement does not name still shows.
+    #[test]
+    fn columns_move_hide_and_presets_recall_them() {
+        let mut prefs = ColumnPrefs::default();
+        let n = Show::Events.cols().len();
+        assert_eq!(shown_cols(Show::Events, &prefs), (0..n).collect::<Vec<_>>());
+        assert!(move_col(Show::Events, &mut prefs, 0, 4), "Track after Length");
+        assert_eq!(shown_cols(Show::Events, &prefs)[..5], [1, 2, 3, 0, 4]);
+        assert!(!move_col(Show::Events, &mut prefs, 3, 4), "onto its own place");
+        assert!(save_preset(Show::Events, &mut prefs, " Mine "));
+        assert!(toggle_col(Show::Events, &mut prefs, 7), "File Path hidden");
+        assert!(!shown_cols(Show::Events, &prefs).contains(&7));
+        assert!(toggle_col(Show::Events, &mut prefs, 7), "and back, after Take Start");
+        let s = shown_cols(Show::Events, &prefs);
+        assert_eq!(s.iter().position(|k| *k == 7), s.iter().position(|k| *k == 6).map(|i| i + 1));
+        assert!(move_col(Show::Events, &mut prefs, 0, n));
+        assert!(load_preset(Show::Events, &mut prefs, "Mine"));
+        assert_eq!(shown_cols(Show::Events, &prefs)[..5], [1, 2, 3, 0, 4]);
+        assert!(!load_preset(Show::Markers, &mut prefs, "Mine"), "presets are per view");
+        // A saved arrangement from before a column existed: the new column still shows, at the end.
+        prefs.views.get_mut(Show::Events.name()).unwrap().order.retain(|c| c != "SnapOffset");
+        assert_eq!(shown_cols(Show::Events, &prefs).last(), Some(&8));
+        // The last shown column cannot be hidden.
+        for k in 1..Show::Markers.cols().len() {
+            assert!(toggle_col(Show::Markers, &mut prefs, k));
+        }
+        assert!(!toggle_col(Show::Markers, &mut prefs, 0));
+        let back: ColumnPrefs = serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(back, prefs);
+    }
+
+    /// R16a (2026-12-01 sweep): a heading dragged sideways moves its column (no undo step: a view); a click still sorts.
+    #[test]
+    fn a_heading_drags_sideways() {
+        let (mut p, _, _) = project();
+        let (mut v, mut prefs, mut h, mut sel) = (EditDetails::default(), ColumnPrefs::default(), History::default(), Selection::default());
+        {
+            let mut d = crate::ui::input::Driver::new();
+            let mut draw = |ctx: &Context| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    edit_details(ui, &mut v, &mut prefs, &mut p, &mut h, &mut sel, &EditOpts::default());
+                });
+            };
+            d.frame(vec![], &mut draw);
+            // Track (0..50) dragged to the gap after Length (350).
+            d.drag(pos2(25.0, 10.0), pos2(352.0, 10.0), 6, &mut draw);
+            d.click(pos2(60.0, 10.0), &mut draw); // now Start's heading
+        }
+        assert_eq!(shown_cols(Show::Events, &prefs)[..4], [1, 2, 3, 0]);
+        assert!(v.prefs_changed && h.lens() == (0, 0));
+        assert_eq!(v.sort, Some((Col::Start, false)));
+    }
+
     /// Acceptance: sort by length.
     #[test]
     fn sort_by_length() {
@@ -783,8 +1074,8 @@ mod tests {
         assert!(format_timecode(36_004.0, 25.0).starts_with("10:00:04"));
         p.timeline.video_tracks[0].clips[0].reverse = true;
         assert_eq!(cell(&p, Col::TcIn), format_timecode(36_006.0, 25.0));
-        assert_eq!(cell(&p, Col::TcIn), rows(&p, &[], Show::Events)[0].cells[8].0, "after File Path");
+        assert_eq!(cell(&p, Col::TcIn), rows(&p, &[], Show::Events)[0].cells[9].0, "after File Path and Snap Offset");
         assert!(apply(&mut p, &Item::Event(a), Col::TcIn, Input::Text("1".into()), &EditOpts::default()).is_none(), "read-only");
-        assert_eq!(rows(&p, &[], Show::Events)[1].cells[8].0, "", "no media");
+        assert_eq!(rows(&p, &[], Show::Events)[1].cells[9].0, "", "no media");
     }
 }

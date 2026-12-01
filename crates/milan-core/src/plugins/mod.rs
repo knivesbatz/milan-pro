@@ -782,6 +782,25 @@ pub static PLUGINS: &[PluginInfo] = &[
         params: &[f("angle", "Angle", 0.0, 360.0, 45.0), f("amount", "Amount", -0.5, 0.5, 0.05)],
         presets: &[DEFAULT],
     },
+    // R7 (2026-12-01 sweep): VEGAS's Mask Generator compositor, Milan Pro's own (VEGAS's runs only in VEGAS). Its
+    // parameters are an assumption after VEGAS's: a channel of the map, the range of it that ramps from hidden to shown,
+    // and Invert.
+    PluginInfo {
+        id: "milan.comp.mask_generator",
+        gpu: None,
+        name: "Mask Generator",
+        kind: PluginKind::Compositor,
+        group: "Compositors",
+        category: "Creative",
+        desc: "Makes a mask of the map: the pixels below show where its channel is high",
+        params: &[
+            choice("channel", "Channel", &["Luminance", "Alpha", "Red", "Green", "Blue"], 0),
+            f("low", "Low in", 0.0, 1.0, 0.0),
+            f("high", "High in", 0.0, 1.0, 1.0),
+            flag("invert", "Invert", false),
+        ],
+        presets: &[DEFAULT, preset("Alpha", &[("channel", 1.0)]), preset("Hard luminance key", &[("low", 0.45), ("high", 0.55)])],
+    },
     // ---- Audio FX (DSP in afx.rs) ----
     // shortcut: R8c's presets are named in VEGAS's style; VEGAS's own lists (stored inside its DirectX plug-ins) were not
     // read out. Replace them if they are measured.

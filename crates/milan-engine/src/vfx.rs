@@ -341,6 +341,7 @@ fn bezier_mask(img: &mut Rgba8Image, e: &FxEval, k: usize) {
         negative: e.i("mode") == 1,
         opacity: e.f("opacity"),
         feather: e.f("feather"),
+        feather_type: Default::default(),
     };
     raster::apply(img, &[m], k);
 }
@@ -383,6 +384,24 @@ pub fn compositor(acc: &mut Rgba8Image, map: &Rgba8Image, e: &FxEval, opacity: f
                 }
             });
         }
+        // R7: Mask Generator: the map's channel, ramped from Low in (hidden) to High in (shown), masks the pixels below.
+        "milan.comp.mask_generator" => {
+            let (lo, hi, inv, ch) = (e.f("low"), e.f("high"), e.on("invert"), e.i("channel"));
+            par_rows(&mut acc.pixels, w, k, |y, row| {
+                for (x, p) in row.iter_mut().enumerate() {
+                    let m = map.pixels[y * w + x];
+                    let mut v = mask_generator_value(m, ch, lo, hi);
+                    if inv {
+                        v = 1.0 - v;
+                    }
+                    let a = ((1.0 - o * (1.0 - v)) * 255.0).round() as u32;
+                    if a < 255 {
+                        let q = p.to_array().map(|c| mul255(c as u32, a) as u8);
+                        *p = Rgba8::from_rgba_premultiplied(q[0], q[1], q[2], q[3]);
+                    }
+                }
+            });
+        }
         // Bump Map: the map's brightness is a relief lit from a direction.
         _ => {
             let (s, c) = e.f("angle").to_radians().sin_cos();
@@ -403,6 +422,25 @@ pub fn compositor(acc: &mut Rgba8Image, map: &Rgba8Image, e: &FxEval, opacity: f
                 }
             });
         }
+    }
+}
+
+/// R7: the Mask Generator's mask (0 hidden .. 1 shown) at map pixel `m`: channel `ch` (0 luminance, 1 alpha, 2-4 red,
+/// green, blue; colour channels count only as far as the map is opaque) ramped from `lo` to `hi` (a hard step at `lo`
+/// when they meet).
+pub fn mask_generator_value(m: Rgba8, ch: usize, lo: f32, hi: f32) -> f32 {
+    let (c, a) = (unpremul(m), m.a() as f32 / 255.0);
+    let v = match ch {
+        1 => a,
+        2..=4 => c[ch - 2] * a,
+        _ => (LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2]) * a,
+    };
+    if hi - lo > 1e-6 {
+        ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
+    } else if v >= lo {
+        1.0
+    } else {
+        0.0
     }
 }
 
@@ -1026,6 +1064,26 @@ mod tests {
         let mut d = ramp.clone();
         compositor(&mut d, &Rgba8Image::new([20, 4], Rgba8::WHITE), &e("milan.comp.height_map", &[("angle", 0.0), ("amount", 0.5)]), 1.0, 1);
         assert_eq!(d.pixels[0].r(), ramp.pixels[2].r(), "white moves 0.5 x 4 px = 2 px along 0°");
+        // R7 (2026-12-01 sweep): Mask Generator: the map's luminance masks what is below; Invert flips it; a channel
+        // and a Low / High in ramp choose what shows; opacity fades the mask out.
+        let white = Rgba8Image::new([20, 4], Rgba8::WHITE);
+        let mut m = white.clone();
+        compositor(&mut m, &ramp, &e("milan.comp.mask_generator", &[]), 1.0, 1);
+        assert_eq!((m.pixels[0].a(), m.pixels[10].a(), m.pixels[19].a()), (0, 100, 190), "luminance");
+        let mut inv = white.clone();
+        compositor(&mut inv, &ramp, &e("milan.comp.mask_generator", &[("invert", 1.0)]), 1.0, 1);
+        assert_eq!((inv.pixels[0].a(), inv.pixels[19].a()), (255, 65));
+        let mut hard = white.clone();
+        compositor(&mut hard, &ramp, &e("milan.comp.mask_generator", &[("low", 0.5), ("high", 0.5)]), 1.0, 1);
+        assert_eq!((hard.pixels[12].a(), hard.pixels[13].a()), (0, 255), "a hard step where Low and High in meet");
+        let red = Rgba8Image::new([20, 4], Rgba8::from_rgb(255, 0, 0));
+        let mut g = white.clone();
+        compositor(&mut g, &red, &e("milan.comp.mask_generator", &[("channel", 3.0)]), 1.0, 1);
+        assert_eq!(g.pixels[5].a(), 0, "no green in red");
+        let mut half = white.clone();
+        compositor(&mut half, &Rgba8Image::new([20, 4], Rgba8::TRANSPARENT), &e("milan.comp.mask_generator", &[("channel", 1.0)]), 0.5, 1);
+        assert_eq!(half.pixels[0].a(), 128, "half opacity: half the mask");
+        assert_eq!(mask_generator_value(Rgba8::from_rgba_premultiplied(0, 0, 0, 0), 2, 0.0, 1.0), 0.0);
     }
 
     #[test]

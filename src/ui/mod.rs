@@ -22,6 +22,7 @@ mod media_panel;
 pub mod menus;
 mod mixer;
 pub mod monitors;
+pub mod numpad;
 // R59: Motion Tracking.
 mod motion_tracking;
 pub mod ofx_overlay;
@@ -52,7 +53,7 @@ use std::path::PathBuf;
 use crate::project::Clip;
 
 pub use choosers::{Chooser, draw_chooser, draw_chooser_toolbar};
-pub use edit_details::{EditDetails, edit_details, edit_details_toolbar};
+pub use edit_details::{ColumnPrefs, ColumnPreset, EditDetails, ViewColumns, edit_details, edit_details_toolbar};
 pub use project_notes::project_notes;
 pub use color_grading::{ColorGrading, color_grading_toolbar, draw_color_grading};
 pub use dashboard::{DashInfo, PlayFigures, dashboard};

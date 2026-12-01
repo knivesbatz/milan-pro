@@ -1453,6 +1453,7 @@ pub(crate) mod tests {
             negative: false,
             opacity: 1.0,
             feather: 0.0,
+            feather_type: Default::default(),
         }];
         let fp = FramePlan {
             alpha: false,

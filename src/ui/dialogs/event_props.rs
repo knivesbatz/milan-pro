@@ -156,6 +156,19 @@ fn event_page(ui: &mut Ui, d: &mut Clip, is_video: bool, track_locked: bool, fps
                 d.pitch_cents = (st * 100.0).round();
             }
         });
+        // R4a: VEGAS's Time stretch/pitch shift Method, with what Milan Pro's engine has (no élastique or Classic).
+        super::row(ui, "Method:", W, on, |ui| {
+            use crate::project::StretchMethod as M;
+            let name = |m: M| match m {
+                M::Stretch => "Time stretch (keeps the pitch)",
+                M::Resample => "None (resample: pitch follows rate)",
+            };
+            widgets::combo(ui, "ev_stretch", 250.0, name(d.stretch), |ui| {
+                for m in [M::Stretch, M::Resample] {
+                    ui.selectable_value(&mut d.stretch, m, name(m));
+                }
+            });
+        });
     }
 }
 

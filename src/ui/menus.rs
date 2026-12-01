@@ -336,7 +336,7 @@ impl CmdState {
             CursorToPlayhead | JogLeft | JogRight | SelectToNextMarker | SelectLoopRegion | RestoreSelection | SelectAfterCursor
             | ZoomFramePerThumb | WaveZoomIn | WaveZoomOut | PreviewAtCursor | MuteAllAudio | MuteAllVideo => true,
             SelectEventStart | SelectEventEnd | ExpandedEdit | SelectEventsToEnd => self.clip,
-            ExitEditMode => self.edge_mode,
+            ExitEditMode | EdgeTrim(..) => self.edge_mode,
             SelPrevEvent | SelNextEvent | NudgeFrameLeft | NudgeFrameRight | NudgePixelLeft | NudgePixelRight | NudgeTrackUp | NudgeTrackDown => {
                 self.n_sel > 0
             }

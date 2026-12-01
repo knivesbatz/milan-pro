@@ -1166,6 +1166,7 @@ mod tests {
             negative: false,
             opacity: 1.0,
             feather: 0.05,
+            feather_type: Default::default(),
         }];
         let fp = frame(vec![bg(&mut r), layer(vec![Item::Event(masked)], Composite::SourceAlpha, 0.9, pip)]);
         let before = g.readbacks();

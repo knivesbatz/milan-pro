@@ -332,12 +332,22 @@ fn show_row(ui: &mut Ui, g: &Geo, project: &mut Project, history: &mut History, 
 #[allow(clippy::too_many_arguments)]
 fn bus_controls(ui: &mut Ui, p: &Painter, id: Id, project: &mut Project, history: &mut History, bid: &str, head: Rect, fx: Rect) {
     let t = theme::get();
-    let Some((muted, volume, pan_v)) = bus(project, bid).map(|b| (b.muted, b.volume, b.pan)) else { return };
-    let mute = Rect::from_min_size(pos2(fx.min.x - 24.0, fx.min.y + 1.0), vec2(18.0, 16.0));
+    let Some((muted, solo, volume, pan_v)) = bus(project, bid).map(|b| (b.muted, b.solo, b.volume, b.pan)) else { return };
+    let solo_r = Rect::from_min_size(pos2(fx.min.x - 24.0, fx.min.y + 1.0), vec2(18.0, 16.0));
+    let mute = solo_r.translate(vec2(-22.0, 0.0));
     if mute.min.x > head.min.x + 70.0 && mixer::toggle(ui, p, mute, id.with("mute"), Some(Icon::Mute), "", muted, "Mute") {
         history.push(project.clone());
         if let Some(b) = bus_mut(project, bid) {
             b.muted = !b.muted;
+        }
+        project.mark_modified();
+    }
+    // R8b (2026-12-01 sweep): the bus's Solo, right of its Mute as on a track header.
+    let tip = "Solo (the master hears only soloed busses)";
+    if mute.min.x > head.min.x + 70.0 && mixer::toggle(ui, p, solo_r, id.with("solo"), Some(Icon::Solo), "", solo, tip) {
+        history.push(project.clone());
+        if let Some(b) = bus_mut(project, bid) {
+            b.solo = !b.solo;
         }
         project.mark_modified();
     }

@@ -9,6 +9,9 @@ pub use long_tail::*;
 // R57: the media long tail (Media FX, Rotate 90°, Add at Project Frame Rate, Broadcast Wave placement...).
 mod media_ops;
 pub use media_ops::*;
+// The second not-built sweep (numpad trims, group header drags, sync link marks, Snap Offset, bus Solo).
+mod sweep;
+pub use sweep::*;
 // R59: the Audio CD layout.
 mod audio_cd;
 pub use audio_cd::*;
@@ -588,9 +591,14 @@ impl Snaps {
 
     /// Snap a span [start, start+len] by whichever edge is closest to a target.
     pub fn span(&self, start: f64, len: f64, threshold: f64) -> f64 {
-        let a = self.nearest(start, threshold).map(|s| s - start);
-        let b = self.nearest(start + len, threshold).map(|s| s - start - len);
-        start + [a, b].into_iter().flatten().min_by(|x, y| x.abs().total_cmp(&y.abs())).unwrap_or(0.0)
+        self.span_with(start, len, None, threshold)
+    }
+
+    /// `span`, with R16a's snap offset: the point `offset` into the span snaps as its edges do.
+    pub fn span_with(&self, start: f64, len: f64, offset: Option<f64>, threshold: f64) -> f64 {
+        let pts = [Some(0.0), Some(len), offset];
+        let d = pts.into_iter().flatten().filter_map(|o| self.nearest(start + o, threshold).map(|s| s - start - o));
+        start + d.min_by(|x, y| x.abs().total_cmp(&y.abs())).unwrap_or(0.0)
     }
 
     /// `v` lies on a point or a grid line.
@@ -3723,6 +3731,10 @@ pub fn shift_clip_keys(clip: &mut Clip, dt: f64) {
         shift_keys(&mut m.keys, dt);
         m.at += dt;
     }
+    // R16a: the snap offset stays on its frame (one now before the event's start is none).
+    if clip.snap_offset != 0.0 {
+        clip.snap_offset = (clip.snap_offset + dt).max(0.0);
+    }
 }
 
 // shortcut: the boundary key keeps the cut segment's curve, so only linear segments stay exact; split curves if needed.
@@ -6429,6 +6441,7 @@ mod tests {
             mode: crate::project::MaskMode::Positive,
             opacity: 1.0,
             feather: 0.0,
+            feather_type: Default::default(),
         }];
         shift_clip_keys(&mut c, -2.0);
         assert_eq!(c.masks[0].path.times(), vec![0.0, 1.0]);
