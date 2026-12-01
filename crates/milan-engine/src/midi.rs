@@ -199,8 +199,10 @@ impl Scheduler {
             out.push((t, vec![0xF2, (spp & 0x7F) as u8, (spp >> 7) as u8]));
             out.push((t, vec![if spp == 0 { 0xFA } else { 0xFB }]));
         }
-        // Quarter frames go on from where playback is; clocks catch up from the song position (a sixteenth at most).
+        // Quarter frames go on from where playback is; clocks catch up from the song position (a sixteenth at most:
+        // past the SPP's 14 bits, where it is clamped, they start where playback is).
         let spp = song_position_seconds(song_position(t, self.bpm), self.bpm).min(t);
+        let spp = if t - spp > 15.0 / self.bpm + 1e-6 { t } else { spp };
         self.due((t, spp), t, out);
         self.last = Some(t);
     }
@@ -628,6 +630,22 @@ mod tests {
         let mut s = Scheduler::new(Some(MtcRate::Fps25), false, 120.0);
         s.step(Snapshot { playing: true, time: 0.0 });
         assert!(s.step(Snapshot { playing: false, time: 0.1 }).is_empty());
+    }
+
+    /// Past the Song Position Pointer's 14 bits (about 34 minutes at 120 bpm, so any start under a one-hour ruler
+    /// offset) the clock starts where playback is: no burst of the clocks between the clamped SPP and there.
+    #[test]
+    fn clock_start_past_the_song_position_range_sends_no_burst() {
+        for t in [2047.0, 3600.0, 36_000.0] {
+            let mut s = Scheduler::new(None, true, 120.0);
+            let out = s.step(Snapshot { playing: true, time: t });
+            let clocks = out.iter().filter(|m| m.1 == [0xF8]).count();
+            assert!(clocks <= 6, "{t} s: {clocks} clocks at the start (a sixteenth at most)");
+            assert!(out.iter().all(|m| m.0 >= t - 0.125 - 1e-9), "{t} s: nothing from before a sixteenth back");
+            // Playback goes on at 48 clocks a second.
+            let on = s.step(Snapshot { playing: true, time: t + 0.1 });
+            assert_eq!(on.iter().filter(|m| m.1 == [0xF8]).count(), 5, "{t} s");
+        }
     }
 
     #[test]

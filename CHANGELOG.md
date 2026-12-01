@@ -287,6 +287,9 @@ the minor number for feature releases, the patch number for fixes.
   items without a file (it opened Explorer on an empty path).
 - Preferences › General: lowering "Recently used project list" shortens File › Recent and the Welcome screen's list at
   once (it waited for the next project opened).
+- Generate MIDI Clock: starting playback past the Song Position Pointer's range (about 34 minutes at 120 bpm, so
+  anywhere under a one-hour ruler offset) no longer sends a burst of tens of thousands of clocks that ran clocked
+  devices far ahead; the clock starts where playback is.
 
 ## 0.14.0
 
