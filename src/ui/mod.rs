@@ -63,6 +63,7 @@ pub use preview::{PreviewView, draw_external, draw_preview, draw_preview_toolbar
 pub use properties::draw_properties;
 pub use scopes::{ScopePrefs, ScopeView, Scopes, draw_scopes, scopes_toolbar};
 pub use status::draw_status_bar;
+#[cfg(test)]
 pub(crate) use timeline::short_tc;
 pub use timeline::{
     BASE_PPS, MIN_TRACK_H, draw_timeline, frame_per_thumb_zoom, grid_line, rename_event, request_context_menu, set_header_buttons, take_command_edit,
