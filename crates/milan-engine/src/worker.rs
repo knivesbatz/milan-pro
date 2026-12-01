@@ -1612,6 +1612,39 @@ pub(crate) mod tests {
         assert_ne!(plan::range_hash(&plan::compile(&q), 60, 120), h, "an edit inside changes it");
     }
 
+    /// Needs ffmpeg and a Vulkan adapter. GPU upload through the worker: two of the bench clips at Best (Full), the top one
+    /// with an FX the GPU has no port for (Cookie Cutter, made by the CPU code). Composed on the GPU, both stream planes;
+    /// the plain layer goes up as them, the other is converted once for its FX and the source cache counts the planes
+    /// and that RGBA. The frames equal the CPU compositor's, which decodes RGBA.
+    #[test]
+    #[ignore]
+    fn planes_through_the_worker_match_the_cpu() {
+        use crate::plugins::{find, new_fx};
+        let Some(g) = crate::gpu::tests::gpu_or_skip("planes_through_the_worker_match_the_cpu") else { return };
+        let mut p = bench_project(2, 12);
+        p.timeline.video_tracks[1].clips[0].fx.push(new_fx(find("milan.fx.cookie_cutter").unwrap(), None));
+        let plan = Arc::new(plan::compile(&p));
+        let frames = |gpu: Option<Arc<crate::gpu::GpuCompositor>>| {
+            crate::gpu::force_for_tests(gpu);
+            let mut wk = Worker::new();
+            wk.set_plan(plan.clone());
+            let first = wk.frame(0, 1920, 1080, Quality::Best, None).0.image();
+            let used = wk.sources.used();
+            let rest: Vec<Arc<Rgba8Image>> = [45, 46].iter().map(|&n| wk.frame(n, 1920, 1080, Quality::Best, None).0.image()).collect();
+            crate::gpu::unforce();
+            (wk.pool.planes, used, std::iter::once(first).chain(rest).collect::<Vec<_>>())
+        };
+        let (planes, used, on_gpu) = frames(Some(g));
+        let (rgba, used_cpu, on_cpu) = frames(None);
+        assert!(planes && !rgba, "planes while the GPU composes only");
+        let (yuv, px) = (1920 * 1080 * 3 / 2, 1920 * 1080 * 4);
+        assert_eq!(used, 2 * yuv + px, "two frames of planes and one RGBA made for the CPU FX");
+        assert_eq!(used_cpu, 2 * px);
+        for (a, b) in on_gpu.iter().zip(&on_cpu) {
+            assert!(a == b, "the GPU's frame is the CPU's");
+        }
+    }
+
     /// Needs ffmpeg. R23: a RAM preview of 2 s of the bench clip plays with no decoder at all.
     #[test]
     #[ignore]
