@@ -975,12 +975,19 @@ impl eframe::App for MeridianApp {
             if self.project.read_only { " (read-only)" } else { "" },
             if self.project.modified { " *" } else { "" }
         );
-        // R44: what a crash report says about the project (paths only when the privacy option is off).
+        // R44: what a crash report says about the project (paths only when the privacy option is off). Not from the
+        // app's unit tests: the crash report's project is process-wide, and the logger's own test sets it.
         let summary = self.project.summary();
-        crate::logger::set_project(
-            format!("{} ({}): {summary}", self.project.name, self.project.path.as_ref().map_or("unsaved".to_string(), |p| p.display().to_string())),
-            summary.clone(),
-        );
+        if !cfg!(test) {
+            crate::logger::set_project(
+                format!(
+                    "{} ({}): {summary}",
+                    self.project.name,
+                    self.project.path.as_ref().map_or("unsaved".to_string(), |p| p.display().to_string())
+                ),
+                summary.clone(),
+            );
+        }
         // R48: only when it changes; a viewport command asks for another frame, so sending it every frame repainted
         // the idle window at the display's refresh rate (144 frames a second on a 144 Hz display).
         if ctx.data(|d| d.get_temp::<String>(egui::Id::new("milan_title"))).as_deref() != Some(title.as_str()) {
