@@ -116,6 +116,7 @@ impl PrerenderDlg {
             template: t.name.clone(),
             codec,
             made: crate::render::utc(std::time::SystemTime::now()),
+            sources: prerender::record_sources(&vp, a, b),
         };
         let range = (crate::project::frame_time(a, vp.fps), crate::project::frame_time(b, vp.fps));
         let opts = Opts {

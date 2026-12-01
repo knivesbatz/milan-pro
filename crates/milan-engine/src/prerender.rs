@@ -29,6 +29,34 @@ pub struct Entry {
     /// The codec as ffprobe names it (what the decoder is told).
     pub codec: String,
     pub made: String,
+    /// The source files the section was rendered from, as they were then (`record_sources`).
+    pub sources: Vec<SourceFile>,
+}
+
+/// A source file of a prerendered section: its size and modification time when the section was made.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SourceFile {
+    pub path: PathBuf,
+    pub len: u64,
+    pub mtime: u64,
+}
+
+impl SourceFile {
+    /// Unchanged on disk, or offline (an unplugged drive): a prerendered section keeps serving its frames until a file
+    /// that is there differs from the one it was made from.
+    pub fn unchanged_or_offline(&self) -> bool {
+        plan::file_identity(&self.path).is_none_or(|(len, mtime)| (len, mtime) == (self.len, self.mtime))
+    }
+}
+
+/// The source files of frames `a..b` as they are now, to keep with a section rendered from them (files that cannot be
+/// read are left out).
+pub fn record_sources(vp: &VideoPlan, a: i64, b: i64) -> Vec<SourceFile> {
+    plan::range_files(vp, a, b)
+        .into_iter()
+        .filter_map(|path| plan::file_identity(&path).map(|(len, mtime)| SourceFile { path, len, mtime }))
+        .collect()
 }
 
 impl Default for Entry {
@@ -45,6 +73,7 @@ impl Default for Entry {
             template: String::new(),
             codec: String::new(),
             made: String::new(),
+            sources: Vec::new(),
         }
     }
 }
@@ -57,6 +86,7 @@ impl Entry {
             && !vp.alpha
             && self.b > self.a
             && plan::range_hash(vp, self.a, self.b) == self.hash
+            && self.sources.iter().all(SourceFile::unchanged_or_offline)
     }
 
     /// The file as the decoder pool reads it: frame `n - a` of the section is frame `n` of the project.
@@ -292,11 +322,12 @@ mod tests {
     fn the_section_hash_is_the_same_in_every_build() {
         let p = sectioned(Path::new(r"Z:\no such folder\v.mp4"));
         let h = plan::range_hash(&canonical(&p), 60, 120);
-        assert_eq!(h, 0x7606_453c_9525_a840, "{h:#018x}");
+        assert_eq!(h, 0x2939_cb99_d55a_9633, "{h:#018x}");
     }
 
     /// A prerendered section is made from its source files as they were: a file changed on disk (another length, or
-    /// written again) makes the section inactive, as an edit inside it does.
+    /// written again) makes the section inactive, as an edit inside it does; a file that is offline (an unplugged drive)
+    /// keeps it, since its frames are already rendered.
     #[test]
     fn a_changed_source_file_makes_its_sections_inactive() {
         let dir = std::env::temp_dir().join("milan-agent").join("bugs2").join(format!("prerender-{}", std::process::id()));
@@ -304,21 +335,36 @@ mod tests {
         let file = dir.join("v.mp4");
         std::fs::write(&file, b"first take").unwrap();
         let p = sectioned(&file);
-        let h = plan::range_hash(&canonical(&p), 60, 120);
-        assert_eq!(plan::range_hash(&canonical(&p), 60, 120), h, "the same files, the same hash");
+        let vp = canonical(&p);
+        let entry = Entry {
+            a: 60,
+            b: 120,
+            fps: vp.fps,
+            fps_str: vp.fps_str.clone(),
+            w: vp.w,
+            h: vp.h,
+            hash: plan::range_hash(&vp, 60, 120),
+            sources: record_sources(&vp, 60, 120),
+            ..Entry::default()
+        };
+        assert_eq!(entry.sources.len(), 1, "the section's source is recorded");
+        assert!(entry.valid(&vp), "the same files: active");
         std::fs::write(&file, b"second take, longer").unwrap();
-        let longer = plan::range_hash(&canonical(&p), 60, 120);
-        std::fs::write(&file, b"third take").unwrap();
+        let longer = entry.valid(&vp);
+        std::fs::write(&file, b"first take").unwrap();
         std::fs::File::options()
             .write(true)
             .open(&file)
             .unwrap()
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
             .unwrap();
-        let rewritten = plan::range_hash(&canonical(&p), 60, 120);
+        let rewritten = entry.valid(&vp);
+        std::fs::remove_file(&file).unwrap();
+        let offline = entry.valid(&vp);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_ne!(longer, h, "a source file of another length kept the section active");
-        assert_ne!(rewritten, h, "a source file written again (same length, newer) kept the section active");
+        assert!(!longer, "a source file of another length kept the section active");
+        assert!(!rewritten, "a source file written again (same length, newer) kept the section active");
+        assert!(offline, "an offline source made the section inactive although its frames are rendered");
     }
 
     #[test]

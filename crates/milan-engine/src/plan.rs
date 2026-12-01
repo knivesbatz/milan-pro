@@ -931,7 +931,7 @@ impl Hasher for Fnv {
 
 /// The version of what a prerendered section's hash is made of (`range_hash`): bumped when that changes, so sections
 /// made under another scheme are inactive instead of matching by chance.
-pub const SECTION_HASH_VERSION: u32 = 2;
+pub const SECTION_HASH_VERSION: u32 = 3;
 
 /// Nanoseconds since 1970 of `p`'s modification time (0 when it cannot be read).
 fn mtime_ns(md: &std::fs::Metadata) -> u64 {
@@ -966,38 +966,43 @@ impl FramePlan {
     }
 }
 
-/// What a prerendered file of frames `a..b` must have been made from: the size, rate, every frame's plan (with its
-/// motion blur and supersampling sub-frames and a float project's working space) and the identity of every source file
-/// they read (path, size, modification time), hashed the same way in every build (`Fnv`, `SECTION_HASH_VERSION`). An
-/// edit inside the range, or a source file changed on disk, changes it; an edit outside does not.
+/// What a prerendered file of frames `a..b` must have been made from: the size, rate and every frame's plan (with its
+/// motion blur and supersampling sub-frames, its source paths and a float project's working space), hashed the same way
+/// in every build (`Fnv`, `SECTION_HASH_VERSION`). An edit inside the range changes it; one outside does not. The source
+/// files' contents are checked apart (`range_files`, `file_identity`, `prerender::Entry::valid`), so a source that is
+/// offline keeps its section while one changed on disk does not.
 pub fn range_hash(p: &VideoPlan, a: i64, b: i64) -> u64 {
     let mut h = Fnv::default();
     h.write(format!("milan-prerender {SECTION_HASH_VERSION}\n{}x{} {} alpha {} frames {a}..{b}\n", p.w, p.h, p.fps_str, p.alpha).as_bytes());
-    let mut files = std::collections::BTreeSet::new();
     for n in a..b {
         let fp = frame_plan(p, n);
         fp.write_stable(&mut h);
-        fp.sources(&mut files);
         if let Some(wk) = &p.working {
             h.write(format!("{wk:?}").as_bytes());
         }
         for s in &fp.samples {
-            let sub = frame_plan_at(p, n, s.0);
-            sub.write_stable(&mut h);
-            sub.sources(&mut files);
-        }
-    }
-    for f in &files {
-        h.write(f.to_string_lossy().to_lowercase().as_bytes());
-        match std::fs::metadata(f) {
-            Ok(md) => {
-                h.write(&md.len().to_le_bytes());
-                h.write(&mtime_ns(&md).to_le_bytes());
-            }
-            Err(_) => h.write(b"\0offline"),
+            frame_plan_at(p, n, s.0).write_stable(&mut h);
         }
     }
     h.finish()
+}
+
+/// The media files frames `a..b` read (their nested timelines' and blur sub-frames' too).
+pub fn range_files(p: &VideoPlan, a: i64, b: i64) -> std::collections::BTreeSet<PathBuf> {
+    let mut files = std::collections::BTreeSet::new();
+    for n in a..b {
+        let fp = frame_plan(p, n);
+        fp.sources(&mut files);
+        for s in &fp.samples {
+            frame_plan_at(p, n, s.0).sources(&mut files);
+        }
+    }
+    files
+}
+
+/// A file's size and modification time (nanoseconds since 1970), or None when it cannot be read (offline).
+pub fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+    std::fs::metadata(path).ok().map(|md| (md.len(), mtime_ns(&md)))
 }
 
 /// Selectively Prerender Video: the frame is more than one plain event (FX, a transition, more than one layer, Track

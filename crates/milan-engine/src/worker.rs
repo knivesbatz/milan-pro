@@ -1637,6 +1637,7 @@ pub(crate) mod tests {
             template: t.name.clone(),
             codec: "prores".into(),
             made: String::new(),
+            sources: prerender::record_sources(&vp, 60, 120),
         });
         // Reference frames, composed from the source.
         let mut reference = Worker::new();
