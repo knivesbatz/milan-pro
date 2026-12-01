@@ -88,6 +88,9 @@ the minor number for feature releases, the patch number for fixes.
 - EDL import: a source timecode counted from 01:00:00:00 on a file without its own start timecode loses an hour of
   timecode, not 3600 s, so events of a 23.976 EDL no longer start 3.6 s late in their source (and drop-frame ones a
   tenth of a frame off).
+- FCP7 XML import: a transition lying across the cut between two clips that meet there (Premiere's centred transitions)
+  is read as a transition between them, the clips overlapping over it, instead of a fade from black into the second
+  clip.
 
 ## 0.14.0
 

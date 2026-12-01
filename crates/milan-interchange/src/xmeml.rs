@@ -444,18 +444,19 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
             };
             let mut channels: Vec<Option<usize>> = Vec::new();
             let mut ids: Vec<String> = Vec::new();
-            let mut pending: Option<f64> = None; // a transition's length waiting for the clip after it
+            // A transition waiting for the clip after it: its start and end (seconds) and whether it ends at the clip
+            // before it (`end` alignment: a fade out, unless the next clip meets that one under it).
+            let mut pending: Option<(f64, f64, bool)> = None;
             for item in &track.children {
                 match item.name.as_str() {
                     "transitionitem" => {
                         let (s, e) = (item.i64_of("start").unwrap_or(0), item.i64_of("end").unwrap_or(0));
-                        let len = secs((e - s).max(0));
                         let alignment = item.text_of("alignment").unwrap_or("center");
                         // Before a clip item: its dissolve (or fade in); after the last one: a fade out.
-                        pending = Some(len);
+                        pending = Some((secs(s), secs(e.max(s)), alignment == "end"));
                         if let Some(prev) = t.clips.last_mut() {
-                            if alignment == "end-black" || alignment == "end" {
-                                prev.fade_out = len;
+                            if alignment == "end-black" {
+                                prev.fade_out = secs((e - s).max(0));
                                 pending = None;
                             }
                         }
@@ -524,11 +525,34 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
                                 )),
                             }
                         }
-                        if let Some(len) = pending.take() {
+                        if let Some((ts, te, at_end)) = pending.take() {
+                            let len = te - ts;
+                            let eps = 0.5 / exact_fps(fps);
                             match t.clips.last_mut() {
                                 Some(prev) if prev.end > c.start + 1e-6 => {
                                     c.transition = Some(CutTransition { plugin: DISSOLVE.into(), duration: len.min(prev.end - c.start) })
                                 }
+                                // Premiere's and FCP's way: the clips meet at the cut and the transition lies across it
+                                // (centred, or starting or ending there), each clip running on into the other's handles.
+                                // In Milan the two overlap over the transition: the first plays on to its end, the
+                                // second starts at its start, earlier in its file.
+                                Some(prev) if (prev.end - c.start).abs() < eps && ts <= c.start + eps && te >= c.start - eps && len > 0.0 => {
+                                    // Backwards, a clip's handle before its start is past its out point, and after its
+                                    // end before its in point.
+                                    let on = (te - prev.end).max(0.0);
+                                    if prev.reverse {
+                                        prev.src_in = (prev.src_in - on * prev.rate).max(0.0);
+                                    }
+                                    prev.end += on;
+                                    let mut back = (c.start - ts).max(0.0);
+                                    if !c.reverse {
+                                        back = back.min(c.src_in / c.rate.max(1e-9));
+                                        c.src_in -= back * c.rate;
+                                    }
+                                    c.start -= back;
+                                    c.transition = Some(CutTransition { plugin: DISSOLVE.into(), duration: prev.end - c.start });
+                                }
+                                Some(prev) if at_end => prev.fade_out = len,
                                 _ => c.fade_in = len,
                             }
                         }
@@ -544,8 +568,8 @@ pub fn read(text: &str, dir: Option<&Path>) -> anyhow::Result<(Cut, Vec<String>)
                     _ => {}
                 }
             }
-            if let (Some(len), Some(prev)) = (pending, t.clips.last_mut()) {
-                prev.fade_out = len;
+            if let (Some((ts, te, _)), Some(prev)) = (pending, t.clips.last_mut()) {
+                prev.fade_out = te - ts;
             }
             if video {
                 cut.tracks.push(t);
@@ -651,6 +675,38 @@ mod tests {
         assert_eq!(back.markers, cut.markers);
         let (q, _) = to_project(&back, &cutlist::tests::probed(&p));
         assert_eq!(q.timeline.video_tracks[0].clips[1].rate, 2.0);
+    }
+
+    /// Premiere writes a transition between two clips as a centred transition item over clip items that meet at the
+    /// cut (each running on into the other's handles): it is read as a transition between them (the clips overlap over
+    /// it, as in Milan), not as a fade from black into the second.
+    #[test]
+    fn a_centred_transition_over_clips_that_meet_is_a_transition() {
+        let clip = |id: &str, file: &str, start: i64, end: i64, inp: i64| {
+            format!(
+                "<clipitem id=\"{id}\"><name>{file}</name><rate><timebase>25</timebase></rate><start>{start}</start><end>{end}</end>\
+                 <in>{inp}</in><out>{}</out><file id=\"f-{file}\"><name>{file}</name><pathurl>file://localhost/C:/m/{file}</pathurl>\
+                 <duration>1500</duration></file></clipitem>",
+                inp + end - start
+            )
+        };
+        let text = format!(
+            "<?xml version=\"1.0\"?><xmeml version=\"4\"><sequence><name>Premiere</name><rate><timebase>25</timebase></rate>\
+             <media><video><track>{}<transitionitem><rate><timebase>25</timebase></rate><start>38</start><end>62</end>\
+             <alignment>center</alignment><effect><name>Cross Dissolve</name><effectid>Cross Dissolve</effectid></effect>\
+             </transitionitem>{}</track></video></media></sequence></xmeml>",
+            clip("c1", "a.mp4", 0, 50, 100),
+            clip("c2", "b.mp4", 50, 100, 200)
+        );
+        let (cut, w) = read(&text, None).unwrap();
+        let v = &cut.tracks[0].clips;
+        assert_eq!(v.len(), 2, "{w:?}");
+        let f = |frames: f64| frames / 25.0;
+        assert_eq!(v[1].transition.as_ref().map(|t| t.duration), Some(f(24.0)), "{:?}", v[1]);
+        assert_eq!((v[1].fade_in, v[0].fade_out), (0.0, 0.0));
+        // The first plays on to the transition's end, the second starts at its start, 12 frames earlier in its file.
+        assert_eq!((v[0].start, v[0].end, v[0].src_in), (0.0, f(62.0), f(100.0)));
+        assert_eq!((v[1].start, v[1].end, v[1].src_in), (f(38.0), f(100.0), f(188.0)));
     }
 
     #[test]
