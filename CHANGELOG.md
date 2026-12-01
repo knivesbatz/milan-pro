@@ -107,6 +107,7 @@ the minor number for feature releases, the patch number for fixes.
   (another length or modification time), and its hash is taken the same way in every build (a fixed, versioned FNV-1a
   instead of Rust's DefaultHasher), so sections made by this version stay active after later updates. Sections made by
   earlier versions show as inactive once.
+- View › Event Length shows each event's length in its lower right corner; it only checked the menu item.
 
 ## 0.14.0
 

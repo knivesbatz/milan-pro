@@ -41,6 +41,8 @@ pub(super) struct Ev<'a> {
     /// R18a: View › Event Media Markers: the media's markers as (timeline time, name), and Show Marker Labels.
     pub marks: Vec<(f64, &'a str)>,
     pub labels: bool,
+    /// View › Event Length: the event's length, shown in its lower right corner.
+    pub length: Option<String>,
 }
 
 /// R18a: where media `m`'s markers (seconds into its file) show in event `c`, on each pass of a looping event.
@@ -139,6 +141,7 @@ pub(super) fn paint_event(
     }
     paint_notches(p, ev, lane_bg);
     paint_media_marks(p, t, ev);
+    paint_length(p, t, ev, body);
     if r.width() >= 3.0 {
         p.rect_filled(Rect::from_x_y_ranges(r.x_range(), Rangef::new(r.max.y - 1.0, r.max.y)), 0.0, mul(ev.color, 0.73));
     }
@@ -175,6 +178,21 @@ fn paint_media_marks(p: &Painter, t: &Theme, ev: &Ev) {
             pm.galley(pos2(x + 3.0, y), g, t.marker_text);
         }
     }
+}
+
+/// View › Event Length: the length in the body's lower right corner, on a tag in the event's own darker colour, when
+/// the event is wide and tall enough to hold it.
+fn paint_length(p: &Painter, t: &Theme, ev: &Ev, body: Rect) {
+    let Some(text) = &ev.length else { return };
+    let g = p.layout_no_wrap(text.clone(), t.font(10.0), Color32::WHITE);
+    let size = g.size() + vec2(6.0, 2.0);
+    if body.width() < size.x + 8.0 || body.height() < size.y + 2.0 {
+        return;
+    }
+    let r = Rect::from_min_size(body.max - size - vec2(2.0, 2.0), size);
+    let pr = p.with_clip_rect(body.intersect(p.clip_rect()));
+    pr.rect_filled(r, 2.0, mul(ev.color, 0.45));
+    pr.galley(r.min + vec2(3.0, 1.0), g, Color32::WHITE);
 }
 
 /// Timeline times where a looping event's media wraps (its loop notches).
@@ -507,6 +525,7 @@ mod tests {
                     offline,
                     marks: Vec::new(),
                     labels: false,
+                    length: None,
                 };
                 paint_event(&p, &t, &ev, Color32::BLACK, None, &mut |_| None);
             });

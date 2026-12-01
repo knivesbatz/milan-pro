@@ -1584,6 +1584,36 @@ mod tests {
         assert!(!app.project.modified && !app.devices && !app.rel.autosave && app.confirm.is_none());
     }
 
+    /// The text shapes of one full frame of `app` on a 1920x1080 screen.
+    fn frame_texts(app: &mut MeridianApp, ctx: &egui::Context) -> Vec<String> {
+        use eframe::App;
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))), ..Default::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let out = ctx.run(raw, |ctx| app.update(ctx, &mut frame));
+        out.shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// View › Event Length shows each event's length on it (it only checked the menu item).
+    #[test]
+    fn view_event_length_shows_the_lengths() {
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        app.project.timeline.video_tracks[0].clips.push(crate::project::Clip::new("talk", 1.0, 7.5));
+        let len = ui::short_tc(7.5, app.project.settings.frame_rate);
+        let off = frame_texts(&mut app, &ctx);
+        app.exec(&ctx, Command::EventLength);
+        assert!(app.prefs.event_length);
+        let on = frame_texts(&mut app, &ctx);
+        assert!(!off.contains(&len), "{len} shown with the option off: {off:?}");
+        assert!(on.contains(&len), "{len} not shown: {on:?}");
+    }
+
     #[test]
     fn master_fader_gesture_is_one_undo_step() {
         let (mut p, mut h, mut g) = (Project::new("t"), History::default(), false);

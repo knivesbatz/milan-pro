@@ -519,6 +519,7 @@ impl MeridianApp {
             bus_tracks: p.bus_tracks,
             media_markers: p.media_markers,
             marker_labels: p.marker_labels,
+            event_length: p.event_length,
         }
     }
 

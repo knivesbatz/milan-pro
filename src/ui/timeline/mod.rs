@@ -11,6 +11,7 @@ mod tracks;
 pub(super) use tracks::{fader_gain, fader_pos};
 pub(super) use ctx::MENUS as CONTEXT_MENUS;
 pub use ruler::grid_line;
+pub(crate) use ruler::short_tc;
 pub use tracks::set_header_buttons;
 
 use eframe::egui::*;
@@ -1130,6 +1131,7 @@ pub fn draw_timeline(
                 offline: media.is_some_and(|m| m.generator.is_none() && m.offline()),
                 marks: media.filter(|m| opts.media_markers && !m.markers.is_empty()).map_or(Vec::new(), |m| events::media_marks(clip, m)),
                 labels: opts.marker_labels,
+                length: opts.event_length.then(|| ruler::short_tc(clip.duration, fps)),
             };
             let mut thumb = |src: f64| pic.and_then(|m| thumbs.get(m, src)).map(|tex| tex.id());
             paint_event(&pe, &t, &ev, t.lane_bg, wave, &mut thumb);

@@ -175,7 +175,7 @@ fn minor_count(major_px: f64) -> i64 {
 }
 
 /// Compact timecode for length tags: "00:00:05;12" -> "5;12".
-pub(super) fn short_tc(sec: f64, fps: f64) -> String {
+pub(crate) fn short_tc(sec: f64, fps: f64) -> String {
     let tc = format_timecode(sec, fps);
     let cut = tc.char_indices().find(|&(i, c)| c != '0' && c != ':' && i < tc.len() - 3).map_or(tc.len() - 3, |(i, _)| i);
     let s = &tc[cut..];
