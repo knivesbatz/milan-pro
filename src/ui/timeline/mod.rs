@@ -191,6 +191,26 @@ struct TlState {
     env_text: Option<String>,
     /// A Fade Colors pick is under way (its undo step is pushed).
     fade_edit: bool,
+    /// R58: the Zoom tool's band: where its drag started.
+    zoom: Option<Pos2>,
+}
+
+/// R58: the vertical span (top, bottom) an event of `row` is drawn and hit in: the lane, or with Expand Track Layers
+/// its A row (the upper half) or B row (the lower half), `layer` 0 or 1.
+fn ev_span(row: &Row, layer: Option<u8>) -> (f32, f32) {
+    let (top, bottom) = (row.top + 1.0, row.top + row.h - 2.0);
+    match layer {
+        None => (top, bottom),
+        Some(l) => {
+            let mid = ((top + bottom) * 0.5).round();
+            if l == 0 { (top, mid) } else { (mid, bottom) }
+        }
+    }
+}
+
+/// R58: the A/B row of each event of `t` when its layers are expanded (`edit::layers`).
+fn track_layers(t: &Track) -> Option<Vec<u8>> {
+    t.expanded.then(|| edit::layers(&t.clips))
 }
 
 /// Track height; 0 in the project means the default for new tracks (`Metrics::video_track_h`, `audio_track_h`).
@@ -265,7 +285,7 @@ pub fn draw_timeline(
     let (snapping, quantize, tool) = (opts.snapping, opts.quantize, opts.tool);
     // The Envelope and Selection tools leave events where they are; Slip clicks ignore grouping (as in VEGAS), but a
     // slip-trim still takes the group mates along.
-    let moves_events = !matches!(tool, EditTool::Envelope | EditTool::Selection);
+    let moves_events = tool.normal();
     let grouping = !opts.ignore_grouping;
     let click_groups = grouping && tool != EditTool::Slip;
     let mut released_op = None;
@@ -387,22 +407,21 @@ pub fn draw_timeline(
             return None;
         }
         let row = row_at(p.y)?;
-        let top = row.top + 1.0;
-        if p.y < top || p.y >= row.top + row.h - 2.0 {
-            return None;
-        }
-        let clips = &project.timeline.tracks(row.is_video)[row.idx].clips;
+        let track = &project.timeline.tracks(row.is_video)[row.idx];
+        let (clips, layers) = (&track.clips, track_layers(track));
         // Later clips are drawn on top, so test them first.
         clips.iter().enumerate().rev().find_map(|(j, c)| {
             let (x0, x1) = (g.to_x(c.position), g.to_x(c.position + c.duration));
-            if p.x < x0 || p.x > x1 {
+            // R58: with Expand Track Layers, an event is hit on its own row.
+            let (top, bottom) = ev_span(&row, layers.as_ref().map(|l| l[j]));
+            if p.x < x0 || p.x > x1 || p.y < top || p.y >= bottom {
                 return None;
             }
             let (fi, fo) = (x0 + (c.fade_in * g.pps) as f32, x1 - (c.fade_out * g.pps) as f32);
             let near_top = p.y - top <= FADE_PX;
             // The level line: at the top edge at full level, lower as the level drops.
             let on_level = level_of(c, row.is_video).is_some_and(|f| {
-                let ly = top + (1.0 - f) * (row.h - 3.0);
+                let ly = top + (1.0 - f) * (bottom - top);
                 p.y >= ly - 3.0 && p.y <= ly + FADE_PX
             });
             let mode = if near_top && (p.x - fi).abs() <= FADE_PX && p.x - x0 < x1 - p.x {
@@ -430,7 +449,7 @@ pub fn draw_timeline(
 
     // Envelopes (View › Show Envelopes; every tool but Selection) are hit before events, on unlocked tracks, but an
     // event's fade handle beats an envelope line through it. The Envelope tool never hits events.
-    let env_on = opts.show_envelopes && tool != EditTool::Selection;
+    let env_on = opts.show_envelopes && !matches!(tool, EditTool::Selection | EditTool::Zoom);
     let env_hit = |project: &Project, p: Pos2| {
         let on_fade = || tool != EditTool::Envelope && hit_clip(project, p).is_some_and(|(_, m)| matches!(m, DragMode::FadeIn | DragMode::FadeOut));
         env_on
@@ -500,9 +519,11 @@ pub fn draw_timeline(
     } else if response.drag_started_by(PointerButton::Primary) {
         if let Some(p) = press {
             let hit = hit_clip(project, p);
-            // Slip, Slide and Time Stretch are Normal-tool variants: only their event drags differ.
-            let normal = matches!(tool, EditTool::Normal | EditTool::Slip | EditTool::Slide | EditTool::Stretch);
-            if tool == EditTool::Selection || (hit.is_none() && normal) {
+            // Slip, Slide, Time Stretch, Shuffle and Split Trim are Normal-tool variants: only their event drags differ.
+            // R58: the Zoom tool's drag is a band to zoom to, over events too.
+            if tool == EditTool::Zoom {
+                st.zoom = Some(p);
+            } else if tool == EditTool::Selection || (hit.is_none() && tool.normal()) {
                 st.rubber = Some((p, ui.input(|i| i.modifiers.command || i.modifiers.shift)));
             } else if let Some((cr, mode)) = hit.clone().filter(|(cr, _)| moves_events && !is_locked(project, cr)) {
                 let clip = project.timeline.tracks(cr.is_video)[cr.track_idx].clips[cr.clip_idx].clone();
@@ -525,7 +546,10 @@ pub fn draw_timeline(
                     _ => {}
                 }
                 let right = mode.right_edge();
+                // R58: a Split Trim drag splits where it was pressed (on the frame grid with Quantize to Frames).
+                let at = if quantize { edit::quantize(t_press, fps) } else { t_press };
                 let edge = match mode {
+                    DragMode::SplitTrim => at,
                     _ if right => clip.position + clip.duration,
                     DragMode::FadeIn => clip.position + clip.fade_in,
                     DragMode::FadeOut => clip.position + clip.duration - clip.fade_out,
@@ -552,7 +576,22 @@ pub fn draw_timeline(
                         }
                         v
                     }
-                    _ if !grouping || matches!(mode, DragMode::Move | DragMode::Slip | DragMode::Level | DragMode::FadeIn | DragMode::FadeOut) => {
+                    // R58: Split Trim splits the event's group mates there too.
+                    DragMode::SplitTrim if grouping => {
+                        edit::expand_groups(project, std::slice::from_ref(&clip.id)).into_iter().filter(|m| *m != clip.id).collect()
+                    }
+                    _ if !grouping
+                        || matches!(
+                            mode,
+                            DragMode::Move
+                                | DragMode::Slip
+                                | DragMode::Level
+                                | DragMode::FadeIn
+                                | DragMode::FadeOut
+                                | DragMode::Shuffle
+                                | DragMode::SplitTrim
+                        ) =>
+                    {
                         Vec::new()
                     }
                     _ => edit::edge_mates(project, &clip.id, !right, frame),
@@ -592,6 +631,7 @@ pub fn draw_timeline(
                     op: Vec::new(),
                     tracks,
                     from,
+                    at,
                     before: project.clone(),
                     changed: false,
                 });
@@ -630,7 +670,15 @@ pub fn draw_timeline(
                 if hit.is_some() { pos } else { q(pos) }
             };
 
-            if ds.mode == DragMode::Move {
+            if ds.mode == DragMode::Shuffle {
+                // R58: the Shuffle tool: the event changes places with the ones its dragged edge passes.
+                let to = span_start();
+                ds.changed = edit::shuffle(project, &ds.id, to);
+            } else if ds.mode == DragMode::SplitTrim {
+                // R58: the Split Trim tool: split where pressed, the dragged side trimmed back to the pointer.
+                st.snap = snap.and_then(|v| Some((v, ds.snaps.kind_at(v)?)));
+                ds.changed = edit::split_trim(project, &ds.ids, ds.at, trim_edge, frame);
+            } else if ds.mode == DragMode::Move {
                 // Every selected event gets the grabbed one's delta.
                 let dt = span_start() - o.position;
                 let from = ds.before.find_clip(&ds.id);
@@ -683,7 +731,7 @@ pub fn draw_timeline(
                         let lane_h = rows.iter().find(|r| r.is_video == cr.is_video && r.idx == cr.track_idx).map_or(1.0, |r| (r.h - 3.0).max(1.0));
                         let clip = &mut project.timeline.tracks_mut(cr.is_video)[cr.track_idx].clips[cr.clip_idx];
                         match mode {
-                            Move => {}
+                            Move | Shuffle | SplitTrim => {}
                             TrimLeft | RollLeft => edit::trim_left(clip, orig, trim_edge, frame, limit),
                             TrimRight | RollRight => edit::trim_right(clip, orig, trim_edge, frame, limit),
                             SlipTrimLeft => edit::slip_trim_left(clip, orig, trim_edge, frame, limit),
@@ -724,6 +772,10 @@ pub fn draw_timeline(
                                     clip.gain_db = edit::level_db(f);
                                 }
                             }
+                        }
+                        // R58: Options › Slip All Takes: the inactive takes slip along with the active one.
+                        if opts.slip_all_takes && matches!(mode, Slip | SlipTrimLeft | SlipTrimRight) {
+                            edit::slip_takes_along(clip, orig);
                         }
                     }
                 }
@@ -830,6 +882,19 @@ pub fn draw_timeline(
             (sel.list_focus, sel.env) = (false, None);
             if tool == EditTool::Selection && r.width() >= 1.0 {
                 project.timeline.loop_region = Some((g.to_time(r.min.x).max(0.0), g.to_time(r.max.x).max(0.0)));
+            }
+        }
+        // R58: the Zoom tool's band: its time span fills the view, and the track it starts on scrolls to the top.
+        if let (Some(o), Some(p)) = (st.zoom.take(), ui.input(|i| i.pointer.latest_pos())) {
+            let r = Rect::from_two_pos(o, p);
+            let (a, b) = (g.to_time(r.min.x).max(0.0), g.to_time(r.max.x));
+            let tl = &mut project.timeline;
+            if r.width() >= 4.0 && b > a {
+                set_zoom(tl, g.lanes.width() as f64 / ((b - a) * BASE_PPS));
+                tl.scroll_x = a;
+            }
+            if let Some(row) = row_at(r.min.y).filter(|_| r.height() >= 4.0) {
+                *scroll_y = (row.top - g.lanes.min.y + *scroll_y).max(0.0);
             }
         }
         if st.loop_drag.take().is_some() && project.timeline.loop_region.is_some_and(|(a, b)| b - a < frame) {
@@ -991,6 +1056,15 @@ pub fn draw_timeline(
                 sel.env = Some(EnvSel { track: id, kind, keys: vec![k] });
             }
         }
+    } else if tool == EditTool::Zoom && response.clicked() && response.interact_pointer_pos().is_some_and(|p| g.lanes.contains(p)) {
+        // R58: a Zoom tool click zooms in twice around the pointer.
+        if let Some(pos) = response.interact_pointer_pos() {
+            let tl = &mut project.timeline;
+            let px = (pos.x - g.lanes.min.x) as f64;
+            let anchor = g.scroll_x + px / g.pps;
+            set_zoom(tl, tl.zoom * 2.0);
+            tl.scroll_x = (anchor - px / (tl.zoom * BASE_PPS)).max(0.0);
+        }
     } else if response.clicked() || response.secondary_clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
             if g.lanes.contains(pos) || (response.secondary_clicked() && !g.band.contains(pos)) {
@@ -1023,9 +1097,11 @@ pub fn draw_timeline(
                 // An event's fx button and a video event's Pan/Crop and Generated Media buttons open their windows.
                 if let (Some(cr), Some(row), true) = (&hit, row_at(pos.y), response.clicked()) {
                     use super::icons::Icon;
-                    let c = &project.timeline.tracks(cr.is_video)[cr.track_idx].clips[cr.clip_idx];
+                    let track = &project.timeline.tracks(cr.is_video)[cr.track_idx];
+                    let c = &track.clips[cr.clip_idx];
                     let (x0, x1) = (g.to_x(c.position).round(), g.to_x(c.position + c.duration).round());
-                    let r = Rect::from_min_max(pos2(x0, row.top + 1.0), pos2(x1.max(x0 + 1.0), row.top + row.h - 2.0));
+                    let (top, bottom) = ev_span(&row, track_layers(track).map(|l| l[cr.clip_idx]));
+                    let r = Rect::from_min_max(pos2(x0, top), pos2(x1.max(x0 + 1.0), bottom));
                     let generated = generated_media(project, c);
                     let win =
                         events::buttons(&t, r, cr.is_video, generated.is_some()).into_iter().find(|(_, b)| b.contains(pos)).and_then(|(icon, _)| {
@@ -1038,6 +1114,14 @@ pub fn draw_timeline(
                         });
                     if let Some(w) = win {
                         super::open_tool(ui.ctx(), w);
+                    } else if tool == EditTool::SplitTrim && !is_locked(project, cr) {
+                        // R58: a Split Trim click splits the event (and its group) there; one undo step.
+                        let id = project.timeline.tracks(cr.is_video)[cr.track_idx].clips[cr.clip_idx].id.clone();
+                        let ids = if click_groups { edit::expand_groups(project, &[id]) } else { vec![id] };
+                        let (before, at) = (project.clone(), cursor_at(g.to_time(pos.x)));
+                        if edit::split_trim(project, &ids, at, at, frame) {
+                            history.push(before);
+                        }
                     }
                 }
                 if response.clicked() {
@@ -1109,6 +1193,12 @@ pub fn draw_timeline(
         let track_dim = project.timeline.switches(track).0 || !track.visible;
         let lane = Rect::from_x_y_ranges(g.lanes.x_range(), Rangef::new(row.top, row.top + row.h - 2.0)).intersect(g.lanes);
         let pe = pl.with_clip_rect(lane);
+        let layers = track_layers(track);
+        if layers.is_some() {
+            // R58: Expand Track Layers: a line between the A and B rows.
+            let y = ev_span(row, Some(1)).0;
+            pe.hline(lane.x_range(), y, Stroke::new(1.0_f32, t.track_separator));
+        }
         for (j, clip) in track.clips.iter().enumerate() {
             let (x0, x1) = (g.to_x(clip.position), g.to_x(clip.position + clip.duration));
             if x1 < g.lanes.min.x || x0 > g.lanes.max.x {
@@ -1119,10 +1209,11 @@ pub fn draw_timeline(
             let wave = media.filter(|m| !row.is_video && m.sample_rate.is_some()).and_then(|m| waves.get(m));
             let pic = media.filter(|m| matches!(m.media_type, MediaType::Video | MediaType::Image));
             let aspect = pic.and_then(|m| Some(m.width? as f32 / m.height?.max(1) as f32)).unwrap_or(16.0 / 9.0);
+            let (top, bottom) = ev_span(row, layers.as_ref().map(|l| l[j]));
             let ev = Ev {
-                rect: Rect::from_min_max(pos2(x0.round(), row.top + 1.0), pos2(x1.round().max(x0.round() + 1.0), row.top + row.h - 2.0)),
+                rect: Rect::from_min_max(pos2(x0.round(), top), pos2(x1.round().max(x0.round() + 1.0), bottom)),
                 clip,
-                color: t.track_color(row.num),
+                color: t.track_color_of(track.color, row.num),
                 is_video: row.is_video,
                 still: pic.is_some_and(|m| m.media_type == MediaType::Image),
                 aspect,
@@ -1180,7 +1271,7 @@ pub fn draw_timeline(
         pl.rect_filled(Rect::from_x_y_ranges(x, Rangef::new(r.top, r.top + r.h - 2.0)), 0.0, t.accent.gamma_multiply(0.25));
     }
     ruler::paint_marker_lines(&pl, &g, project);
-    if let (Some((o, _)), Some(p)) = (st.rubber, ui.input(|i| i.pointer.latest_pos())) {
+    if let (Some(o), Some(p)) = (st.rubber.map(|r| r.0).or(st.zoom), ui.input(|i| i.pointer.latest_pos())) {
         let r = Rect::from_two_pos(o, p);
         let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
         pl.extend(Shape::dashed_line(&pts, Stroke::new(1.0_f32, t.accent), 4.0, 3.0));
@@ -1197,7 +1288,7 @@ pub fn draw_timeline(
     tracks::paint(&painter, &g, &rows, &heads, project, sel);
     tracks::paint_reorder(&painter, &g, &rows, &st);
     let display = Rect::from_min_size(rect.min, vec2(header_w, t.m.time_display_h.min(t.m.band_h)));
-    ruler::draw_time_display(&painter, display, project, crumbs.len() > 1);
+    ruler::draw_time_display(&painter, display, project, crumbs.len() > 1, opts.time_colors);
     if crumbs.len() > 1 {
         breadcrumb(ui, display, crumbs);
     }
@@ -1410,7 +1501,8 @@ fn paint_ghost(p: &Painter, g: &Geo, rows: &[Row], project: &Project, target: Op
     }
     for (v, i, c) in &plan.events {
         let Some(r) = rows.iter().chain(&extra).find(|r| r.is_video == *v && r.idx == *i) else { continue };
-        let color = if plan.refused { REFUSED } else { t.track_color(r.num) };
+        let color =
+            if plan.refused { REFUSED } else { t.track_color_of(project.timeline.tracks(r.is_video).get(r.idx).and_then(|t| t.color), r.num) };
         let x0 = g.to_x(c.position);
         let ev = Rect::from_min_max(pos2(x0, r.top + 1.0), pos2(g.to_x(c.position + c.duration).max(x0 + 1.0), r.top + r.h - 2.0));
         p.rect_filled(ev, 0.0, color.gamma_multiply(0.5));
@@ -2227,5 +2319,78 @@ mod tests {
         r.drops.os_dropped = true;
         r.frame(vec![]);
         assert!(r.drops.dropped_at.is_none() && r.drops.os_dropped);
+    }
+
+    /// R58: the Shuffle tool: dragging an event past the middle of the next one swaps them, in one undo step.
+    #[test]
+    fn shuffle_tool_swaps_events() {
+        let mut r = Rig::new();
+        r.opts.tool = EditTool::Shuffle;
+        r.project.timeline.video_tracks[0].clips.push(Clip::new("d", 6.0, 2.0));
+        // c is 2..6 (x 415..735): dragged 2 s later, its end (8) passes d's middle (7).
+        r.drag(pos2(575.0, 90.0), pos2(735.0, 90.0));
+        let at: Vec<(String, f64)> = r.project.timeline.video_tracks[0].clips.iter().map(|c| (c.name.clone(), c.position)).collect();
+        assert_eq!(at, [("d".to_string(), 2.0), ("c".to_string(), 4.0)]);
+        assert_eq!(r.history.lens().0, 1);
+    }
+
+    /// R58: the Split Trim tool: a click splits the event there; a drag splits where pressed and trims the dragged side.
+    #[test]
+    fn split_trim_tool_splits_and_trims() {
+        let mut r = Rig::new();
+        r.opts.tool = EditTool::SplitTrim;
+        r.click(pos2(575.0, 90.0), Modifiers::NONE); // 4 s
+        let spans = |r: &Rig| r.project.timeline.video_tracks[0].clips.iter().map(|c| (c.position, c.duration)).collect::<Vec<_>>();
+        assert_eq!(spans(&r), [(2.0, 2.0), (4.0, 2.0)]);
+        assert_eq!(r.history.lens().0, 1);
+        // Pressed at 3 s inside the first part, dragged back to 2.5 s: it splits at 3 and the part before ends at 2.5.
+        r.drag(pos2(495.0, 90.0), pos2(455.0, 90.0));
+        assert_eq!(spans(&r), [(2.0, 0.5), (3.0, 1.0), (4.0, 2.0)]);
+        assert_eq!(r.history.lens().0, 2);
+    }
+
+    /// R58: the Zoom tool: a band zooms to its time span without moving or selecting events; a click zooms in.
+    #[test]
+    fn zoom_tool_zooms_to_the_band() {
+        let mut r = Rig::new();
+        r.opts.tool = EditTool::Zoom;
+        let zoom = r.project.timeline.zoom;
+        r.drag(pos2(415.0, 60.0), pos2(575.0, 100.0)); // 2 s .. 4 s, over the event
+        let tl = &r.project.timeline;
+        assert!((tl.scroll_x - 2.0).abs() < 1e-6 && tl.zoom > zoom * 2.0, "{} {}", tl.scroll_x, tl.zoom);
+        assert_eq!((r.clip().position, r.history.lens().0), (2.0, 0));
+        assert!(r.sel.clips.is_empty());
+        let z = r.project.timeline.zoom;
+        r.click(pos2(600.0, 90.0), Modifiers::NONE);
+        assert!((r.project.timeline.zoom - z * 2.0).abs() < 1e-9 && r.sel.clips.is_empty());
+    }
+
+    /// R58: Slip All Takes: an Alt+drag slips the inactive takes with the active one.
+    #[test]
+    fn slip_all_takes_drag() {
+        let mut r = Rig::new();
+        r.project.timeline.video_tracks[0].clips[0].in_point = 5.0;
+        r.project.timeline.video_tracks[0].clips[0].takes = vec![crate::project::Take { media_id: "m2".into(), in_point: 8.0, name: "B".into() }];
+        let alt = Modifiers { alt: true, ..Default::default() };
+        r.drag_mod(pos2(575.0, 90.0), pos2(495.0, 90.0), alt); // the media moves 1 s left under the event
+        assert_eq!((r.clip().in_point, r.clip().takes[0].in_point), (6.0, 8.0), "off: the active take alone");
+        r.opts.slip_all_takes = true;
+        r.drag_mod(pos2(575.0, 90.0), pos2(495.0, 90.0), alt);
+        assert_eq!((r.clip().in_point, r.clip().takes[0].in_point), (7.0, 9.0), "on: every take");
+    }
+
+    /// R58: Expand Track Layers: an event overlapping the one before it sits on the B row and is hit there.
+    #[test]
+    fn expanded_layers_hit_their_own_row() {
+        let mut r = Rig::new();
+        r.project.timeline.video_tracks[0].clips.push(Clip::new("e", 5.0, 3.0)); // overlaps c (2..6) from 5 s
+        let (c, e) = (r.project.timeline.video_tracks[0].clips[0].id.clone(), r.project.timeline.video_tracks[0].clips[1].id.clone());
+        r.click(pos2(695.0, 60.0), Modifiers::NONE); // 5.5 s, upper half
+        assert_eq!(r.sel.clips, std::slice::from_ref(&e), "not expanded: the later event is on top");
+        r.project.timeline.video_tracks[0].expanded = true;
+        r.click(pos2(695.0, 60.0), Modifiers::NONE);
+        assert_eq!(r.sel.clips, [c], "the A row");
+        r.click(pos2(695.0, 100.0), Modifiers::NONE);
+        assert_eq!(r.sel.clips, [e], "the B row");
     }
 }

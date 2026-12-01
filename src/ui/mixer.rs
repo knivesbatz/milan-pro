@@ -365,7 +365,7 @@ fn strips(project: &Project, t: &Theme, prefs: &ConsolePrefs) -> Vec<(Strip, Str
         let n0 = tl.video_tracks.len();
         for (i, tr) in tl.audio_tracks.iter().enumerate() {
             let name = if tr.name.is_empty() { format!("{}", n0 + i + 1) } else { format!("{}: {}", n0 + i + 1, tr.name) };
-            v.push((Strip::Track(tr.id.clone()), name, t.track_color(n0 + i)));
+            v.push((Strip::Track(tr.id.clone()), name, t.track_color_of(tr.color, n0 + i)));
         }
     }
     if prefs.inputs {

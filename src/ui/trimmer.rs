@@ -92,6 +92,19 @@ fn add_to_timeline(project: &mut Project, history: &mut History, idx: usize, ran
     }
 }
 
+/// R58: the Trimmer's Fit to Fill: the range is added at the start of the timeline's time selection `(a, b)` and plays in
+/// its length (`edit::fit_to_fill`); the cursor goes to its end. One undo step.
+fn fit_to_fill(project: &mut Project, history: &mut History, idx: usize, range: (f64, f64), (a, b): (f64, f64), still_len: f64) {
+    let video = project.media_pool[idx].media_type != MediaType::Audio;
+    let before = project.clone();
+    let ids = edit::drop_media(project, &[idx], Some(range), Some((video, 0)), a, still_len, false);
+    if !ids.is_empty() {
+        edit::fit_to_fill(project, &ids, b - a);
+        history.push(before);
+        project.timeline.cursor_position = b;
+    }
+}
+
 pub fn draw_trimmer_toolbar(ui: &mut Ui, tr: &mut Trimmer) {
     let label = tr.current.as_ref().map_or("(no media)".to_owned(), |p| {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -425,7 +438,14 @@ fn transport(
         if item(ui, "Add to Timeline up to Cursor (Shift+A)", true) {
             add_to_timeline(project, history, idx, tr.range(m), true, still_len, xfade);
         }
-        off(ui, "Fit to Fill", NotPlanned("R58"));
+        // R58: the in/out range fills the timeline's time selection, its rate changed to fit; one undo step.
+        let span = project.timeline.loop_region.filter(|(a, b)| b > a);
+        let fit = ui.add_enabled(span.is_some(), Button::new("Fit to Fill")).on_disabled_hover_text("Make a time selection on the timeline to fill");
+        if fit.clicked() {
+            if let Some(span) = span {
+                fit_to_fill(project, history, idx, tr.range(m), span, still_len);
+            }
+        }
         // The in/out range (or the whole media) becomes a new item in Project Media; one undo step.
         if item(ui, "Create Subclip", m.media_type != MediaType::Image && m.generator.is_none()) {
             let (before, (a, b)) = (project.clone(), tr.range(m));
@@ -444,4 +464,21 @@ fn transport(
             (tr.mark_in, tr.mark_out) = (None, None);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R58: Fit to Fill adds the Trimmer's range at the time selection's start, playing in its length: one undo step.
+    #[test]
+    fn fit_to_fill_fills_the_time_selection() {
+        let mut p = Project::new("t");
+        p.media_pool.push(MediaItem { id: "m".into(), name: "shot".into(), duration: 20.0, media_type: MediaType::Video, ..Default::default() });
+        let mut h = History::default();
+        fit_to_fill(&mut p, &mut h, 0, (4.0, 10.0), (2.0, 5.0), 5.0);
+        let c = &p.timeline.video_tracks[0].clips[0];
+        assert_eq!((c.position, c.duration, c.in_point, c.rate), (2.0, 3.0, 4.0, 2.0));
+        assert_eq!((h.lens().0, p.timeline.cursor_position), (1, 5.0));
+    }
 }

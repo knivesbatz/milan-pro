@@ -74,6 +74,8 @@ pub struct MeridianApp {
     exit_after_render: bool,
     exit_choice: Option<ui::render_queue::Guard>,
     new_tracks: Vec<(String, f64, u64)>,
+    /// R58: Apply Non-Real-Time Event FX renders waiting to become takes: (job id, event id, `project_serial`).
+    nrt_takes: Vec<(String, String, u64)>,
     /// Counts the projects opened in this window (New, Open, an import), so a late render lands in its own.
     project_serial: u64,
     settings: SettingsDialog,
@@ -553,6 +555,7 @@ impl MeridianApp {
             exit_after_render: false,
             exit_choice: None,
             new_tracks: Vec::new(),
+            nrt_takes: Vec::new(),
             project_serial: 0,
             settings: SettingsDialog::default(),
             autosave: Autosave::default(),
@@ -1776,5 +1779,113 @@ mod tests {
         // The last layout comes back at the next start.
         prefs.layouts.insert(layout_key("last"), d.layout(""));
         assert_eq!(last_dock(&prefs, &t).groups, saved);
+    }
+
+    /// R58: the event long tail's commands through the app: each edit is one undo step; Slip All Takes and the time
+    /// display's colours are preferences the timeline follows.
+    #[test]
+    fn r58_event_commands() {
+        use crate::project::{Clip, MediaItem, MediaType};
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let m = MediaItem {
+            id: "m".into(),
+            name: "clip".into(),
+            duration: 20.0,
+            media_type: MediaType::Video,
+            sample_rate: Some(48000),
+            ..Default::default()
+        };
+        app.project.media_pool.push(m.clone());
+        let mut v = Clip::from_media(&m, 2.0);
+        v.duration = 4.0;
+        let vid = v.id.clone();
+        app.project.timeline.video_tracks[0].clips.push(v);
+        app.sel.clips = vec![vid.clone()];
+        let st = app.cmd_state();
+        assert!([Command::AddMissingStream, Command::SyncByMoving, Command::RedEyeReduction].iter().all(|c| st.enabled(*c)));
+        assert!(!st.enabled(Command::ApplyNrtFx) && !st.enabled(Command::SyncLinkCreate), "no audio event; one event");
+        // Add Missing Stream: the audio half, grouped with it.
+        app.exec(&ctx, Command::AddMissingStream);
+        let a = app.project.timeline.audio_tracks[0].clips[0].clone();
+        assert!(a.group.is_some() && a.group == app.project.clip(&vid).unwrap().group && app.history.lens().0 == 1);
+        // Nudged half a second late, the audio comes back in sync By Moving.
+        app.project.timeline.audio_tracks[0].clips[0].position = 2.5;
+        app.sel.clips = vec![a.id.clone()];
+        app.exec(&ctx, Command::SyncByMoving);
+        assert_eq!((app.project.clip(&a.id).unwrap().position, app.history.lens().0), (2.0, 2));
+        // A sync link from the audio to the video (the focus, last), and back off.
+        app.sel.clips = vec![a.id.clone(), vid.clone()];
+        app.exec(&ctx, Command::SyncLinkCreate);
+        assert_eq!((app.project.clip(&a.id).unwrap().sync_parent.as_deref(), app.history.lens().0), (Some(vid.as_str()), 3));
+        app.exec(&ctx, Command::SyncLinkRemove);
+        assert!(app.project.clip(&a.id).unwrap().sync_parent.is_none() && app.history.lens().0 == 4);
+        // Red Eye Reduction: the FX on the video event, its FX window open; a second time adds no second one.
+        app.sel.clips = vec![vid.clone()];
+        app.exec(&ctx, Command::RedEyeReduction);
+        let reds = |app: &MeridianApp| app.project.clip(&vid).unwrap().fx.iter().filter(|f| f.plugin == crate::engine::plugins::RED_EYE).count();
+        assert!(reds(&app) == 1 && app.fx_win.is_some() && app.history.lens().0 == 5);
+        app.exec(&ctx, Command::RedEyeReduction);
+        assert!(reds(&app) == 1 && app.history.lens().0 == 5);
+        // Apply Non-Real-Time Event FX on an audio event without FX: nothing is rendered.
+        app.sel.clips = vec![a.id.clone()];
+        app.exec(&ctx, Command::ApplyNrtFx);
+        assert!(app.nrt_takes.is_empty() && app.message.is_some());
+        // Options › Slip All Takes and the time display's colours: preferences the timeline gets.
+        app.exec(&ctx, Command::SlipAllTakes);
+        app.exec(&ctx, Command::TimeDisplayColor(true, Some([1, 2, 3])));
+        let (o, st) = (app.edit_opts(), app.cmd_state());
+        assert!(o.slip_all_takes && o.time_colors == [Some([1, 2, 3]), None] && st.checked(Command::SlipAllTakes) == Some(true));
+        assert_eq!(st.checked(Command::TimeDisplayColor(false, None)), Some(true));
+        app.exec(&ctx, Command::TimeDisplayColor(true, None));
+        assert_eq!(app.prefs.time_display_colors, [None, None]);
+        assert_eq!(app.history.lens().0, 5, "preferences are no undo steps");
+    }
+
+    /// R58 acceptance (needs FFmpeg): Apply Non-Real-Time Event FX renders an audio event with its FX (a 0.1 s delay,
+    /// all wet) to a WAV beside its media, which becomes the event's active take with its FX bypassed: one undo step.
+    /// `cargo test --release -- --ignored apply_nrt_fx_renders_a_new_take`
+    #[test]
+    #[ignore]
+    fn apply_nrt_fx_renders_a_new_take() {
+        use crate::project::{Clip, Curve, Keyframe, Keyframes};
+        let dir = std::env::temp_dir().join("milan-agent").join("r58").join(format!("nrt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("tone.wav");
+        let ok = crate::engine::proc::ffmpeg()
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=4", "-c:a", "pcm_s16le"])
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let m = crate::media::probe_media(&src).unwrap();
+        let (mut app, ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        let mut c = Clip::from_media(&m, 1.0);
+        (c.duration, c.in_point) = (2.0, 1.0);
+        let mut fx = crate::engine::plugins::new_fx(crate::engine::plugins::find("milan.afx.delay").unwrap(), None);
+        for (k, v) in [("delay", 100.0), ("feedback", 0.0), ("wet", 1.0), ("dry", 0.0)] {
+            fx.params.insert(k.into(), Keyframes { keys: vec![Keyframe { t: 0.0, v, curve: Curve::Linear }] });
+        }
+        c.fx = vec![fx];
+        let id = c.id.clone();
+        app.project.media_pool.push(m);
+        app.project.timeline.audio_tracks[0].clips.push(c);
+        app.sel.clips = vec![id.clone()];
+        app.exec(&ctx, Command::ApplyNrtFx);
+        assert_eq!(app.nrt_takes.len(), 1, "{:?}", app.message);
+        let start = std::time::Instant::now();
+        while !app.nrt_takes.is_empty() && start.elapsed().as_secs() < 120 {
+            app.tick_renders(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let out = dir.join("tone FX.wav");
+        assert!(out.exists(), "{:?}", app.message);
+        let c = app.project.clip(&id).unwrap();
+        let take = app.project.media_pool.iter().find(|x| Some(&x.id) == c.media_id.as_ref()).unwrap();
+        assert_eq!((take.path.as_path(), c.in_point, c.takes.len()), (out.as_path(), 0.0, 1));
+        assert!((take.duration - 2.0).abs() < 0.05 && !c.fx[0].enabled && app.history.lens().0 == 1, "{}", take.duration);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

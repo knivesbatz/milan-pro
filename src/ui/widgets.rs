@@ -784,11 +784,17 @@ pub fn lcd_digits(p: &Painter, at: Pos2, align: Align2, text: &str, h: f32, lit:
 /// A read-out value on an LCD: segmented digits `h` px tall when `text` is all digits, else Tahoma Bold at the size
 /// that matches (`lcd.digits` lit, `lcd.ghost` unlit). Returns the painted rect.
 pub fn lcd_value(p: &Painter, at: Pos2, align: Align2, text: &str, h: f32) -> Rect {
+    lcd_value_in(p, at, align, text, h, theme::get().lcd.digits)
+}
+
+/// `lcd_value` in `color` (R58: the time display's Text Color); the unlit segments are a faint copy of it.
+pub fn lcd_value_in(p: &Painter, at: Pos2, align: Align2, text: &str, h: f32, color: Color32) -> Rect {
     let t = theme::get();
+    let ghost = if color == t.lcd.digits { t.lcd.ghost } else { color.gamma_multiply(0.12) };
     if lcd_paintable(text) {
-        lcd_digits(p, at, align, text, h, t.lcd.digits, t.lcd.ghost)
+        lcd_digits(p, at, align, text, h, color, ghost)
     } else {
-        p.text(at, align, text, t.bold((h * 0.8).round().max(11.0)), t.lcd.digits)
+        p.text(at, align, text, t.bold((h * 0.8).round().max(11.0)), color)
     }
 }
 

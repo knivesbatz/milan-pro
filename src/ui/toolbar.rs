@@ -7,7 +7,7 @@ use super::EditTool;
 use super::dock::Panel;
 use super::icons::{Icon, paint_icon};
 use super::keymap::Command;
-use super::menus::{NotPlanned, Why, send};
+use super::menus::{Why, send};
 use super::theme;
 use super::transport::Playback;
 
@@ -254,7 +254,7 @@ pub const BUTTONS: &[Btn] = &[
     b("NormalTool", Icon::NormalEdit, "Normal Edit Tool", Command::NormalTool),
     b("EnvelopeTool", Icon::EnvelopeEdit, "Envelope Edit Tool", Command::Tool(EditTool::Envelope)),
     b("SelectionTool", Icon::SelectionEdit, "Selection Edit Tool", Command::Tool(EditTool::Selection)),
-    Btn { id: "ZoomTool", icon: Icon::ZoomEdit, name: "Zoom Edit Tool", cmd: None, inert: Some(NotPlanned("R58")) },
+    b("ZoomTool", Icon::ZoomEdit, "Zoom Edit Tool", Command::Tool(EditTool::Zoom)),
     b("Delete", Icon::Delete, "Delete", Command::Delete),
     b("Trim", Icon::Trim, "Trim to Time Selection", Command::Trim),
     b("TrimStart", Icon::TrimStart, "Trim Start", Command::TrimStart),
@@ -374,18 +374,20 @@ pub fn draw_buttons(ui: &mut Ui, ids: &[&'static str], project: &mut Project, hi
                     send(ui.ctx(), c);
                 }
             }
-            // A radio group with the Envelope and Selection tools; ▾ also lists the tools that act on its drags.
+            // A radio group with the Envelope, Selection and Zoom tools; ▾ also lists the tools that act on its drags.
             "NormalTool" => {
-                let normal = !matches!(st.tool, EditTool::Envelope | EditTool::Selection);
+                let normal = st.tool.normal();
                 let (m, a) = split_button(ui, b.icon, &text, true, normal);
                 if m.clicked() {
                     send(ui.ctx(), c);
                 }
                 arrow_menu(ui, &a, |ui| {
                     super::menus::cmd(ui, "&Normal", Command::NormalTool);
+                    super::menus::cmd(ui, "S&huffle", Command::Tool(EditTool::Shuffle));
                     super::menus::cmd(ui, "Sl&ip", Command::Tool(EditTool::Slip));
                     super::menus::cmd(ui, "Sli&de", Command::Tool(EditTool::Slide));
                     super::menus::cmd(ui, "Time &Stretch/Compress", Command::Tool(EditTool::Stretch));
+                    super::menus::cmd(ui, "Split &Trim", Command::Tool(EditTool::SplitTrim));
                 });
             }
             "AutoRipple" => {

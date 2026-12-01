@@ -9,16 +9,28 @@ use super::{Geo, Rename, TlState, SNAP_PX};
 
 /// Time display at the top of the track list (§5.9.1): the cursor timecode right-aligned with 8 px padding.
 /// `crumbs`: R6b's breadcrumb runs along the top, so the time sits lower.
-pub(super) fn draw_time_display(p: &Painter, r: Rect, project: &Project, crumbs: bool) {
+/// R58: `colors` are the time display menu's Text Color and Background Color (None: the look's).
+pub(super) fn draw_time_display(p: &Painter, r: Rect, project: &Project, crumbs: bool, colors: [Option<[u8; 3]>; 2]) {
     let t = theme::get();
     // The big LCD (UI_SPEC.md §5): a navy read-out well with its dot grid on the chrome, segmented digits.
     crate::ui::widgets::metal(p, r, &t.metal);
     let well = r.shrink2(vec2(3.0, 4.0));
-    crate::ui::widgets::lcd_well(p, well, true, true);
+    let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+    match colors[1] {
+        Some(bg) => {
+            p.rect_filled(well, t.m.r_ctl as f32, rgb(bg));
+            crate::ui::widgets::lcd_well_edge(p, well);
+        }
+        None => crate::ui::widgets::lcd_well(p, well, true, true),
+    }
     let cy = r.center().y.round();
     let tc = project.settings.ruler_time(project.timeline.cursor_position);
     let (y, h) = if crumbs { (cy + 7.0, 13.0) } else { (cy, (well.height() - 12.0).clamp(11.0, 22.0)) };
-    crate::ui::widgets::lcd_value(&p.with_clip_rect(well), pos2(well.max.x - 8.0, y), Align2::RIGHT_CENTER, &tc, h);
+    let at = pos2(well.max.x - 8.0, y);
+    match colors[0] {
+        Some(c) => _ = crate::ui::widgets::lcd_value_in(&p.with_clip_rect(well), at, Align2::RIGHT_CENTER, &tc, h, rgb(c)),
+        None => _ = crate::ui::widgets::lcd_value(&p.with_clip_rect(well), at, Align2::RIGHT_CENTER, &tc, h),
+    }
 }
 
 /// (loop bar, marker bar, ruler) rows of the band. The ruler stands on the band's bottom, under the CD layout and

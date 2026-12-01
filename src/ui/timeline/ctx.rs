@@ -9,7 +9,7 @@ use crate::history::History;
 use crate::project::*;
 use crate::ui::{EnvSel, Selection};
 use super::super::keymap::Command::*;
-use super::super::menus::{self, Fixed, M, M::*, Mark, NotPlanned, cmd, entry, inert, off, sep, sub};
+use super::super::menus::{self, Fixed, M, M::*, Mark, NotPlanned, cmd, entry, off, sep, sub};
 use super::super::theme;
 use super::ruler::band_rows;
 use super::{FADE_PX, GROUP_H, Geo, Head, Rename, Row, TlState, envelopes};
@@ -98,9 +98,16 @@ fn target(g: &Geo, rows: &[Row], heads: &[Head], project: &Project, sel: &Select
     }
     if g.lanes.contains(p) {
         let time = g.to_time(p.x);
-        // A fade handle: the top corner zone `hit_clip` drags the fade from.
-        let fade = row.filter(|r| p.y >= r.top + 1.0 && p.y - r.top - 1.0 <= FADE_PX).and_then(|r| {
-            tl.tracks(r.is_video)[r.idx].clips.iter().rev().find_map(|c| {
+        // A fade handle: the top corner zone `hit_clip` drags the fade from (R58: of the event's own row when the
+        // track's layers are expanded).
+        let fade = row.and_then(|r| {
+            let track = &tl.tracks(r.is_video)[r.idx];
+            let layers = super::track_layers(track);
+            track.clips.iter().enumerate().rev().find_map(|(j, c)| {
+                let top = super::ev_span(r, layers.as_ref().map(|l| l[j])).0;
+                if p.y < top || p.y - top > FADE_PX {
+                    return None;
+                }
                 let (x0, x1) = (g.to_x(c.position), g.to_x(c.position + c.duration));
                 let (fi, fo) = (x0 + (c.fade_in * g.pps) as f32, x1 - (c.fade_out * g.pps) as f32);
                 if p.x < x0 || p.x > x1 {
@@ -244,10 +251,19 @@ pub(super) fn menu(
         Target::Fade(ref id, is_in) => {
             sub(ui, if is_in { "Fade &In" } else { "Fade &Out" }, true, |ui| {
                 let dir = if is_in { "in from" } else { "out to" };
-                for db in ["6.0 dB", "0 dB", "-Inf dB"] {
-                    off(ui, &format!("Fade {dir} {db}"), NotPlanned("R58"));
+                // R58: an audio fade's start (fade-in) or end (fade-out) level, relative to the event's level.
+                if project.find_clip(id).is_some_and(|r| !r.is_video) {
+                    let cur = project.clip(id).map(|c| if is_in { c.fade_in_db } else { c.fade_out_db });
+                    for (label, db) in [("6.0 dB", Some(6.0)), ("0 dB", Some(0.0)), ("-Inf dB", None)] {
+                        if entry(ui, &format!("Fade {dir} {label}"), "", true, Mark::Radio(cur == Some(db))) {
+                            let before = project.clone();
+                            if edit::set_fade_level(project, id, is_in, db) {
+                                history.push(before);
+                            }
+                        }
+                    }
+                    sep(ui);
                 }
-                sep(ui);
                 let cur = project.clip(id).map(|c| if is_in { c.fade_in_curve } else { c.fade_out_curve });
                 for (name, curve) in
                     [("&Linear", Curve::Linear), ("S&mooth", Curve::Smooth), ("&Fast", Curve::Fast), ("&Slow", Curve::Slow), ("S&harp", Curve::Sharp)]
@@ -260,7 +276,13 @@ pub(super) fn menu(
                     }
                 }
                 sep(ui);
-                off(ui, "Reset ASR", NotPlanned("R58"));
+                // R58: attack, sustain and release back to their defaults: no fades, 0 dB (or full opacity).
+                if entry(ui, "Reset ASR", "", true, Mark::None) {
+                    let before = project.clone();
+                    if edit::reset_asr(project, id) {
+                        history.push(before);
+                    }
+                }
             });
         }
         Target::EnvPoint(ref track, kind, k) => env_point(ui, project, history, sel, st, track, kind, k),
@@ -356,7 +378,10 @@ pub(super) fn menu(
         }
         Target::LoopBar => menus::show(ui, LOOP_BAR),
         Target::Ruler => menus::show(ui, menus::RULER_MENU),
-        Target::TimeDisplay => menus::show(ui, TIME_DISPLAY),
+        Target::TimeDisplay => {
+            menus::show(ui, TIME_DISPLAY);
+            time_display_colors(ui);
+        }
         Target::Drop(ref req) => drop_menu(ui, project, history, sel, drops, req),
     });
 }
@@ -769,15 +794,70 @@ fn track_group(ui: &mut Ui, project: &mut Project, history: &mut History, sel: &
 fn track_group_and_color(ui: &mut Ui, project: &mut Project, history: &mut History, sel: &[String], st: &mut TlState, v: bool, i: usize) {
     let gid = project.timeline.tracks(v).get(i).and_then(|t| project.timeline.group_of(&t.id)).map(|g| g.id.clone());
     sub(ui, "Track &Group", true, |ui| track_group(ui, project, history, sel, st, gid));
+    // R58: Color A-H or a custom colour, on the clicked track (every selected track when it is one of them); one undo
+    // step for a pick, and one for a drag in the custom colour picker.
     sub(ui, "Trac&k Display Color", true, |ui| {
         let t = theme::get();
+        let Some(tr) = project.timeline.tracks(v).get(i) else { return };
+        let ids = if sel.contains(&tr.id) { sel.to_vec() } else { vec![tr.id.clone()] };
+        let (cur, num) = (tr.color, if v { i } else { project.timeline.video_tracks.len() + i });
+        let mut pick = None;
         for (k, name) in ["Color A", "Color B", "Color C", "Color D", "Color E", "Color F", "Color G", "Color H"].into_iter().enumerate() {
-            let r = ui.add(Button::new(format!("        {name}")).sense(Sense::hover())).rect;
-            ui.painter().rect_filled(Rect::from_min_size(r.left_center() + vec2(8.0, -6.0), vec2(16.0, 12.0)), 0.0, t.track_colors[k]);
+            let resp = ui.add(Button::new(format!("        {name}")));
+            let swatch = Rect::from_min_size(resp.rect.left_center() + vec2(8.0, -6.0), vec2(16.0, 12.0));
+            ui.painter().rect_filled(swatch, 0.0, t.track_colors[k]);
+            if cur == Some(TrackColor::Palette(k as u8)) {
+                ui.painter().rect_stroke(swatch.expand(2.0), 0.0, Stroke::new(1.0_f32, t.text), StrokeKind::Outside);
+            }
+            if resp.clicked() {
+                pick = Some(TrackColor::Palette(k as u8));
+                ui.close_menu();
+            }
         }
         sep(ui);
-        off(ui, "Custom...", NotPlanned("R58"));
+        sub(ui, "&Custom", true, |ui| {
+            if !ui.input(|i| i.pointer.any_down()) {
+                st.fade_edit = false;
+            }
+            let mut c = t.track_color_of(cur, num);
+            if color_picker::color_picker_color32(ui, &mut c, color_picker::Alpha::Opaque) {
+                let [r, g, b, _] = c.to_srgba_unmultiplied();
+                let before = project.clone();
+                if edit::set_track_color(project, &ids, Some(TrackColor::Custom([r, g, b]))) && !st.fade_edit {
+                    history.push(before);
+                    st.fade_edit = true;
+                }
+            }
+        });
+        if let Some(c) = pick {
+            let before = project.clone();
+            if edit::set_track_color(project, &ids, Some(c)) {
+                history.push(before);
+            }
+        }
     });
+}
+
+/// R58: the time display menu's Text Color and Background Color: Default, or a colour picked in Custom (a preference,
+/// sent to the app; no undo step).
+fn time_display_colors(ui: &mut Ui) {
+    let st = menus::state(ui.ctx());
+    for (text, label) in [(true, "Te&xt Color"), (false, "&Background Color")] {
+        sub(ui, label, true, |ui| {
+            let cur = st.time_colors[!text as usize];
+            if entry(ui, "&Default", "", true, Mark::Radio(cur.is_none())) {
+                menus::send(ui.ctx(), TimeDisplayColor(text, None));
+            }
+            sub(ui, "&Custom", true, |ui| {
+                let t = theme::get();
+                let mut c = cur.map_or(if text { t.lcd.digits } else { t.lcd.deep }, |[r, g, b]| Color32::from_rgb(r, g, b));
+                if color_picker::color_picker_color32(ui, &mut c, color_picker::Alpha::Opaque) {
+                    let [r, g, b, _] = c.to_srgba_unmultiplied();
+                    menus::send(ui.ctx(), TimeDisplayColor(text, Some([r, g, b])));
+                }
+            });
+        });
+    }
 }
 
 fn track_header(ui: &mut Ui, project: &mut Project, history: &mut History, sel: &[String], st: &mut TlState, v: bool, i: usize) {
@@ -802,7 +882,13 @@ fn track_header(ui: &mut Ui, project: &mut Project, history: &mut History, sel: 
         sep(ui);
         sub(ui, "&Switches", true, |ui| switches(ui, project, history, v, i));
         sub(ui, "Fade &Colors", true, |ui| fade_colors(ui, project, history, st, i));
-        inert(ui, "E&xpand Track Layers", Mark::Check(false), NotPlanned("R58"));
+        // R58: the events on an A and a B row (VEGAS's A/B roll view); one undo step.
+        if entry(ui, "E&xpand Track Layers", "", true, Mark::Check(project.timeline.video_tracks[i].expanded)) {
+            let (before, id) = (project.clone(), project.timeline.video_tracks[i].id.clone());
+            if edit::toggle_expanded(project, &id) {
+                history.push(before);
+            }
+        }
         sep(ui);
         cmd(ui, "Set De&fault Track Properties...", DefaultTrackFx);
         sep(ui);
@@ -1034,14 +1120,14 @@ const EVENT_TAIL: &[M] = &[
     Sub("T&ake", menus::TAKE),
     Sub("&Group", menus::GROUP),
     Sub("&Stream", menus::STREAM),
-    Sub("&Synchronize", &[X("By Moving", NotPlanned("R58")), X("By Slipping", NotPlanned("R58"))]),
-    X("Create Sync &Link with Selected Events", NotPlanned("R58")),
-    X("Remove Sync Link from Selected Events", NotPlanned("R58")),
+    Sub("&Synchronize", &[C("By &Moving", SyncByMoving), C("By &Slipping", SyncBySlipping)]),
+    C("Create Sync &Link with Selected Events", SyncLinkCreate),
+    C("Remove Sync Link from Selected Events", SyncLinkRemove),
     S,
     C("&Properties...", EventProperties),
     S,
     C("Motion Tracking", MotionTracking),
-    X("Add Missing Stream for Selected Event", NotPlanned("R58")),
+    C("Add Missing Stream for Selected Event", AddMissingStream),
     C("Open Nested Timeline", NestedOpen),
     X("Beat Detection", NotPlanned("R57")),
 ];
@@ -1056,7 +1142,7 @@ const VIDEO_EVENT: &[M] = &[
     S,
     C("Video Event Pan/C&rop...", EventPanCrop),
     C("Video &Event FX...", VideoEventFx),
-    X("Red E&ye Reduction...", NotPlanned("R58")),
+    C("Red E&ye Reduction...", RedEyeReduction),
     Inline(EVENT_SHARED),
     C("Create Su&bclip", CreateSubclip),
     C("Detect Scenes and Split...", DetectScenesSplit),
@@ -1081,7 +1167,7 @@ const AUDIO_EVENT: &[M] = &[
     C("Select &in Project Media List", EventSelectInMedia),
     S,
     C("Audio Event &FX...", AudioEventFx),
-    X("Apply Non-Real-Time Event FX...", NotPlanned("R58")),
+    C("Apply Non-Real-Time Event FX...", ApplyNrtFx),
     Inline(EVENT_SHARED),
     C("Create Su&bclip", CreateSubclip),
     C("&Reverse", EventReverse),
@@ -1144,8 +1230,7 @@ const TIME_DISPLAY: &[M] = &[
     S,
     Sub("Time Format", menus::RULER_FORMATS),
     S,
-    Sub("Text Color", &[R("Default", true, NotPlanned("R58")), X("Custom...", NotPlanned("R58"))]),
-    Sub("Background Color", &[R("Default", true, NotPlanned("R58")), X("Custom...", NotPlanned("R58"))]),
+    // Text Color and Background Color follow (`time_display_colors`).
 ];
 
 /// The tables of the timeline's right-click menus, for the Unfinished Features list.

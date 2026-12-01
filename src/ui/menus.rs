@@ -187,6 +187,9 @@ pub struct CmdState {
     pub metronome: bool,
     /// R48: View › Interface Scale (percent; 0 = Auto).
     pub ui_scale: u16,
+    /// R58: Options › Slip All Takes; the time display's Text Color and Background Color (None: Default).
+    pub slip_all_takes: bool,
+    pub time_colors: [Option<[u8; 3]>; 2],
 }
 
 impl CmdState {
@@ -355,6 +358,12 @@ impl CmdState {
             // R39.
             InsertSubtitles => true,
             InsertSubtitlesRegions => self.named_regions,
+            // R58.
+            SyncByMoving | SyncBySlipping | SyncLinkRemove | AddMissingStream => self.clip,
+            SyncLinkCreate => self.n_sel >= 2,
+            RedEyeReduction => self.video_clip,
+            ApplyNrtFx => self.audio_clip,
+            SlipAllTakes | TimeDisplayColor(..) => true,
             ExportSubtitles => self.subtitle_tracks,
             Window(_) | ShowWindow(_) => true,
             _ => false,
@@ -419,6 +428,8 @@ impl CmdState {
             MarkerLabels => self.marker_labels,
             EventLength => self.event_length,
             Metronome => self.metronome,
+            SlipAllTakes => self.slip_all_takes,
+            TimeDisplayColor(text, c) => self.time_colors[!text as usize] == c,
             Multicam => self.multicam,
             MulticamAudio => self.multicam_audio,
             MulticamFullFrame => self.multicam_full,
@@ -836,15 +847,15 @@ const SELECT: &[M] = &[
 
 const TOOLS_SUB: &[M] = &[
     C("&Normal Edit Tool", NormalTool),
-    R("S&huffle Tool", false, NotPlanned("R58")),
+    C("S&huffle Tool", Tool(EditTool::Shuffle)),
     C("Sl&ip Tool", Tool(EditTool::Slip)),
     C("Sli&de Tool", Tool(EditTool::Slide)),
     C("Time Stretch/&Compress Tool", Tool(EditTool::Stretch)),
-    R("Split &Trim Tool", false, NotPlanned("R58")),
+    C("Split &Trim Tool", Tool(EditTool::SplitTrim)),
     S,
     C("&Envelope", Tool(EditTool::Envelope)),
     C("&Selection", Tool(EditTool::Selection)),
-    R("&Zoom", false, NotPlanned("R58")),
+    C("&Zoom", Tool(EditTool::Zoom)),
     S,
     C("Ne&xt Tool", NextTool),
     C("&Previous Tool", PrevTool),
@@ -1117,7 +1128,7 @@ pub const TOOLS: &[M] = &[
             C("Edit Source Pro&ject", NestedOpen),
             S,
             C("Audio &Event FX...", AudioEventFx),
-            X("Apply Non-Real-Time Event &FX...", NotPlanned("R58")),
+            C("Apply Non-Real-Time Event &FX...", ApplyNrtFx),
             S,
             C("&Track FX...", AudioTrackFx),
             S,
@@ -1305,7 +1316,7 @@ pub const OPTIONS: &[M] = &[
     ),
     C("Lock En&velopes to Events", LockEnvelopes),
     C("I&gnore Event Grouping", IgnoreGrouping),
-    K("Slip All Ta&kes", false, NotPlanned("R58")),
+    C("Slip All Ta&kes", SlipAllTakes),
     S,
     C("&Loop Playback", Loop),
     C("Metr&onome", Metronome),
@@ -2259,7 +2270,9 @@ mod tests {
         // Every greyed menu row has a reason by construction (`X`, `K`, `R` carry one); the list has them all.
         let mut rows = Vec::new();
         greyed(MENUS[5].1, &mut rows);
-        assert!(rows.iter().any(|(l, w)| l == "Slip All Takes" && *w == NotPlanned("R58")), "{rows:?}");
+        // R58 built Slip All Takes and the rest of the event long tail: nothing waits on it any more.
+        assert!(!rows.iter().any(|(l, w)| l == "Slip All Takes" || *w == NotPlanned("R58")), "{rows:?}");
+        assert!(rows.iter().any(|(_, w)| *w == NotPlanned("R59")), "{rows:?}");
         // R18a built the Metronome and the other commands it named: nothing waits on it any more.
         assert!(!rows.iter().any(|(l, w)| l == "Metronome" || *w == Later("R18a")), "{rows:?}");
         // R1 built snapping, the grid and the ruler formats: nothing in the menus waits on it any more.
@@ -2301,7 +2314,8 @@ mod tests {
                 }
             }
         }
-        assert!(found > 110, "{found}"); // R49 settled about ten Later("R49") rows, 14.14 five NotPlanned("R57") ones
+        // R49 settled about ten Later("R49") rows, 14.14 five NotPlanned("R57") ones, R58 its 23 NotPlanned("R58") ones.
+        assert!(found > 90, "{found}");
     }
 
     /// R15: menus show the user's keys, and Customize Keyboard names commands by menu path.
