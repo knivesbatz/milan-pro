@@ -358,6 +358,9 @@ impl FxWindow {
         let title = self.title(project);
         let label = title.split(':').next().unwrap_or_default().to_string();
         let (mut msg, mut seek, mut op) = (None, None, None);
+        // Side-chain: a new source picked for an FX's side-chain input (Some(None): none), applied after the window.
+        let mut side_pick: Option<(String, Option<String>)> = None;
+        let tl = &project.timeline;
 
         let (_, close) = dialogs::tool_window(ctx, ID, &title, SIZE, |ui| {
             let full = ui.available_rect_before_wrap();
@@ -667,6 +670,35 @@ impl FxWindow {
                 ui.add(Label::new(RichText::new(format!("Channels: {line}")).color(super::theme::get().text_dim)).wrap())
                     .on_hover_text("VST3 and CLAP effects run in the layout of what they are on (mono, stereo, 5.1, 7.1) when they take it; the Plug-In Manager lists the layouts each one takes");
             }
+            // Side-chain: a VST3 / CLAP effect with a side-chain input hears a track or bus, after its FX and before its
+            // fader (Volume, Pan, Mute), on track, bus and master FX.
+            if aplug::find(&fx.plugin).is_some_and(|p| p.desc.sidechain > 0) {
+                ui.horizontal(|ui| {
+                    ui.label("Side-chain:");
+                    if matches!(self.target, FxTarget::Track(_) | FxTarget::Bus(_) | FxTarget::AudioMaster) {
+                        let cur = tl.audio.sidechains.get(&fx.id);
+                        let text = cur.map_or_else(|| "None".to_string(), |id| edit::node_name(tl, id));
+                        ui.add_enabled_ui(editable, |ui| {
+                            widgets::combo(ui, "fx_sidechain", 200.0, &text, |ui| {
+                                if ui.selectable_label(cur.is_none(), "None").clicked() {
+                                    side_pick = Some((fx.id.clone(), None));
+                                }
+                                for (id, name) in edit::sidechain_sources(tl) {
+                                    let why = edit::sidechain_refused(tl, &fx.id, &id);
+                                    let r = ui.add_enabled(why.is_none(), SelectableLabel::new(cur == Some(&id), &name));
+                                    if r.on_disabled_hover_text(why.unwrap_or_default()).clicked() {
+                                        side_pick = Some((fx.id.clone(), Some(id)));
+                                    }
+                                }
+                            });
+                        });
+                        ui.add(Label::new(RichText::new("after its FX, before its fader").color(super::theme::get().text_dim)))
+                            .on_hover_text("The source's sound after its FX and before its Volume, Pan and Mute (and their envelopes), lined up with this plug-in by delay compensation; a surround source is folded to stereo");
+                    } else {
+                        ui.add(Label::new(RichText::new("on track, bus and master FX only").color(super::theme::get().text_dim)).wrap());
+                    }
+                });
+            }
             ui.separator();
 
             // ---- Parameters ----
@@ -883,6 +915,15 @@ impl FxWindow {
         } else {
             let active = ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
             self.commit(project, history, list, active);
+        }
+        // Side-chain: one undo step; a loop is refused with its reason.
+        if let Some((fx, src)) = side_pick {
+            let before = project.clone();
+            match edit::set_sidechain(project, &fx, src.as_deref()) {
+                Ok(true) => history.push(before),
+                Ok(false) => {}
+                Err(why) => msg = Some(why),
+            }
         }
         if let (Some(id), Some(m)) = (parent.as_deref(), mode) {
             for (fx, key, v) in auto_writes {

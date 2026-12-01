@@ -4,7 +4,11 @@
 //! `aplug::Node`s (their blocks go through the plug-in host); `latency` is what the mixer compensates for a chain.
 //! Buses: on a node of another width (`Chain::run_node`) an external plug-in takes all of its channels at once, in the
 //! node's layout (`aplug::layout`), and a built-in runs over each stereo pair (R10a), a DSP per pair.
-// shortcut: parameters are read once per 1024-frame block; add per-sample smoothing if zipper noise is heard.
+//! Side-chain: an external plug-in with a side-chain input gets its source's sound with each block (`Chain::run_side`,
+//! `AudioFx::side`); ramps: it gets its FX's curves too (`AudioFx::automate`), so its parameters move within a block.
+// shortcut: a built-in's parameters are read once per 1024-frame block; add per-sample smoothing if zipper noise is
+// heard (VST3 and CLAP effects get sample-accurate ramps: `aplug`).
+use std::collections::HashMap;
 use crate::audio::RATE;
 use crate::plugins::{self, FxEval};
 use crate::project::Fx;
@@ -27,6 +31,12 @@ pub trait AudioFx: Send {
     }
     /// Buses: the next `process` buffers hold `ch` interleaved channels; `mono`: a mono node's two equal channels.
     fn layout(&mut self, _ch: usize, _mono: bool) {}
+    /// Side-chain: the next `process`'s side-chain input (interleaved stereo, as many frames as its buffer), or None
+    /// when nothing feeds it.
+    fn side(&mut self, _sc: Option<&[f32]>) {}
+    /// Ramps: the FX the next `process` plays, whose keyframes and automation an external plug-in follows within the
+    /// block (a built-in reads its values once per block).
+    fn automate(&mut self, _fx: &Fx) {}
 }
 
 /// The DSP of a built-in audio plug-in; None for any other id.
@@ -132,8 +142,31 @@ impl Chain {
     // shortcut: a built-in dynamics plug-in is not linked across the pairs of a 5.1 / 7.1 node.
     #[allow(clippy::too_many_arguments)]
     pub fn run_node(&mut self, fx: &[Fx], vals: &[Option<FxEval>], t: f64, buf: &mut [f32], ch: usize, mono: bool, scratch: &mut Vec<f32>) {
+        self.run_all(fx, vals, t, buf, ch, mono, scratch, None);
+    }
+
+    /// Side-chain: `run_on` where the FX of `side` (by FX id) hear their side-chain input this block (interleaved
+    /// stereo, as many frames as `buf`); the others hear none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_side(&mut self, fx: &[Fx], t: f64, buf: &mut [f32], ch: usize, mono: bool, scratch: &mut Vec<f32>, side: &HashMap<String, Vec<f32>>) {
+        let vals: Vec<Option<FxEval>> = fx.iter().map(|f| f.enabled.then(|| plugins::eval(f, t)).flatten()).collect();
+        self.run_all(fx, &vals, t, buf, ch, mono, scratch, Some(side));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_all(
+        &mut self,
+        fx: &[Fx],
+        vals: &[Option<FxEval>],
+        t: f64,
+        buf: &mut [f32],
+        ch: usize,
+        mono: bool,
+        scratch: &mut Vec<f32>,
+        side: Option<&HashMap<String, Vec<f32>>>,
+    ) {
         self.sync(fx);
-        for (s, p) in self.slots.iter_mut().zip(vals) {
+        for ((s, p), f) in self.slots.iter_mut().zip(vals).zip(fx) {
             let (Some(dsp), Some(p)) = (s.dsp.as_mut(), p) else {
                 s.idle = true;
                 continue;
@@ -150,6 +183,8 @@ impl Chain {
             dsp.at(t);
             if dsp.wide() {
                 dsp.layout(ch, mono);
+                dsp.side(side.and_then(|m| m.get(&s.id)).map(Vec::as_slice));
+                dsp.automate(f);
                 dsp.process(p, buf);
                 continue;
             }

@@ -787,6 +787,11 @@ pub struct AudioSettings {
     /// a bus, heard live (input monitoring) and never rendered. Not in the mix plan: the input monitor plays them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<Bus>,
+    /// Side-chain inputs: by FX id (a VST3 or CLAP effect with a side-chain input on an audio track, bus, assignable
+    /// FX chain or the master), the audio track or bus whose sound feeds it, taken after that track's or bus's FX and
+    /// before its fader (`edit::set_sidechain` refuses loops; the mix plan cuts one a later routing change made).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sidechains: BTreeMap<String, String>,
 }
 
 impl AudioSettings {
@@ -794,7 +799,7 @@ impl AudioSettings {
     pub const MAX_BUSES: usize = 26;
 
     fn is_empty(&self) -> bool {
-        self.buses.is_empty() && self.fx.is_empty() && self.inputs.is_empty()
+        self.buses.is_empty() && self.fx.is_empty() && self.inputs.is_empty() && self.sidechains.is_empty()
     }
 
     /// Something a track can send to (a bus or an assignable FX chain): the track headers show the multipurpose slider.
@@ -3219,7 +3224,7 @@ mod tests {
         a.monitor = Monitor::Auto;
         let mut inb = Bus::new("Input Bus A".into(), vec![fx("milan.afx.gate")]);
         inb.out = Out::Bus(bus.id.clone());
-        p.timeline.audio = AudioSettings { buses: vec![bus], fx: vec![fxb], inputs: vec![inb] };
+        p.timeline.audio = AudioSettings { buses: vec![bus], fx: vec![fxb], inputs: vec![inb], ..Default::default() };
         p.settings.ruler = Ruler { format: RulerFormat::MeasuresBeats, offset: 3600.0, tempo: 92.5, beats_per_measure: 3, beat_note: 8 };
         p.media_pool.push(MediaItem {
             id: "g".into(),

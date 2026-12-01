@@ -147,6 +147,27 @@ fn layouts_map_channels_to_milans_order() {
     assert_eq!(out, [2.0]);
 }
 
+/// Ramps: a moving parameter gets a point every `RAMP` frames, at each key and the frame before it (a Hold key steps
+/// on its own frame) and on the block's last frame; a block where it does not move gets none.
+#[test]
+fn ramps_have_a_point_every_32_frames_and_at_keys() {
+    let key = |t: f64, v: f32, curve| Keyframe { t, v, curve };
+    let lin = Keyframes { keys: vec![key(0.0, 0.0, Curve::Linear), key(0.1, 1.0, Curve::Linear)] };
+    let pts = ramp_points(&lin, 0.0, BLOCK, |v| v).expect("it moves");
+    assert_eq!(pts.iter().map(|p| p.0).collect::<Vec<_>>(), (0..BLOCK as u32).step_by(RAMP).chain([1023]).collect::<Vec<_>>());
+    assert!(pts.iter().all(|&(f, v)| (v - f as f32 / 4800.0).abs() < 1e-6), "{pts:?}");
+    // The values go through the control's resolution (a clamp here).
+    let clamped = ramp_points(&lin, 0.0, BLOCK, |v| v.min(0.1)).unwrap();
+    assert!(clamped.iter().all(|p| p.1 <= 0.1));
+    // A Hold key at 0.05 s, frame 352 of the block from frame 2048.
+    let hold = Keyframes { keys: vec![key(0.0, 0.25, Curve::Hold), key(0.05, 0.75, Curve::Hold)] };
+    let pts = ramp_points(&hold, 2048.0 / 48_000.0, BLOCK, |v| v).expect("it steps");
+    assert!(pts.contains(&(351, 0.25)) && pts.contains(&(352, 0.75)), "{pts:?}");
+    assert!(ramp_points(&hold, 0.0, BLOCK, |v| v).is_none(), "before the step");
+    assert!(ramp_points(&hold, 0.2, BLOCK, |v| v).is_none(), "after it");
+    assert!(ramp_points(&Keyframes { keys: vec![key(0.0, 1.0, Curve::Linear)] }, 0.0, BLOCK, |v| v).is_none(), "one key");
+}
+
 // ---- With the plug-in host and the test plug-ins. Run after `cargo build --release`.
 
 /// The test modules, built once, in a folder of their own under %TEMP%\milan-agent\r34\plugins.
@@ -265,10 +286,12 @@ fn vst3_and_clap_modules_are_scanned() {
     assert!(vst3.errors.is_empty(), "{:?}", vst3.errors);
     assert_eq!(
         vst3.audio.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
-        ["Milan Test Gain", "Milan Test Crash", "Milan Test Hang", "Milan Test Surround", "Milan Test Mono"]
+        ["Milan Test Gain", "Milan Test Crash", "Milan Test Hang", "Milan Test Surround", "Milan Test Mono", "Milan Test Ducker"]
     );
     // Buses: the layouts each one's main bus takes.
-    assert_eq!(vst3.audio.iter().map(|a| a.layouts.clone()).collect::<Vec<_>>(), [vec![2], vec![2], vec![2], vec![1, 2, 6, 8], vec![1]]);
+    assert_eq!(vst3.audio.iter().map(|a| a.layouts.clone()).collect::<Vec<_>>(), [vec![2], vec![2], vec![2], vec![1, 2, 6, 8], vec![1], vec![2]]);
+    // Side-chain: the ducker's aux input bus, stereo.
+    assert_eq!(vst3.audio.iter().map(|a| a.sidechain).collect::<Vec<_>>(), [0, 0, 0, 0, 0, 2]);
     let gain = &vst3.audio[0];
     assert_eq!(
         (gain.vendor.as_str(), gain.category.as_str(), gain.latency, gain.has_editor, gain.error.as_str()),
@@ -285,9 +308,11 @@ fn vst3_and_clap_modules_are_scanned() {
             ("Milan Test CLAP Gain", vec![2]),
             ("Milan Test CLAP Surround", vec![1, 2, 6, 8]),
             ("Milan Test CLAP Configs", vec![1, 2, 6, 8]),
-            ("Milan Test CLAP Mono", vec![1])
+            ("Milan Test CLAP Mono", vec![1]),
+            ("Milan Test CLAP Ducker", vec![2])
         ]
     );
+    assert_eq!(clap.audio.iter().map(|a| a.sidechain).collect::<Vec<_>>(), [0, 0, 0, 0, 2], "the CLAP ducker's side-chain port");
     assert_eq!(layouts(&by_name("Milan Test Surround")).as_deref(), Some("mono, stereo, 5.1, 7.1"));
     assert_eq!(layouts(&by_name("Milan Test CLAP Gain")).as_deref(), Some("stereo"));
     let cg = &clap.audio[0];
@@ -971,4 +996,158 @@ fn dmo_probe_runs_in_the_host() {
         println!("DMO {l}");
     }
     assert!(lines.iter().any(|l| l.contains("DMO audio effects registered")), "{lines:?}");
+}
+
+/// Side-chain: the main signal (media "a.wav") and the key (media "b.wav", 0.5 in alternate 700-frame stretches).
+fn main_and_key(path: &str, k: i64, _c: usize) -> f32 {
+    if path.contains("b.wav") { if (k / 700) % 2 == 1 { 0.5 } else { 0.0 } } else { 0.25 + 0.2 * (k % 97) as f32 / 97.0 }
+}
+
+/// Side-chain acceptance: the VST3 and CLAP duckers hear a track or a bus on their side-chain input (the VST3 aux bus
+/// activated, the CLAP aux port passed), taken after its FX and before its fader (the source is muted), wherever they
+/// are (track, bus or master FX), and plug-in delay compensation lines the key up with the sound it ducks
+/// sample-exactly whatever is latent (the source's FX, FX before the ducker, the source bus's FX). Without a
+/// side-chain the ducker hears none.
+#[test]
+#[ignore]
+fn side_chain_feeds_the_aux_input_lined_up_by_pdc() {
+    let _registry = crate::ofx::registry_test_lock();
+    use crate::mix::tests::{fake_by_path, mix_frames, two_media};
+    use crate::project::{Bus, Out};
+    registered();
+    let [g, _, _, cg] = ids();
+    let (vd, cd) = (by_name("Milan Test Ducker"), by_name("Milan Test CLAP Ducker"));
+    assert_eq!((find(&vd).unwrap().desc.sidechain, find(&cd).unwrap().desc.sidechain), (2, 2));
+    let base = || {
+        let mut p = two_media();
+        for t in &mut p.timeline.audio_tracks {
+            (t.volume, t.pan, t.muted) = (1.0, 0.0, true);
+        }
+        p.timeline.audio_tracks[0].muted = false;
+        p.timeline.audio_tracks[1].clips[0].media_id = Some("b".into());
+        p
+    };
+    let ids_of = |p: &crate::project::Project| (p.timeline.audio_tracks[0].id.clone(), p.timeline.audio_tracks[1].id.clone());
+    let n = 4 * BLOCK;
+    let check = |what: &str, p: &crate::project::Project, ducked: bool| {
+        let plan = crate::plan::compile_audio(p);
+        let mut m = fake_by_path(main_and_key);
+        let out = mix_frames(&plan, &mut m, 0, n);
+        for id in [&g, &cg, &vd, &cd] {
+            assert!(failure(id).is_none(), "{what}: {id} failed: {:?}", failure(id));
+        }
+        let want: Vec<f32> =
+            (0..n as i64).map(|k| main_and_key("a.wav", k, 0) * if ducked { 1.0 - main_and_key("b.wav", k, 0) } else { 1.0 }).collect();
+        let got = left(&out);
+        let bad = got.iter().zip(&want).position(|(a, b)| (a - b).abs() > 1e-5);
+        let at = bad.unwrap_or(0);
+        assert_eq!(bad, None, "{what}: got {:?}, want {:?}", &got[at..(at + 4).min(n)], &want[at..(at + 4).min(n)]);
+    };
+    // (a) A track with the 64-sample VST3 gain (wet, 1x) keys the VST3 ducker on a dry track.
+    let mut p = base();
+    let (_, t1) = ids_of(&p);
+    p.timeline.audio_tracks[1].fx = vec![fx_of(&g, &[("p0", 0.5), ("p1", 1.0)])];
+    p.timeline.audio_tracks[0].fx = vec![fx_of(&vd, &[])];
+    let duck = p.timeline.audio_tracks[0].fx[0].id.clone();
+    crate::edit::set_sidechain(&mut p, &duck, Some(&t1)).unwrap();
+    check("VST3, latent source track", &p, true);
+    // Without the side-chain its aux bus is off and the ducker passes the sound.
+    crate::edit::set_sidechain(&mut p, &duck, None).unwrap();
+    check("VST3, no side-chain", &p, false);
+    // (b) The CLAP ducker after the 32-sample CLAP gain on its track, keyed by the same latent track.
+    let mut p = base();
+    let (_, t1) = ids_of(&p);
+    p.timeline.audio_tracks[1].fx = vec![fx_of(&g, &[("p0", 0.5), ("p1", 1.0)])];
+    p.timeline.audio_tracks[0].fx = vec![fx_of(&cg, &[("p0", 1.0)]), fx_of(&cd, &[])];
+    let duck = p.timeline.audio_tracks[0].fx[1].id.clone();
+    crate::edit::set_sidechain(&mut p, &duck, Some(&t1)).unwrap();
+    check("CLAP, after a latent FX", &p, true);
+    // (c) A muted bus with the 64-sample VST3 gain, fed by the key track, keys the VST3 ducker.
+    let mut p = base();
+    let mut bus = Bus::new("Bus A".into(), vec![fx_of(&g, &[("p0", 0.5), ("p1", 1.0)])]);
+    bus.muted = true;
+    let a = bus.id.clone();
+    p.timeline.audio.buses.push(bus);
+    p.timeline.audio_tracks[1].muted = false;
+    p.timeline.audio_tracks[1].out = Out::Bus(a.clone());
+    p.timeline.audio_tracks[0].fx = vec![fx_of(&vd, &[])];
+    let duck = p.timeline.audio_tracks[0].fx[0].id.clone();
+    crate::edit::set_sidechain(&mut p, &duck, Some(&a)).unwrap();
+    check("VST3, latent source bus", &p, true);
+    // (d) The CLAP ducker on a bus the main track goes to, keyed by the latent track.
+    let mut p = base();
+    let (_, t1) = ids_of(&p);
+    let b = Bus::new("Bus B".into(), vec![fx_of(&cd, &[])]);
+    let (bid, duck) = (b.id.clone(), b.fx[0].id.clone());
+    p.timeline.audio.buses.push(b);
+    p.timeline.audio_tracks[0].out = Out::Bus(bid);
+    p.timeline.audio_tracks[1].fx = vec![fx_of(&g, &[("p0", 0.5), ("p1", 1.0)])];
+    crate::edit::set_sidechain(&mut p, &duck, Some(&t1)).unwrap();
+    check("CLAP on a bus", &p, true);
+    // (e) The VST3 ducker on the master, keyed by the latent track.
+    let mut p = base();
+    let (_, t1) = ids_of(&p);
+    p.timeline.audio_tracks[1].fx = vec![fx_of(&g, &[("p0", 0.5), ("p1", 1.0)])];
+    p.timeline.master.audio_fx = vec![fx_of(&vd, &[])];
+    let duck = p.timeline.master.audio_fx[0].id.clone();
+    crate::edit::set_sidechain(&mut p, &duck, Some(&t1)).unwrap();
+    check("VST3 on the master", &p, true);
+    // A loop is refused: a bus cannot key the FX of a track that goes into it.
+    let mut p = base();
+    let b = Bus::new("Bus B".into(), Vec::new());
+    let bid = b.id.clone();
+    p.timeline.audio.buses.push(b);
+    p.timeline.audio_tracks[0].out = Out::Bus(bid.clone());
+    p.timeline.audio_tracks[0].fx = vec![fx_of(&vd, &[])];
+    let duck = p.timeline.audio_tracks[0].fx[0].id.clone();
+    assert!(crate::edit::set_sidechain(&mut p, &duck, Some(&bid)).unwrap_err().contains("loop"));
+    close_hosts();
+}
+
+/// Ramps acceptance: a parameter's keyframes move it within a block, sample-accurately: the VST3 ducker's Level
+/// (its queue's points, interpolated linearly by the plug-in) follows a linear ramp on every sample, and steps on the
+/// frame of a Hold key; the CLAP ducker's (its value events) steps every 32 frames onto the curve.
+#[test]
+#[ignore]
+fn parameter_ramps_reach_vst3_and_clap_within_a_block() {
+    let _registry = crate::ofx::registry_test_lock();
+    registered();
+    let (vd, cd) = (by_name("Milan Test Ducker"), by_name("Milan Test CLAP Ducker"));
+    let frames = 3 * BLOCK;
+    let run = |fx: &Fx| {
+        let mut buf = vec![0.25f32; frames * 2];
+        let mut chain = crate::afx::Chain::default();
+        let mut scratch = Vec::new();
+        for (b, chunk) in buf.chunks_mut(2 * BLOCK).enumerate() {
+            chain.run_on(std::slice::from_ref(fx), (b * BLOCK) as f64 / 48_000.0, chunk, 2, false, &mut scratch);
+        }
+        assert!(failure(&fx.plugin).is_none(), "{:?}", failure(&fx.plugin));
+        left(&buf)
+    };
+    let keyed = |id: &str, keys: Vec<Keyframe<f32>>| {
+        let mut f = fx_of(id, &[]);
+        f.params.insert("p0".into(), Keyframes { keys });
+        f
+    };
+    let key = |t: f64, v: f32, curve| Keyframe { t, v, curve };
+    let assert_close = |what: &str, got: &[f32], want: &dyn Fn(usize) -> f32| {
+        let bad = (0..got.len()).find(|&k| (got[k] - want(k)).abs() > 1e-5);
+        assert_eq!(bad, None, "{what}: frame {bad:?}: got {:?}, want {:?}", bad.map(|k| got[k]), bad.map(want));
+    };
+    // VST3: Level 0 -> 1 (normalized; the gain is twice it) over 0.1 s: every sample on the line.
+    let got = run(&keyed(&vd, vec![key(0.0, 0.0, Curve::Linear), key(0.1, 1.0, Curve::Linear)]));
+    assert_close("VST3 linear", &got, &|k| 0.25 * 2.0 * k as f32 / 4800.0);
+    let distinct = |s: &[f32]| s.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!(distinct(&got[BLOCK..2 * BLOCK]) > 1000, "the gain moves on every sample of a block, not once per block");
+    // VST3: a Hold step at 0.05 s (frame 2400, inside the third block) lands on its frame.
+    let got = run(&keyed(&vd, vec![key(0.0, 0.25, Curve::Hold), key(0.05, 0.75, Curve::Hold)]));
+    assert_close("VST3 hold", &got, &|k| 0.25 * 2.0 * if k < 2400 { 0.25 } else { 0.75 });
+    // CLAP: Level 0 -> 2 (plain) over 0.1 s: a value event every 32 frames and on each block's last frame.
+    let got = run(&keyed(&cd, vec![key(0.0, 0.0, Curve::Linear), key(0.1, 2.0, Curve::Linear)]));
+    let at = |k: usize| if k % BLOCK == BLOCK - 1 { k } else { k / RAMP * RAMP };
+    assert_close("CLAP linear", &got, &|k| 0.25 * 2.0 * at(k) as f32 / 4800.0);
+    assert!(distinct(&got[BLOCK..2 * BLOCK]) >= 32, "32 steps within a block");
+    let got = run(&keyed(&cd, vec![key(0.0, 0.5, Curve::Hold), key(0.05, 1.5, Curve::Hold)]));
+    assert_close("CLAP hold", &got, &|k| 0.25 * if k < 2400 { 0.5 } else { 1.5 });
+    close_hosts();
 }

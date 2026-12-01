@@ -16,6 +16,10 @@ pub use audio_cd::*;
 mod motion_track;
 pub use motion_track::*;
 
+// Side-chain inputs: which track or bus feeds a VST3 / CLAP effect's side-chain, without loops.
+mod sidechain;
+pub use sidechain::*;
+
 /// Source length a clip may not exceed; None = unlimited (images, generated, unknown or unprobed media). A looping
 /// event's is infinite: it may run on past its media's end (which repeats), while its in point stays at or after 0.
 pub fn media_limit(project: &Project, clip: &Clip) -> Option<f64> {
@@ -899,7 +903,7 @@ fn extract_to_project(p: &Project, picked: &HashSet<String>, plain: [Option<usiz
         video_tracks: tracks(true),
         audio_tracks: tracks(false),
         master: MasterBus { video_envelopes: blur, ..MasterBus::default() },
-        audio: AudioSettings { buses: tl.audio.buses.clone(), fx: tl.audio.fx.clone(), inputs: Vec::new() },
+        audio: AudioSettings { buses: tl.audio.buses.clone(), fx: tl.audio.fx.clone(), inputs: Vec::new(), sidechains: tl.audio.sidechains.clone() },
         audio_follows_velocity: tl.audio_follows_velocity,
         cursor_position: tl.cursor_position,
         ..Timeline::new()

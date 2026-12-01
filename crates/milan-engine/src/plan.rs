@@ -1367,6 +1367,22 @@ pub struct ABus {
     pub mono: bool,
 }
 
+/// Side-chain: a track (index in `AudioPlan::tracks`) or bus (index in `AudioPlan::buses`) of the mix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PNode {
+    Track(usize),
+    Bus(usize),
+}
+
+/// Side-chain: FX `fx` in the chain of `owner` (None: the master) hears node `from`, taken after its FX and before its
+/// fader (Volume, Pan, Mute and their envelopes), in its side-chain input.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ASide {
+    pub fx: String,
+    pub from: PNode,
+    pub owner: Option<PNode>,
+}
+
 #[derive(Debug)]
 pub struct AudioPlan {
     /// Audible tracks only (muted and un-soloed tracks are left out, unless they feed a pre-volume send).
@@ -1403,6 +1419,51 @@ pub struct AudioPlan {
     /// the master FX in playback and render alike.
     pub master_vol_env: Option<Envelope>,
     pub master_mute_env: Option<Envelope>,
+    /// Side-chain inputs that play (their FX, source and chain all in the plan; no loops: `edit::live_sidechains`).
+    pub side: Vec<ASide>,
+    /// Side-chain: the order the mixer renders the tracks and busses in, each after what feeds it (outputs, sends and
+    /// side-chains); empty without side-chains: every track, then every bus, in plan order.
+    pub order: Vec<PNode>,
+}
+
+/// Side-chain: the tracks and busses of a plan of `tracks` tracks and `outs` busses (each bus's output) in rendering
+/// order: every node after the nodes that feed it (a track's output and sends, a bus's output, a side-chain's source
+/// before its chain), the earliest in plan order first, so without side-chains it is every track and then every bus
+/// as before. None when there is a loop.
+pub fn render_order(tracks: &[(Option<usize>, Vec<usize>)], outs: &[Option<usize>], side: &[ASide]) -> Option<Vec<PNode>> {
+    let nt = tracks.len();
+    let key = |n: PNode| match n {
+        PNode::Track(i) => i,
+        PNode::Bus(k) => nt + k,
+    };
+    let all = nt + outs.len();
+    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); all];
+    for (i, (out, sends)) in tracks.iter().enumerate() {
+        edges[i].extend(out.iter().chain(sends).map(|&b| nt + b));
+    }
+    for (k, out) in outs.iter().enumerate() {
+        edges[nt + k].extend(out.map(|o| nt + o));
+    }
+    for s in side {
+        if let Some(o) = s.owner {
+            edges[key(s.from)].push(key(o));
+        }
+    }
+    let mut indeg = vec![0usize; all];
+    for e in edges.iter().flatten() {
+        indeg[*e] += 1;
+    }
+    let mut done = vec![false; all];
+    let mut order = Vec::with_capacity(all);
+    while order.len() < all {
+        let next = (0..all).find(|&i| !done[i] && indeg[i] == 0)?;
+        done[next] = true;
+        for &e in &edges[next] {
+            indeg[e] -= 1;
+        }
+        order.push(if next < nt { PNode::Track(next) } else { PNode::Bus(next - nt) });
+    }
+    Some(order)
 }
 
 /// R8a: the busses and assignable FX chains in mixing order (each before the bus it goes to), each one's output as an
@@ -1477,7 +1538,11 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
     let env = |envs: &[Envelope], kind| envs.iter().find(|e| e.kind == kind && !e.points.keys.is_empty()).cloned();
     let any_solo = p.timeline.any_solo(false);
     let (order, outs, index) = bus_order(&p.timeline.audio);
-    let tracks = p
+    // Side-chain: the side-chains that play, and their sources (a muted track still feeds one: it is taken before
+    // the fader).
+    let live = crate::edit::live_sidechains(&p.timeline);
+    let sources: std::collections::HashSet<&str> = live.iter().map(|s| s.1.as_str()).collect();
+    let tracks: Vec<ATrack> = p
         .timeline
         .audio_tracks
         .iter()
@@ -1489,7 +1554,7 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
                 .filter_map(|s| Some(ASend { to: *index.get(s.to.as_str())?, id: s.to.clone(), level: s.level, pre: s.pre }))
                 .collect();
             let muted = !p.timeline.plays(t, any_solo);
-            if muted && !sends.iter().any(|s| s.pre) {
+            if muted && !sends.iter().any(|s| s.pre) && !sources.contains(t.id.as_str()) {
                 return None; // muted or un-soloed: left out
             }
             // R10a: a 5.1 / 7.1 track decodes its media to its layout; Channels ▸ picks a stereo pair on a stereo track.
@@ -1596,6 +1661,30 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
             })
         })
         .collect();
+    // Side-chain: each live side-chain whose source and chain are in the plan, and the order that renders sources
+    // first (none: a loop the bus order made, which plays without its side-chains).
+    let node_of = |id: &str| tracks.iter().position(|t| t.id == id).map(PNode::Track).or_else(|| index.get(id).map(|&k| PNode::Bus(k)));
+    let mut side: Vec<ASide> = live
+        .iter()
+        .filter_map(|(fx, src)| {
+            let owner = match crate::edit::fx_node(&p.timeline, fx)? {
+                crate::edit::AudioNode::Master => None,
+                crate::edit::AudioNode::Track(id) | crate::edit::AudioNode::Bus(id) => Some(node_of(&id)?),
+            };
+            Some(ASide { fx: fx.clone(), from: node_of(src)?, owner })
+        })
+        .collect();
+    let mut render = Vec::new();
+    if !side.is_empty() {
+        let edges: Vec<(Option<usize>, Vec<usize>)> = tracks.iter().map(|t| (t.out, t.sends.iter().map(|s| s.to).collect())).collect();
+        match render_order(&edges, &outs, &side) {
+            Some(o) => render = o,
+            None => {
+                log::warn!("plan: the side-chains make a loop with the bus routing; they are left out");
+                side.clear();
+            }
+        }
+    }
     let buses = order
         .iter()
         .zip(outs)
@@ -1633,6 +1722,8 @@ pub fn compile_audio_in(p: &Project, stack: &[PathBuf]) -> AudioPlan {
         master: None,
         master_vol_env: env(master_envs, EnvKind::Volume),
         master_mute_env: env(master_envs, EnvKind::Mute),
+        side,
+        order: render,
     }
 }
 
