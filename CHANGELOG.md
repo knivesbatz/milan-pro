@@ -296,6 +296,8 @@ the minor number for feature releases, the patch number for fixes.
   keyed by a source a little later than that lines up with its source again (it gave up and heard the source early).
 - OFX parametric (curve) parameters: a plug-in that reads a curve at a NaN position gets the curve's first value
   instead of crashing the plug-in host (which bypassed the effect).
+- Trimmer with Loop Playback: a file whose sound cannot be read (or a loop past the end of its sound) no longer starts
+  FFmpeg over and over in the background with the playback never ending; it ends.
 
 ## 0.14.0
 

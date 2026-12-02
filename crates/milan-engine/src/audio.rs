@@ -334,7 +334,7 @@ fn decode_preview(bus: &PreviewBus, serial: u64, req: &PreviewReq, rate: u32) {
     while bus.flush.load(Relaxed) && alive() && t0.elapsed() < Duration::from_millis(300) {
         std::thread::sleep(Duration::from_millis(2));
     }
-    let mut seg = (req.from, req.end);
+    let (mut seg, mut looped) = ((req.from, req.end), false);
     let mut bytes = vec![0u8; 8 * 1024];
     let mut frames: Vec<f32> = Vec::with_capacity(2 * 1024);
     while alive() {
@@ -349,13 +349,13 @@ fn decode_preview(bus: &PreviewBus, serial: u64, req: &PreviewReq, rate: u32) {
         cmd.stdout(Stdio::piped()).stderr(Stdio::null());
         let Ok(mut child) = crate::proc::spawn(&mut cmd) else { break };
         let mut out = child.stdout.take().expect("piped stdout");
-        let mut have = 0usize;
+        let (mut have, mut read) = (0usize, 0usize);
         while alive() {
             let n = match out.read(&mut bytes[have..]) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            have += n;
+            (have, read) = (have + n, read + n);
             let whole = have - have % 8;
             frames.clear();
             frames.extend(bytes[..whole].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
@@ -369,8 +369,12 @@ fn decode_preview(bus: &PreviewBus, serial: u64, req: &PreviewReq, rate: u32) {
         }
         let _ = child.kill();
         let _ = child.wait();
+        // A pass round the loop that gave no sound (an unreadable file, a loop past its end) would give none again.
+        if read < 8 && looped {
+            break;
+        }
         match req.lp.filter(|(a, b)| b - a > 0.01) {
-            Some((a, b)) => seg = (a, Some(b)),
+            Some((a, b)) => (seg, looped) = ((a, Some(b)), true),
             None => break,
         }
     }
@@ -1893,6 +1897,30 @@ mod tests {
         let req = PreviewReq { path: "a.wav".into(), stream: 0, from: 1.0, end: Some(3.0), lp: Some((0.5, 3.0)) };
         assert_eq!((req.time_at(1.5), req.time_at(2.5), req.time_at(4.0)), (2.5, 1.0, 2.5));
         assert_eq!(PreviewReq { lp: None, end: None, ..req }.time_at(9.0), 10.0);
+    }
+
+    /// R57: a looping preview of a file FFmpeg reads no sound from (unreadable, or the loop past its end) ends, rather
+    /// than starting FFmpeg again and again with the preview never ending.
+    #[test]
+    fn a_looping_preview_of_unreadable_audio_ends() {
+        let dir = std::env::temp_dir().join("milan-agent").join("rv-audio").join(format!("preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("broken.wav");
+        std::fs::write(&path, b"RIFF this is not a wave file at all").unwrap();
+        let bus = Arc::new(PreviewBus::default());
+        bus.decoding.store(true, Relaxed);
+        let req = PreviewReq { path, stream: 0, from: 0.0, end: None, lp: Some((0.0, 1.0)) };
+        let b = bus.clone();
+        let t = std::thread::spawn(move || decode_preview(&b, 0, &req, RATE));
+        let t0 = Instant::now();
+        while !t.is_finished() && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ended = t.is_finished();
+        bus.serial.fetch_add(1, Relaxed);
+        t.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ended && !bus.decoding.load(Relaxed), "the decoder kept going round a loop with no sound");
     }
 
     #[test]
