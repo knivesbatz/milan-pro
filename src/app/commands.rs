@@ -615,12 +615,18 @@ impl MeridianApp {
     }
 
     fn trim_edge(&mut self, e: &ui::EdgeSel, d: f64, kind: edit::EdgeTrimKind) {
-        let (id, end, xfade) = (e.clip.clone(), e.end, self.prefs.auto_crossfade);
+        let (id, end, xfade, slip_all) = (e.clip.clone(), e.end, self.prefs.auto_crossfade, self.prefs.slip_all_takes);
         self.ripple_edit(false, |p, mode| {
             let before = p.clone();
             let r = before.find_clip(&id)?;
             if !edit::trim_edge_as(p, &id, end, d, kind) {
                 return None;
+            }
+            // R58: Options › Slip All Takes: the inactive takes slip along with a slip-trim, as an Alt+drag's do.
+            if slip_all && kind == edit::EdgeTrimKind::Slip {
+                if let (Some(o), Some(rn)) = (before.clip(&id), p.find_clip(&id)) {
+                    edit::slip_takes_along(&mut p.timeline.tracks_mut(rn.is_video)[rn.track_idx].clips[rn.clip_idx], o);
+                }
             }
             // R2: a roll moves an edit point between two events: nothing after it moves.
             if kind == edit::EdgeTrimKind::Roll {

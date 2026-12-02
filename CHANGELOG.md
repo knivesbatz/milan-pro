@@ -194,6 +194,8 @@ the minor number for feature releases, the patch number for fixes.
 - Sync links with Auto Ripple: moving an event (dragging it, or editing Start in Edit Details) moved an event
   sync-linked to it twice when that one sat later on a rippled track; it now moves once. Post-Edit Ripple leaves it
   out too.
+- Options › Slip All Takes now applies to edge-trimming mode's Alt+numpad slip-trims as it does to an Alt+drag (the
+  inactive takes were left behind).
 - Snapping: the snap line takes the colour of the kind of point snapped to, so all 12 Snap Colors of Preferences ›
   Display are used (7 never were); regions, event fade ends, track envelope points and the dragged event's own start
   (Drag Origin) are snap targets.
