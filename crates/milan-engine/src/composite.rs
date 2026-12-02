@@ -70,6 +70,12 @@ pub trait Sources {
         self.get(s, w, h).map(crate::yuv::Decoded::Rgba)
     }
 
+    /// What the pictures depend on besides the frame plan (the preview's quality: its scaler, proxies, planes): pictures
+    /// made from them are cached apart per value (R33 temporal inputs).
+    fn variant(&self) -> u64 {
+        0
+    }
+
     /// R40b: the picture in the float working space `wk`: a source decoded at 16 bits or in float (`MediaRef::wide`)
     /// through its input transform, anything 8-bit (generated media, an 8-bit nested timeline's source) as SDR.
     fn get_wide(&mut self, s: &SrcAt, w: u32, h: u32, wk: &Working) -> Option<Arc<WImage>> {
@@ -684,7 +690,7 @@ pub fn temporal_input(
     while at != a.n {
         if let Some(fp) = a.at(at) {
             if let Some(s) = spot(fp, inst) {
-                let key = input_key(fp, &s, size, bilinear) ^ wide as u64;
+                let key = input_key(fp, &s, size, bilinear) ^ wide as u64 ^ src.variant().wrapping_mul(0x9e37_79b9_7f4a_7c15);
                 if let Some(hit) = INPUTS.with(|c| {
                     let mut c = c.borrow_mut();
                     let i = c.iter().position(|e| e.0 == key)?;
@@ -1796,5 +1802,37 @@ pub(crate) mod tests {
             1,
         );
         assert!(white.pixels.iter().all(|p| *p == Rgba8::WHITE));
+    }
+
+    /// R33 temporal: an OFX plug-in's input at another time is composed from the pictures the sources give at the
+    /// quality asked for: kept apart per quality (`Sources::variant`), so after a switch from Good to Best (both
+    /// bilinear, at one size) the neighbours are Best's pictures, as the render's are, not Good's kept from before.
+    #[test]
+    fn temporal_inputs_are_kept_apart_per_quality() {
+        use crate::plugins::Val;
+        /// A picture of one colour per quality.
+        struct AtQuality(u64);
+        impl Sources for AtQuality {
+            fn get(&mut self, _: &SrcAt, w: u32, h: u32) -> Option<Arc<Rgba8Image>> {
+                Some(Arc::new(Rgba8Image::new([w as usize, h as usize], Rgba8::from_gray(self.0 as u8 * 40))))
+            }
+            fn variant(&self) -> u64 {
+                self.0
+            }
+        }
+        let m = Arc::new(MediaRef { id: "temporal-quality".into(), ..(*media(8, 8)).clone() });
+        let mut e = event(&m, PanCrop::default(), 1.0);
+        e.fx = vec![FxEval { id: "ofx.test.previous", vals: vec![("ofx.inst", Val::T("quality-inst".into()))] }];
+        let l = layer(vec![Item::Event(e)], Composite::SourceAlpha, 1.0, Motion::default());
+        let fp = FramePlan { alpha: false, fade: None, samples: Vec::new(), around: None, out_fx: Vec::new(), layers: vec![l] };
+        let around = Arc::new(crate::plan::Around { n: 5, frames: vec![(4, fp)] });
+        let previous = |q: u64| {
+            with_around(Some(around.clone()), || temporal_input(&mut AtQuality(q), "quality-inst", -1.0, [8, 8], true, 1, false))
+                .expect("frame 4's input")
+                .pixels[0]
+        };
+        assert_eq!(previous(2), Rgba8::from_gray(80));
+        assert_eq!(previous(3), Rgba8::from_gray(120), "Best's picture, not Good's");
+        assert_eq!(previous(2), Rgba8::from_gray(80));
     }
 }

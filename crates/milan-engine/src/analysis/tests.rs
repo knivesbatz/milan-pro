@@ -255,3 +255,63 @@ fn scene_detection_finds_the_cuts() {
     assert!(!a.busy());
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// Cancel with one Detect Scenes request running and another waiting: the waiting one is counted off once (when its
+/// cancelled result is taken), so the analyser stays busy, and the status bar keeps showing the running one, until
+/// that one reports back too.
+#[test]
+fn cancel_counts_each_scenes_request_once() {
+    let (ctx, mut a) = (crate::Repaint::default(), Analyzer::new());
+    let src = SceneSource { id: "v".into(), name: "a.mp4".into(), path: "a.mp4".into(), span: None, length: 1.0 };
+    {
+        // No worker thread: the first request is "running", the second waits.
+        let mut q = a.shared.queue.lock().unwrap();
+        q.running = Some("Detecting scenes: a.mp4".into());
+        q.jobs.push_back(Job::Scenes { threshold: 10.0, follow: Follow::Markers, sources: vec![src] });
+    }
+    a.scenes = 2;
+    a.cancel();
+    let mut project = Project::new("t");
+    let (_, done) = a.tick(&ctx, &mut project, false);
+    assert_eq!(done.len(), 1, "the waiting request, cancelled");
+    assert!(a.busy(), "the running request has not reported back yet");
+    a.tx.send(Done::Scenes(ScenesDone { threshold: 10.0, follow: Follow::Markers, results: Vec::new(), cancelled: true })).unwrap();
+    a.tick(&ctx, &mut project, false);
+    assert!(!a.busy());
+}
+
+/// The cancelled result of a loudness measurement that comes back after the item was released again (Project Media ›
+/// Measure Loudness right after Cancel, or the same project opened again) does not put it back on the skip list.
+#[test]
+fn a_late_cancelled_measurement_does_not_skip_the_item_again() {
+    let (ctx, mut a) = (crate::Repaint::default(), Analyzer::new());
+    let mut project = Project::new("t");
+    let m = MediaItem {
+        id: "x".into(),
+        path: "Z:/no such folder/x.wav".into(),
+        media_type: MediaType::Audio,
+        sample_rate: Some(48_000),
+        ..Default::default()
+    };
+    assert!(wants_loudness(&m));
+    project.media_pool.push(m.clone());
+    // "x" is being measured (no worker thread: it runs nowhere), then cancelled and asked for again.
+    a.pending.insert("x".into());
+    a.shared.queue.lock().unwrap().running = Some("x.wav".into());
+    a.cancel();
+    a.retry(&[("x".into(), m.path.clone())]);
+    a.tx.send(Done::Loudness { id: "x".into(), path: m.path.clone(), r: Err("cancelled".into()) }).unwrap();
+    // The queue is kept from running anything: the item only has to be queued.
+    a.shared.queue.lock().unwrap().quit = true;
+    a.tick(&ctx, &mut project, true);
+    assert!(a.measuring("x"), "measured again as asked");
+    // The same after New/Open of the same project.
+    let mut b = Analyzer::new();
+    b.pending.insert("x".into());
+    b.shared.queue.lock().unwrap().running = Some("x.wav".into());
+    b.reset();
+    b.tx.send(Done::Loudness { id: "x".into(), path: m.path.clone(), r: Err("cancelled".into()) }).unwrap();
+    b.shared.queue.lock().unwrap().quit = true;
+    b.tick(&ctx, &mut project, true);
+    assert!(b.measuring("x"), "measured in the reopened project");
+}

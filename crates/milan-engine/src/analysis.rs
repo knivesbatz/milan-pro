@@ -362,10 +362,11 @@ impl Analyzer {
                                 changed = true;
                             }
                         }
+                        // Cancelled: `cancel` already put it on the skip list, and a Measure Loudness or a New/Open
+                        // since may have taken it off again.
+                        Err(e) if e == "cancelled" => {}
                         Err(e) => {
-                            if e != "cancelled" {
-                                log::warn!("analysis: loudness of {}: {e}", path.display());
-                            }
+                            log::warn!("analysis: loudness of {}: {e}", path.display());
                             self.skip.insert(id);
                         }
                     }
@@ -456,7 +457,7 @@ impl Analyzer {
                     self.skip.insert(id);
                 }
                 Job::Scenes { threshold, follow, sources } => {
-                    self.scenes = self.scenes.saturating_sub(1);
+                    // Counted off when `tick` takes this result, as every request is.
                     let results = sources.into_iter().map(|s| (s.id, s.path, Err("cancelled".to_string()))).collect();
                     let _ = self.tx.send(Done::Scenes(ScenesDone { threshold, follow, results, cancelled: true }));
                 }

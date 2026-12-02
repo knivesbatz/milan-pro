@@ -305,6 +305,13 @@ the minor number for feature releases, the patch number for fixes.
   instead of crashing the plug-in host (which bypassed the effect).
 - Trimmer with Loop Playback: a file whose sound cannot be read (or a loop past the end of its sound) no longer starts
   FFmpeg over and over in the background with the playback never ending; it ends.
+- Detect Scenes: Cancel while one request ran and another waited no longer left the status bar's progress frozen
+  while the running request went on (the cancelled request was counted off twice).
+- Loudness: an item cancelled and then measured again at once (Project Media › Measure Loudness), or whose project
+  was opened again while it was being measured, is measured instead of being skipped for the rest of the session.
+- OFX plug-ins that read other frames (R33 temporal) get those frames at the preview's current quality: after a
+  switch (Good to Best, Preview to Good) at the same size they no longer got the frames made at the old quality, so
+  the preview matches the render again.
 
 ## 0.14.0
 
