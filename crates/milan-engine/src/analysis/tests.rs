@@ -255,3 +255,27 @@ fn scene_detection_finds_the_cuts() {
     assert!(!a.busy());
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// Cancel with one Detect Scenes request running and another waiting: the waiting one is counted off once (when its
+/// cancelled result is taken), so the analyser stays busy, and the status bar keeps showing the running one, until
+/// that one reports back too.
+#[test]
+fn cancel_counts_each_scenes_request_once() {
+    let (ctx, mut a) = (crate::Repaint::default(), Analyzer::new());
+    let src = SceneSource { id: "v".into(), name: "a.mp4".into(), path: "a.mp4".into(), span: None, length: 1.0 };
+    {
+        // No worker thread: the first request is "running", the second waits.
+        let mut q = a.shared.queue.lock().unwrap();
+        q.running = Some("Detecting scenes: a.mp4".into());
+        q.jobs.push_back(Job::Scenes { threshold: 10.0, follow: Follow::Markers, sources: vec![src] });
+    }
+    a.scenes = 2;
+    a.cancel();
+    let mut project = Project::new("t");
+    let (_, done) = a.tick(&ctx, &mut project, false);
+    assert_eq!(done.len(), 1, "the waiting request, cancelled");
+    assert!(a.busy(), "the running request has not reported back yet");
+    a.tx.send(Done::Scenes(ScenesDone { threshold: 10.0, follow: Follow::Markers, results: Vec::new(), cancelled: true })).unwrap();
+    a.tick(&ctx, &mut project, false);
+    assert!(!a.busy());
+}

@@ -287,6 +287,8 @@ the minor number for feature releases, the patch number for fixes.
   items without a file (it opened Explorer on an empty path).
 - Preferences › General: lowering "Recently used project list" shortens File › Recent and the Welcome screen's list at
   once (it waited for the next project opened).
+- Detect Scenes: Cancel while one request ran and another waited no longer left the status bar's progress frozen
+  while the running request went on (the cancelled request was counted off twice).
 
 ## 0.14.0
 

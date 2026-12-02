@@ -456,7 +456,7 @@ impl Analyzer {
                     self.skip.insert(id);
                 }
                 Job::Scenes { threshold, follow, sources } => {
-                    self.scenes = self.scenes.saturating_sub(1);
+                    // Counted off when `tick` takes this result, as every request is.
                     let results = sources.into_iter().map(|s| (s.id, s.path, Err("cancelled".to_string()))).collect();
                     let _ = self.tx.send(Done::Scenes(ScenesDone { threshold, follow, results, cancelled: true }));
                 }
