@@ -172,6 +172,21 @@ fn limits_stop_an_endless_loop() {
     assert!(out.error.is_some());
 }
 
+/// What `print`, `debug` and `message` say is capped: a script printing a big string in a loop kept every copy (20 MB
+/// here; a `loop` filled gigabytes before the time limit stopped it). Past the cap one line says the rest is left out.
+#[test]
+fn output_is_capped() {
+    let (p, _) = project();
+    let out = go("let s = \"\"; s.pad(10000, 'x'); for i in 0..2000 { print(s); debug(s); } message(\"done\");", &p);
+    assert_eq!(out.error, None);
+    let bytes: usize = out.output.iter().map(String::len).sum();
+    assert!(bytes <= MAX_OUTPUT.0 + 100 && out.output.len() < 200, "{bytes} bytes in {} lines", out.output.len());
+    assert!(out.show && out.output.last().is_some_and(|l| l.contains("left out")));
+    // Many short lines stop at the line cap.
+    let out = go("for i in 0..20000 { print(i); }", &p);
+    assert_eq!((out.output.len(), out.output[9_999].as_str()), (MAX_OUTPUT.1 + 1, "9999"));
+}
+
 /// The sandbox: no modules, no file or process functions; exports only write files of their own type, relative to the
 /// project's folder; a host that cannot export says so.
 #[test]

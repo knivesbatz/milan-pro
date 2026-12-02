@@ -133,12 +133,19 @@ pub struct Outcome {
     pub error: Option<ScriptError>,
 }
 
+/// What `print`, `debug` and `message` may say in one run (bytes, lines): past either the rest is left out, so a script
+/// printing in a loop cannot fill the memory before its time is up.
+pub const MAX_OUTPUT: (usize, usize) = (1 << 20, 10_000);
+
 /// The state the script's functions share during a run.
 pub(crate) struct State {
     pub project: Project,
     pub selection: Vec<String>,
     pub selection_changed: bool,
     pub output: Vec<String>,
+    /// The bytes of `output`, and whether lines were left out (`say`).
+    said: usize,
+    clipped: bool,
     pub show: bool,
     pub host: Rc<RefCell<dyn Host>>,
 }
@@ -193,7 +200,21 @@ pub fn run(source: &str, project: &Project, selection: &[String], host: Rc<RefCe
 
 impl State {
     fn new(project: Project, selection: &[String], host: Rc<RefCell<dyn Host>>) -> Self {
-        Self { project, selection: selection.to_vec(), selection_changed: false, output: Vec::new(), show: false, host }
+        Self { project, selection: selection.to_vec(), selection_changed: false, output: Vec::new(), said: 0, clipped: false, show: false, host }
+    }
+
+    /// A line of output, unless `MAX_OUTPUT` is reached (then one line says the rest is left out).
+    pub(crate) fn say(&mut self, line: String) {
+        if self.clipped {
+            return;
+        }
+        if self.said + line.len() > MAX_OUTPUT.0 || self.output.len() >= MAX_OUTPUT.1 {
+            self.clipped = true;
+            self.output.push("(the rest of the script's output is left out: too much)".into());
+            return;
+        }
+        self.said += line.len();
+        self.output.push(line);
     }
 
     /// The state, leaving an empty one (when a handle to it outlived the run).
@@ -218,11 +239,11 @@ fn engine(state: &Shared, limits: Limits) -> Engine {
     let start = Instant::now();
     e.on_progress(move |_| (start.elapsed() > limits.max_time).then(|| Dynamic::from("time")));
     let s = state.clone();
-    e.on_print(move |text| s.borrow_mut().output.push(text.to_string()));
+    e.on_print(move |text| s.borrow_mut().say(text.to_string()));
     let s = state.clone();
     e.on_debug(move |text, _, pos| {
         let at = pos.line().map_or(String::new(), |l| format!(" (line {l})"));
-        s.borrow_mut().output.push(format!("debug{at}: {text}"));
+        s.borrow_mut().say(format!("debug{at}: {text}"));
     });
     api::register(&mut e, state);
     e

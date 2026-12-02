@@ -2710,4 +2710,34 @@ o such folder\clip.mp4"
         assert_eq!(app.history.lens().0, 3);
         assert!(app.project.clip(&aid).unwrap().duration < 4.0, "slip-trimmed");
     }
+
+    /// R58: Options › Slip All Takes also reaches edge-trimming mode's Alt+numpad slip-trim (only the Alt+drag slipped
+    /// the inactive takes; the numpad left them behind the active one). Off, they stay.
+    #[test]
+    fn numpad_slip_trim_slips_all_takes() {
+        use crate::edit::EdgeTrimKind as K;
+        use crate::project::{Clip, MediaItem, MediaType, Take};
+        for on in [true, false] {
+            let (mut app, ctx) = MeridianApp::headless();
+            (app.welcome, app.splash) = (None, None);
+            app.project.settings.frame_rate = 25.0;
+            app.prefs.slip_all_takes = on;
+            let m = MediaItem { id: "m".into(), name: "clip".into(), duration: 20.0, media_type: MediaType::Video, ..Default::default() };
+            app.project.media_pool.push(m.clone());
+            let mut a = Clip::from_media(&m, 0.0);
+            (a.duration, a.in_point) = (4.0, 1.0);
+            a.takes = vec![Take { media_id: "m2".into(), in_point: 5.0, name: "B".into() }];
+            let aid = a.id.clone();
+            app.project.timeline.video_tracks[0].clips = vec![a];
+            app.sel.clips = vec![aid.clone()];
+            app.sel.edge = Some(ui::EdgeSel { clip: aid.clone(), end: true, expanded: false });
+            // Alt+Num 6: the end edge a frame later, the frame there staying: the media slips a frame earlier.
+            app.exec(&ctx, Command::EdgeTrim(K::Slip, false, true));
+            let c = app.project.clip(&aid).unwrap();
+            assert!((c.duration - 4.04).abs() < 1e-9 && (c.in_point - 0.96).abs() < 1e-9, "{} {}", c.duration, c.in_point);
+            let want = if on { 4.96 } else { 5.0 };
+            assert!((c.takes[0].in_point - want).abs() < 1e-9, "Slip All Takes {on}: {}", c.takes[0].in_point);
+            assert_eq!(app.history.lens().0, 1);
+        }
+    }
 }
