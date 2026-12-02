@@ -724,7 +724,9 @@ pub fn draw_timeline(
                 // A move along its tracks ripples from where the events were; one to other tracks does not.
                 let moved = project.clip(&ds.id).map_or(0.0, |c| c.position - o.position);
                 if !hopped && moved != 0.0 {
-                    op = vec![edit::RippleOp { from: ds.from, delta: moved, tracks, exclude: ds.ids.clone(), keys_from: None }];
+                    // R58: the events sync-linked to them moved with them already.
+                    let exclude = ds.ids.iter().cloned().chain(edit::sync_children(&ds.before, &ds.ids)).collect();
+                    op = vec![edit::RippleOp { from: ds.from, delta: moved, tracks, exclude, keys_from: None }];
                 }
             } else {
                 use DragMode::*;
@@ -2125,6 +2127,20 @@ mod tests {
         let tr = &r.project.timeline.video_tracks[0];
         assert_eq!((starts(tr), tr.clips[0].duration), (vec![3.0, 9.0], 5.0));
         assert_eq!(r.history.lens().0, 2);
+    }
+
+    /// R58 with Auto Ripple: an event sync-linked to the dragged one moves with it once; the ripple moved it a second
+    /// time (by twice the drag) when it sat after it on a rippled track.
+    #[test]
+    fn auto_ripple_moves_a_sync_child_once() {
+        let mut r = Rig::new();
+        r.opts.ripple = Some(edit::RippleMode::Affected);
+        let mut d = Clip::new("d", 7.0, 1.0);
+        d.sync_parent = Some(r.clip().id.clone());
+        r.project.timeline.video_tracks[0].clips.push(d);
+        r.drag(pos2(575.0, 90.0), pos2(655.0, 90.0)); // the 2..6 event right by 1 s
+        assert_eq!(starts(&r.project.timeline.video_tracks[0]), [3.0, 8.0]);
+        assert_eq!(r.history.lens().0, 1);
     }
 
     /// A drag out and back to where it started leaves no crossfade, no undo step and no change behind.
