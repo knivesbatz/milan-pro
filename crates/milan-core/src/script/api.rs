@@ -832,7 +832,7 @@ fn for_host(e: &mut Engine, state: &Shared) {
     e.register_fn(
         "message",
         s!(state, |st, v: Dynamic| {
-            st.output.push(v.to_string());
+            st.say(v.to_string());
             st.show = true;
         }),
     );

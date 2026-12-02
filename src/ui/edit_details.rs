@@ -788,7 +788,9 @@ fn move_event(p: &mut Project, id: &str, o: &Clip, to: f64, opts: &EditOpts) -> 
     edit::move_clips(p, &ids, to - o.position, 0, opts.lock_envelopes && opts.ripple.is_none()).then_some(())?;
     let moved = p.clip(id).map_or(0.0, |c| c.position - o.position);
     let ops = if moved != 0.0 {
-        vec![RippleOp { from, delta: moved, tracks: tracks_of(&before, &ids), exclude: ids.clone(), keys_from: None }]
+        // R58: the events sync-linked to them moved with them already.
+        let exclude = ids.iter().cloned().chain(edit::sync_children(&before, &ids)).collect();
+        vec![RippleOp { from, delta: moved, tracks: tracks_of(&before, &ids), exclude, keys_from: None }]
     } else {
         Vec::new()
     };
@@ -869,6 +871,21 @@ mod tests {
         let input = t(&p, 1.5);
         let ops = apply(&mut p, &Item::Event(a.clone()), Col::Start, input, &EditOpts::default()).unwrap();
         assert_eq!((ops.len(), ops[0].delta), (1, 0.5));
+    }
+
+    /// R58 with Auto Ripple: an event sync-linked to the one moved moves once, not by the link and again by the ripple.
+    #[test]
+    fn editing_start_moves_a_sync_child_once() {
+        let (mut p, a, b) = project();
+        p.timeline.video_tracks[0].clips[1].sync_parent = Some(a.clone());
+        let opts = EditOpts { ripple: Some(RippleMode::Affected), ..Default::default() };
+        let input = t(&p, 1.0);
+        assert!(apply(&mut p, &Item::Event(a.clone()), Col::Start, input, &opts).is_some());
+        assert_eq!((p.clip(&a).unwrap().position, p.clip(&b).unwrap().position), (1.0, 3.0));
+        // Left for Post-Edit Ripple, the ripple leaves it out too.
+        let input = t(&p, 1.5);
+        let ops = apply(&mut p, &Item::Event(a.clone()), Col::Start, input, &EditOpts::default()).unwrap();
+        assert!(ops[0].exclude.contains(&b), "{ops:?}");
     }
 
     #[test]
