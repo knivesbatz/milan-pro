@@ -289,6 +289,8 @@ the minor number for feature releases, the patch number for fixes.
   once (it waited for the next project opened).
 - Detect Scenes: Cancel while one request ran and another waited no longer left the status bar's progress frozen
   while the running request went on (the cancelled request was counted off twice).
+- Loudness: an item cancelled and then measured again at once (Project Media › Measure Loudness), or whose project
+  was opened again while it was being measured, is measured instead of being skipped for the rest of the session.
 
 ## 0.14.0
 

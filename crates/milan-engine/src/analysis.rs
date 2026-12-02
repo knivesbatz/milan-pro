@@ -362,10 +362,11 @@ impl Analyzer {
                                 changed = true;
                             }
                         }
+                        // Cancelled: `cancel` already put it on the skip list, and a Measure Loudness or a New/Open
+                        // since may have taken it off again.
+                        Err(e) if e == "cancelled" => {}
                         Err(e) => {
-                            if e != "cancelled" {
-                                log::warn!("analysis: loudness of {}: {e}", path.display());
-                            }
+                            log::warn!("analysis: loudness of {}: {e}", path.display());
                             self.skip.insert(id);
                         }
                     }
