@@ -671,7 +671,8 @@ pub fn curve_value(pts: &[[f64; 2]], x: f64) -> f64 {
         1 => return pts[0][1],
         _ => {}
     }
-    if x <= pts[0][0] {
+    // (A NaN x reads as before the first point.)
+    if x <= pts[0][0] || x.is_nan() {
         return pts[0][1];
     }
     if x >= pts[n - 1][0] {

@@ -1358,3 +1358,12 @@ fn vegas15_compat_report() {
     set_registry(&ScanCache::default(), &OfxPrefs::default());
     assert!(binaries > 0 && !rows.is_empty());
 }
+
+/// A curve read at a NaN x (a plug-in's `parametricParamGetValue` with a bad number) gives its first point's value
+/// rather than panicking, which aborted the plug-in host.
+#[test]
+fn curve_value_at_nan_does_not_panic() {
+    let pts = [[0.0, 0.25], [0.5, 0.5], [1.0, 1.0]];
+    assert_eq!(proto::curve_value(&pts, f64::NAN), 0.25);
+    assert_eq!(proto::curve_value(&pts, 0.5), 0.5);
+}
