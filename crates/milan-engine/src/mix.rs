@@ -738,7 +738,8 @@ impl Lat {
                 let x = (-d) as usize;
                 match (s.owner, s.from) {
                     (Some(PNode::Track(_)), PNode::Bus(b)) if last.get(&i) == Some(&x) => post[b] += x,
-                    (Some(PNode::Track(t)), _) => pre[t] += x,
+                    // The events' delay is the longest of their FX and `pre`: it grows by `x` from what it is.
+                    (Some(PNode::Track(t)), _) => pre[t] = pre[t].max(lat.ev_shift(&plan.tracks[t].id) + x),
                     (_, PNode::Bus(b)) => post[b] += x,
                     (_, PNode::Track(_)) => floor = lat.total + x,
                 }
@@ -2269,6 +2270,18 @@ pub(crate) mod tests {
         let (lat, v) = side_lags(&compile_audio(&p), &lat_of);
         assert!(v.iter().all(|s| s.2), "{v:?}");
         assert_eq!((lat.total, v[0].1), (80, 0), "the bus's input must be 64 late, and 16 more to the output");
+        // (g) The ducker's track already has a long event FX (8192) and its source is 64 samples later than that: the
+        // track's events are delayed 64 more, at once (not 64 per round, which never got past the event FX's latency).
+        let mut p = base();
+        let (_, t1) = ids(&p);
+        p.timeline.audio_tracks[0].clips[0].fx = vec![afx_with_id("milan.afx.eq", "lat8192_e")];
+        p.timeline.audio_tracks[0].fx = vec![afx_with_id("milan.afx.eq", "duck")];
+        p.timeline.audio_tracks[1].fx = vec![afx_with_id("milan.afx.eq", "lat8256_g")];
+        crate::edit::set_sidechain(&mut p, "duck", Some(&t1)).unwrap();
+        let plan = compile_audio(&p);
+        let (lat, v) = side_lags(&plan, &lat_of);
+        assert_eq!((lat.total, v), (8256, vec![("duck".to_string(), 0, true)]));
+        assert_eq!(lat.ev_shift(&plan.tracks[0].id), 8256);
     }
 
     pub fn mix_frames_wide(plan: &AudioPlan, m: &mut Mixer, f0: i64, frames: usize) -> Vec<f32> {

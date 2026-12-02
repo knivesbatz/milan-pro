@@ -292,6 +292,8 @@ the minor number for feature releases, the patch number for fixes.
   devices far ahead; the clock starts where playback is.
 - File › Extract Audio from CD: a drive that reports an empty table of contents gets "the table of contents has no
   lead-out" instead of crashing Milan Pro.
+- Side-chain delay compensation: a ducker on a track whose events have a long-latency plug-in (thousands of samples)
+  keyed by a source a little later than that lines up with its source again (it gave up and heard the source early).
 
 ## 0.14.0
 
