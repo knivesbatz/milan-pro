@@ -291,6 +291,9 @@ the minor number for feature releases, the patch number for fixes.
   while the running request went on (the cancelled request was counted off twice).
 - Loudness: an item cancelled and then measured again at once (Project Media › Measure Loudness), or whose project
   was opened again while it was being measured, is measured instead of being skipped for the rest of the session.
+- OFX plug-ins that read other frames (R33 temporal) get those frames at the preview's current quality: after a
+  switch (Good to Best, Preview to Good) at the same size they no longer got the frames made at the old quality, so
+  the preview matches the render again.
 
 ## 0.14.0
 

@@ -440,6 +440,10 @@ impl Sources for Narrow<'_> {
     fn get(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Arc<Rgba8Image>> {
         self.src.get_wide(s, w, h, self.wk).map(|i| Arc::new(to8(&i)))
     }
+
+    fn variant(&self) -> u64 {
+        self.src.variant()
+    }
 }
 
 /// R33 temporal: OFX effect `f` (a track or Video Output FX) on a float picture; its input at other times comes from

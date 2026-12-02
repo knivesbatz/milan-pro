@@ -246,6 +246,12 @@ impl Sources for Live<'_> {
     fn get_upload(&mut self, s: &SrcAt, w: u32, h: u32) -> Option<Decoded> {
         self.layer(s, w, h)
     }
+
+    /// The quality decodes with its own scaler and (Draft, Preview) proxies; the preview's scaled planes are pictures of
+    /// their own too.
+    fn variant(&self) -> u64 {
+        (1 + self.q as u64) | (((self.pool.planes && self.pool.scaled) as u64) << 8)
+    }
 }
 
 impl Worker {
