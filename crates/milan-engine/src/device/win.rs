@@ -50,7 +50,11 @@ mod imp {
 
     pub(super) fn removable_drives() -> Vec<Device> {
         use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+        use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
         const DRIVE_REMOVABLE: u32 = 2;
+        // An empty card-reader slot would otherwise pop a system "No Disk" box (which takes focus) on this thread.
+        let mut previous = 0u32;
+        let set = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut previous) } != 0;
         let mask = unsafe { GetLogicalDrives() };
         let mut out = Vec::new();
         for i in (0..26u8).filter(|i| mask & (1 << i) != 0) {
@@ -78,6 +82,9 @@ mod imp {
             let label = String::from_utf16_lossy(&label[..label.iter().position(|&c| c == 0).unwrap_or(0)]);
             let name = if label.trim().is_empty() { format!("Removable Disk ({letter})") } else { format!("{} ({letter})", label.trim()) };
             out.push(Device { id: letter, name, kind: DeviceKind::Drive });
+        }
+        if set {
+            unsafe { SetThreadErrorMode(previous, std::ptr::null_mut()) };
         }
         out
     }
