@@ -218,12 +218,12 @@ memmap2                         0.9.12                         MIT OR Apache-2.0
 memoffset                       0.9.1                          MIT
 metal                           0.31.0                         MIT OR Apache-2.0
 midir                           0.11.2                         MIT
-milan-core                      0.14.0                         MIT
-milan-engine                    0.14.0                         MIT
-milan-interchange               0.14.0                         MIT
-milan-plugin-host               0.14.0                         MIT
-milan-pro                       0.14.0                         MIT
-milan-updater                   0.14.0                         MIT
+milan-core                      0.15.0                         MIT
+milan-engine                    0.15.0                         MIT
+milan-interchange               0.15.0                         MIT
+milan-plugin-host               0.15.0                         MIT
+milan-pro                       0.15.0                         MIT
+milan-updater                   0.15.0                         MIT
 minimal-lexical                 0.2.1                          MIT/Apache-2.0
 minisign-verify                 0.3.0                          MIT
 miniz_oxide                     0.8.9                          MIT OR Zlib OR Apache-2.0
@@ -280,7 +280,7 @@ paste                           1.0.15                         MIT OR Apache-2.0
 percent-encoding                2.3.2                          MIT OR Apache-2.0
 pin-project                     1.1.13                         Apache-2.0 OR MIT
 pin-project-internal            1.1.13                         Apache-2.0 OR MIT
-pin-project-lite                0.2.17                         Apache-2.0 OR MIT
+pin-project-lite                0.2.19                         Apache-2.0 OR MIT
 piper                           0.2.5                          MIT OR Apache-2.0
 pkg-config                      0.3.34                         MIT OR Apache-2.0
 plain                           0.2.3                          MIT/Apache-2.0
@@ -1031,7 +1031,7 @@ parking 2.2.1 (LICENSE-MIT)
 paste 1.0.15 (LICENSE-MIT)
 pin-project 1.1.13 (LICENSE-MIT)
 pin-project-internal 1.1.13 (LICENSE-MIT)
-pin-project-lite 0.2.17 (LICENSE-MIT)
+pin-project-lite 0.2.19 (LICENSE-MIT)
 piper 0.2.5 (LICENSE-MIT)
 polling 3.11.0 (LICENSE-MIT)
 portable-atomic 1.15.0 (LICENSE-MIT)

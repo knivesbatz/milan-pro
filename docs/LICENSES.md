@@ -265,12 +265,12 @@ Every crate states a licence from the permissive list the script accepts (MIT, A
 | memoffset | 0.9.1 | MIT | crates.io | LICENSE |
 | metal | 0.31.0 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | midir | 0.11.2 | MIT | crates.io | LICENSE |
-| milan-core | 0.14.0 | MIT | this project | LICENSE |
-| milan-engine | 0.14.0 | MIT | this project | LICENSE |
-| milan-interchange | 0.14.0 | MIT | this project | LICENSE |
-| milan-plugin-host | 0.14.0 | MIT | this project | LICENSE |
-| milan-pro | 0.14.0 | MIT | this project | LICENSE |
-| milan-updater | 0.14.0 | MIT | this project | LICENSE |
+| milan-core | 0.15.0 | MIT | this project | LICENSE |
+| milan-engine | 0.15.0 | MIT | this project | LICENSE |
+| milan-interchange | 0.15.0 | MIT | this project | LICENSE |
+| milan-plugin-host | 0.15.0 | MIT | this project | LICENSE |
+| milan-pro | 0.15.0 | MIT | this project | LICENSE |
+| milan-updater | 0.15.0 | MIT | this project | LICENSE |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | crates.io | LICENSE.md, LICENSE-APACHE, LICENSE-MIT |
 | minisign-verify | 0.3.0 | MIT | crates.io | LICENSE |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | crates.io | LICENSE, LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md |
@@ -327,7 +327,7 @@ Every crate states a licence from the permissive list the script accepts (MIT, A
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | pin-project | 1.1.13 | Apache-2.0 OR MIT | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | pin-project-internal | 1.1.13 | Apache-2.0 OR MIT | crates.io | LICENSE-APACHE, LICENSE-MIT |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | crates.io | LICENSE-APACHE, LICENSE-MIT |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | piper | 0.2.5 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | plain | 0.2.3 | MIT/Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |

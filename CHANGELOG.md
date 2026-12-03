@@ -7,6 +7,8 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.15.0
+
 ### Added
 - **Expanded A/B track view (VEGAS):** Expand Track Layers now shows VEGAS's transition row between the A and B rows:
   transitions sit there with their names, a plain crossfade shows as two crossing fade lines, and a double-click on a
@@ -312,6 +314,7 @@ the minor number for feature releases, the patch number for fixes.
 - OFX plug-ins that read other frames (R33 temporal) get those frames at the preview's current quality: after a
   switch (Good to Best, Preview to Good) at the same size they no longer got the frames made at the old quality, so
   the preview matches the render again.
+- Device Explorer: listing drives while a card reader has an empty slot no longer pops a Windows "No Disk" message box.
 
 ## 0.14.0
 
