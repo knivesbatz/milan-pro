@@ -137,26 +137,6 @@ fn streak_tex(ctx: &Context) -> TextureId {
     tid
 }
 
-/// The LCD dot grid: a 2×2 tile with one lit dot (`lcd.rule`), repeated over a read-out well.
-fn dots_tex(ctx: &Context) -> TextureId {
-    let id = Id::new("milan_lcd_dots");
-    if let Some(h) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
-        return h.id();
-    }
-    let c = theme::get().lcd.rule;
-    let pixels = vec![c, Color32::TRANSPARENT, Color32::TRANSPARENT, Color32::TRANSPARENT];
-    let opts = TextureOptions {
-        magnification: TextureFilter::Nearest,
-        minification: TextureFilter::Nearest,
-        wrap_mode: TextureWrapMode::Repeat,
-        mipmap_mode: None,
-    };
-    let handle = ctx.load_texture("milan_lcd_dots", ColorImage { size: [2, 2], pixels }, opts);
-    let tid = handle.id();
-    ctx.data_mut(|d| d.insert_temp(id, handle));
-    tid
-}
-
 /// Bar fill: glossy chrome (`Theme::gloss`: a bright upper half, a clear mid-line, a darker lower half with a
 /// bounce of light at the bottom), multiplied by `tint`, with the faint streak texture over it (bars only:
 /// UI_SPEC.md §5 Bar). Square: bars run edge to edge.
@@ -268,7 +248,7 @@ pub enum Chrome {
     Pressed,
     /// Lit: a toggle that is on (sky-blue chrome, `lit.outline`).
     Active,
-    /// A slider or fader knob (`gloss_knob`; the same as Raised on Silver).
+    /// A slider or fader knob (`gloss_knob`).
     Knob,
 }
 
@@ -286,23 +266,31 @@ pub fn chrome(p: &Painter, r: Rect, radius: f32, state: Chrome) {
     let (gloss, outline) = match state {
         Chrome::Raised => (t.gloss, s.s6),
         Chrome::Knob => (t.gloss_knob, s.s6),
-        Chrome::Hover => (theme::Gloss { upper: s.s0, line: t.gloss.upper, low: t.gloss.line, bounce: t.gloss.upper, ..t.gloss }, sel.lit_outline),
+        // Hovered: the face lifted toward white.
+        Chrome::Hover => {
+            let c = mix(t.gloss.top, s.s0, 0.35);
+            (theme::Gloss { top: c, upper: c, line: c, low: c, bounce: c }, sel.lit_outline)
+        }
         Chrome::Pressed => (t.gloss_pressed, s.s6),
         Chrome::Active => (t.gloss_lit, sel.lit_outline),
     };
     grad(p, r, radius, &gloss.stops(0.5));
+    // The 1993 bevel: light along the top and left, shade along the bottom and right (swapped when pushed in: pressed,
+    // or a toggle that is on), two pixels deep on faces of 12 px and more, inside a black outline.
     let thin = r.height().min(r.width()) < 12.0;
-    let white = t.bevel.lip;
-    let (light, dark) = match state {
-        Chrome::Active => {
-            ([white.gamma_multiply(0.9), white.gamma_multiply(0.4)], [sel.lit_outline.gamma_multiply(0.55), sel.lit_outline.gamma_multiply(0.2)])
+    let (light, dark) = ([t.bevel.lip, t.bevel.lip_soft], [s.s5, s.s5.gamma_multiply(0.45)]);
+    let pushed = matches!(state, Chrome::Pressed | Chrome::Active);
+    let (tl, br) = if pushed { (dark, light) } else { (light, dark) };
+
+    for k in 0..if thin { 1 } else { 2 } {
+        let i = r.shrink(o * (k + 1) as f32);
+        if !i.is_positive() || i.height() < 2.0 * o || i.width() < 2.0 * o {
+            break;
         }
-        _ => ([white, white.gamma_multiply(0.45)], [s.s5, s.s5.gamma_multiply(0.35)]),
-    };
-    if thin {
-        rim(p, r, radius, [light[0], Color32::TRANSPARENT], [dark[1], Color32::TRANSPARENT], state == Chrome::Pressed);
-    } else {
-        rim(p, r, radius, light, dark, state == Chrome::Pressed);
+        hl(p, i.min.x, i.max.x - o, i.min.y, tl[k]);
+        vl(p, i.min.x, i.min.y, i.max.y - o, tl[k]);
+        hl(p, i.min.x, i.max.x, i.max.y - o, br[k]);
+        vl(p, i.max.x - o, i.min.y, i.max.y, br[k]);
     }
     p.rect_stroke(r, radius, Stroke::new(o, outline), StrokeKind::Inside);
 }
@@ -338,11 +326,8 @@ pub fn lcd_well(p: &Painter, r: Rect, deep: bool, dots: bool) {
     let r = px(r);
     let radius = t.m.r_ctl as f32;
     p.rect_filled(r, radius, if deep { t.lcd.deep } else { t.lcd.well });
-    if dots && r.width() > 8.0 && r.height() > 8.0 {
-        let inner = r.shrink(2.0);
-        let uv = Rect::from_min_max(pos2(inner.min.x / 2.0, inner.min.y / 2.0), pos2(inner.max.x / 2.0, inner.max.y / 2.0));
-        p.image(dots_tex(p.ctx()), inner, uv, Color32::WHITE.gamma_multiply(0.35));
-    }
+    // White 1993 read-outs have no LCD dot grid (`dots` is kept for the callers).
+    let _ = dots;
     recess_edge_in(p, r, radius, t.lcd.outline, Color32::from_white_alpha(14));
 }
 
@@ -409,8 +394,9 @@ pub fn groove_value(p: &Painter, x: Rangef, cy: f32, value_x: Option<f32>, m: &M
     // A dark chrome slot (UI_SPEC.md §5 Slider): slate inside, a black inner shadow under its top, a light lip under
     // its bottom on the chrome, the value part in the selection blue.
     let r = px(Rect::from_x_y_ranges(x, Rangef::new(cy - 2.0 * o - 1.0, cy + 2.0 * o + 1.0)));
-    let rad = r.height() * 0.5;
-    p.rect_filled(r, rad, t.slate.lo);
+    // Square, in Avid's slate-blue trough.
+    let rad = 0.0;
+    p.rect_filled(r, rad, t.fader_track);
     if let Some(vx) = value_x {
         let f = Rect::from_min_max(r.min, pos2(vx.clamp(r.min.x, r.max.x), r.max.y));
         if f.width() >= r.height() {
@@ -433,8 +419,8 @@ pub fn groove_v_value(p: &Painter, cx: f32, y: Rangef, value_y: Option<f32>, m: 
     let cx = theme::snap(cx.floor());
     let o = hair();
     let r = px(Rect::from_x_y_ranges(Rangef::new(cx - 2.0 * o - 1.0, cx + 2.0 * o + 1.0), y));
-    let rad = r.width() * 0.5;
-    p.rect_filled(r, rad, t.slate.lo);
+    let rad = 0.0;
+    p.rect_filled(r, rad, t.fader_track);
     if let Some(vy) = value_y {
         let f = Rect::from_min_max(pos2(r.min.x, vy.clamp(r.min.y, r.max.y)), r.max);
         if f.height() >= r.width() {
@@ -451,9 +437,9 @@ pub fn groove_v_value(p: &Painter, cx: f32, y: Rangef, value_y: Option<f32>, m: 
 #[allow(clippy::manual_clamp)] // min/max keeps a NaN height out of the knob; clamp would pass it through
 pub fn thumb(p: &Painter, r: Rect, m: &Metal, tint: Option<Color32>) {
     let k = px(Rect::from_center_size(r.center(), vec2(r.width().max(17.0), r.height().min(11.0).max(9.0))));
-    chrome(p, k, k.height() * 0.5, Chrome::Knob);
+    chrome(p, k, 0.0, Chrome::Knob);
     if let Some(t) = tint {
-        p.rect_filled(k.shrink(2.0), k.height() * 0.5 - 2.0, t.gamma_multiply(0.22));
+        p.rect_filled(k.shrink(2.0), 0.0, t.gamma_multiply(0.22));
     }
     let c = k.center().floor();
     let w = if tint.is_some() { 2.0 } else { 1.0 };
@@ -570,7 +556,7 @@ pub fn frame_edge(p: &Painter, r: Rect, rad: f32, outer: Color32) {
     // The panel's chrome rim: a light ring over its upper half and a dark one over its lower half, inside the
     // outline (the content starts 2 px in).
     rim(p, r, rad, [t.bevel.lip, Color32::TRANSPARENT], [t.silver.s5, Color32::TRANSPARENT], false);
-    p.rect_stroke(r, rad, Stroke::new(hair(), t.slate.lo), StrokeKind::Inside);
+    p.rect_stroke(r, rad, Stroke::new(hair(), t.silver.s6), StrokeKind::Inside);
 }
 
 /// A grooved title band with a pill title tab (UI_SPEC.md §5 Panel frame), as the period skins frame a panel: twin
@@ -634,7 +620,8 @@ pub fn tab_face(p: &Painter, r: Rect, active: bool, hovered: bool, on_content: b
 pub fn pill_paint(p: &Painter, r: Rect, label: &str, on: bool, hovered: bool, enabled: bool) {
     let t = theme::get();
     let r = px(r);
-    let rad = r.height() * 0.5;
+    // Square (1993).
+    let rad = 0.0;
     let ink = if on {
         selection_bar(p, r, rad);
         p.rect_stroke(r, rad, Stroke::new(hair(), t.lcd.outline), StrokeKind::Inside);
@@ -866,7 +853,7 @@ pub fn strip_card(p: &Painter, r: Rect, selected: bool) {
     let r = px(r);
     let rad = t.m.r_frame as f32;
     let (s, g) = (t.silver, t.gloss_lit);
-    let stops = if selected { [(0.0, g.top), (0.4, g.upper), (1.0, g.low)] } else { [(0.0, s.s1), (0.35, s.s2), (1.0, s.s3)] };
+    let stops = if selected { [(0.0, g.top), (0.4, g.upper), (1.0, g.low)] } else { [(0.0, s.s2), (0.35, s.s2), (1.0, s.s2)] };
     grad(p, r, rad, &stops);
     rim(p, r, rad, [t.bevel.lip, t.bevel.lip.gamma_multiply(0.4)], [s.s5, s.s5.gamma_multiply(0.35)], false);
     p.rect_stroke(r, rad, Stroke::new(hair(), s.s6), StrokeKind::Inside);
@@ -980,7 +967,7 @@ pub fn spin_buttons(p: &Painter, r: Rect, pressed: Option<usize>, _ink: Color32,
 pub fn progress_blocks(p: &Painter, r: Rect, frac: f32, _accent: Color32, _m: &Metal) {
     let t = theme::get();
     let r = px(r);
-    let rad = (r.height() * 0.5).min(t.m.r_ctl as f32 + 3.0);
+    let rad = t.m.r_ctl as f32;
     p.rect_filled(r, rad, t.lcd.deep);
     let inner = r.shrink(2.0);
     let w = (inner.width() * frac.clamp(0.0, 1.0)).round();
@@ -1225,7 +1212,12 @@ pub fn progress(ui: &mut Ui, frac: f32, text: Option<String>, width: Option<f32>
     let (r, resp) = ui.allocate_exact_size(vec2(w, ui.spacing().interact_size.y), Sense::hover());
     let p = ui.painter();
     progress_blocks(p, r, frac, t.sel.mid, &skin(ui, &t));
-    p.text(r.center(), Align2::CENTER_CENTER, text.unwrap_or_else(|| format!("{:.0} %", frac * 100.0)), t.font(t.font.ui), t.sel.text);
+    // The label in read-out ink on the groove and inverted over the done part.
+    let label = text.unwrap_or_else(|| format!("{:.0} %", frac * 100.0));
+    let split = px(r).shrink(2.0).min.x + (px(r).shrink(2.0).width() * frac.clamp(0.0, 1.0)).round();
+    let (done, rest) = (r.with_max_x(split), r.with_min_x(split));
+    p.with_clip_rect(rest.intersect(p.clip_rect())).text(r.center(), Align2::CENTER_CENTER, &label, t.font(t.font.ui), t.lcd.text);
+    p.with_clip_rect(done.intersect(p.clip_rect())).text(r.center(), Align2::CENTER_CENTER, &label, t.font(t.font.ui), t.sel.text);
     resp
 }
 
@@ -1411,7 +1403,7 @@ pub fn header_row_sorted(ui: &mut Ui, cols: &[(&str, f32)], sort: Option<(usize,
             break;
         }
         let r = px(Rect::from_min_max(pos2(x, rect.min.y), pos2(x1, rect.max.y)));
-        grad(p, r, 0.0, &[(0.0, t.silver.s1), (0.45, t.silver.s2), (1.0, t.silver.s3)]);
+        grad(p, r, 0.0, &[(0.0, t.silver.s2), (1.0, t.silver.s2)]);
         hl(p, r.min.x, r.max.x, r.min.y, m.light);
         hl(p, r.min.x, r.max.x, r.max.y - hair(), m.dark);
         if x1 < rect.max.x {

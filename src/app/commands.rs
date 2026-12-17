@@ -710,7 +710,11 @@ impl MeridianApp {
         let (mut target, mut inserted) = (None, None);
         self.edit(|p| {
             target = match d.kind {
-                PluginKind::VideoFx => clip.map(FxTarget::Event).filter(|t| d.add_to(p, t)),
+                // No video event selected: the focus video track's FX.
+                PluginKind::VideoFx => clip
+                    .map(FxTarget::Event)
+                    .or_else(|| track.and_then(|i| p.timeline.video_tracks.get(i)).map(|t| FxTarget::Track(t.id.clone())))
+                    .filter(|t| d.add_to(p, t)),
                 PluginKind::Transition => clip
                     .filter(|id| {
                         let (Some(r), Some(start)) = (p.find_clip(id), p.clip(id).map(|c| c.position)) else { return false };
@@ -738,6 +742,7 @@ impl MeridianApp {
         match target {
             Some(t) => self.open_fx(t),
             None if d.kind == PluginKind::AudioFx => self.message = Some("Select an unlocked audio event first.".into()),
+            None if d.kind == PluginKind::VideoFx => self.message = Some("Select an unlocked video event or video track first.".into()),
             None => self.message = Some("Select an unlocked video event (or, for generated media, an unlocked video track) first.".into()),
         }
     }
@@ -3361,6 +3366,18 @@ impl MeridianApp {
                 if let (Some(id), Some(info)) = (self.focus_clip(true), crate::engine::plugins::find("milan.fx.film")) {
                     let target = edit::FxTarget::Event(id);
                     edit::add_fx(&mut self.project, &target, crate::engine::plugins::new_fx(info, None));
+                    self.project.modified = false;
+                    self.open_fx(target);
+                }
+            }
+            // The scaling review: a long chain on the first video track (its plug-ins wrap beside the chain buttons).
+            "fx-chain" => {
+                if let Some(t) = self.project.timeline.video_tracks.first().map(|t| t.id.clone()) {
+                    let target = edit::FxTarget::Track(t);
+                    let ids = ["milan.fx.glow", "milan.fx.posterize", "milan.fx.film", "milan.fx.gaussian_blur", "milan.fx.bleach_bypass"];
+                    for info in ids.iter().filter_map(|id| crate::engine::plugins::find(id)) {
+                        edit::add_fx(&mut self.project, &target, crate::engine::plugins::new_fx(info, None));
+                    }
                     self.project.modified = false;
                     self.open_fx(target);
                 }

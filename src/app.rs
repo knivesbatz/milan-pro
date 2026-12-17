@@ -444,16 +444,6 @@ impl MeridianApp {
             crate::edit::set_normalize_peak(prefs.normalize_peak_db);
             theme::set_user_colors(&cc.egui_ctx, prefs.user_colors());
         }
-        // Options › Preferences › Display › Theme; the harness's MILAN_THEME=dark (or silver) overrides it.
-        let kind = match std::env::var("MILAN_THEME").ok().as_deref().map(str::to_ascii_lowercase).as_deref() {
-            Some("dark") => theme::ThemeKind::Dark,
-            Some("silver") => theme::ThemeKind::Silver,
-            _ => prefs.theme,
-        };
-        if !headless {
-            theme::set_kind(&cc.egui_ctx, kind);
-        }
-        prefs.theme = kind;
         // R21a: the compositor runs on the UI's own wgpu device when it is a Vulkan one (R21c: zero-copy preview), or
         // opens the chosen adapter on a background thread; without one the CPU composes.
         #[cfg(feature = "wgpu")]
@@ -2739,5 +2729,34 @@ o such folder\clip.mp4"
             assert!((c.takes[0].in_point - want).abs() < 1e-9, "Slip All Takes {on}: {}", c.takes[0].in_point);
             assert_eq!(app.history.lens().0, 1);
         }
+    }
+
+    /// An FX Package double-clicked with no video event selected goes, whole and in order, on the focus video track's
+    /// FX (one undo step), and the FX window opens there.
+    #[test]
+    fn a_package_applies_to_the_focus_track_without_an_event() {
+        use crate::engine::mvfx::packages;
+        let (mut app, _ctx) = MeridianApp::headless();
+        (app.welcome, app.splash) = (None, None);
+        if app.project.timeline.video_tracks.is_empty() {
+            app.project.timeline.add_video_track();
+        }
+        let tid = app.project.timeline.video_tracks[0].id.clone();
+        (app.sel.clips, app.sel.tracks) = (Vec::new(), vec![tid.clone()]);
+        let pk = packages::builtins().into_iter().find(|p| p.fx.len() > 1).expect("a built-in package with several FX");
+        let mut chain = packages::instantiate(&pk);
+        let first = chain.remove(0);
+        let before = app.history.lens().0;
+        app.apply_plugin(crate::ui::PluginDrag {
+            kind: crate::engine::plugins::PluginKind::VideoFx,
+            name: pk.name.clone(),
+            fx: first,
+            package: chain,
+        });
+        let got: Vec<String> = app.project.timeline.video_tracks[0].fx.iter().map(|f| f.plugin.clone()).collect();
+        let want: Vec<String> = pk.fx.iter().map(|f| f.plugin.clone()).collect();
+        assert_eq!(got, want);
+        assert_eq!(app.history.lens().0, before + 1);
+        assert_eq!(app.fx_win.as_ref().map(|w| w.target.clone()), Some(crate::edit::FxTarget::Track(tid)));
     }
 }

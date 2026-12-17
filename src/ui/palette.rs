@@ -331,11 +331,11 @@ impl Palette {
                         }
                         let ink = match (selected, it.enabled) {
                             (true, true) => t.sel.text,
-                            (true, false) => t.lcd.text_hi,
+                            (true, false) => t.sel.text.gamma_multiply(0.65),
                             (false, true) => t.lcd.text,
                             (false, false) => t.lcd.text_dim,
                         };
-                        let dim = if selected { t.lcd.text_hi } else { t.lcd.text_dim };
+                        let dim = if selected { t.sel.text } else { t.lcd.text_dim };
                         let font = t.font(t.font.ui);
                         let p = ui.painter();
                         let right = if it.shortcut.is_empty() {

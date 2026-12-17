@@ -93,7 +93,7 @@ impl Gloss {
 }
 
 /// The light of a bevel (UI_SPEC.md §4.1): the lip rings on the upper half of chrome, and the colour a soft gloss
-/// is mixed toward (white on Silver; faint on Dark, whose lips are thin).
+/// is mixed toward (white).
 #[derive(Clone, Copy, Debug)]
 pub struct Bevel {
     pub lip: Color32,
@@ -101,27 +101,6 @@ pub struct Bevel {
     pub soften: Color32,
     /// The outline of a check box or radio (on Dark, light enough to show on a dark field).
     pub field_edge: Color32,
-}
-
-/// The two token sets of the design system (UI_SPEC.md §2 Silver, §2.9 Dark); Silver is the default. Saved in the
-/// preferences (Options › Preferences › Display › Theme).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ThemeKind {
-    #[default]
-    Silver,
-    Dark,
-}
-
-impl ThemeKind {
-    pub const ALL: [ThemeKind; 2] = [ThemeKind::Silver, ThemeKind::Dark];
-
-    /// The label in Preferences › Display.
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeKind::Silver => "Silver",
-            ThemeKind::Dark => "Dark",
-        }
-    }
 }
 
 /// The one accent (UI_SPEC.md §2.5).
@@ -276,13 +255,12 @@ pub struct Theme {
     pub gloss_bar: Gloss,
     pub gloss_lit: Gloss,
     pub gloss_pressed: Gloss,
-    /// Slider and fader knobs (Silver: `gloss`; Dark: light grey lozenges, as the dark skins draw them).
+    /// Slider and fader knobs: Avid's light grey caps.
     pub gloss_knob: Gloss,
     pub bevel: Bevel,
     /// Event names on the event header gradient (the track colour lit toward white): dark ink in both token sets.
     pub event_ink: Color32,
     /// Which token set this is.
-    pub kind: ThemeKind,
     pub ink: Ink,
 
     // Menus
@@ -509,10 +487,11 @@ impl Theme {
             button_pitch: 23.0,
             icon: 16.0,
             icon_stroke: 1.0,
-            widget_radius: 3,
-            r_frame: 5,
-            r_ctl: 3,
-            r_small: 2,
+            // Square corners everywhere (1993).
+            widget_radius: 0,
+            r_frame: 0,
+            r_ctl: 0,
+            r_small: 0,
             popup_row_h: 19.0,
             popup_gutter: 24.0,
         };
@@ -532,70 +511,71 @@ impl Theme {
             status: 11.0,
             meter: 8.0,
         };
-        // UI_SPEC.md §2: the tokens.
+        // UI_SPEC.md §2: the tokens. A 1993 editor on a Macintosh: Avid's cool grey chrome with hard square bevels
+        // and black outlines, white value fields and lists with black type, an inverted (black) selection, slate-blue
+        // troughs under the timeline and the meters, flat light captions with pinstripes. No gloss, no streaks.
         let silver = Silver {
             s0: hex(0xFFFFFF),
-            s1: hex(0xF3F5F8),
-            s2: hex(0xDDE1E7),
-            s3: hex(0xC4CAD3),
-            s4: hex(0xA6AEBB),
-            s5: hex(0x7A8494),
-            s6: hex(0x4A5468),
+            s1: hex(0xECEEEF),
+            s2: hex(0xBCBFC2),
+            s3: hex(0xB0B3B6),
+            s4: hex(0x9A9EA2),
+            s5: hex(0x5C6064),
+            s6: hex(0x000000),
         };
-        let slate = Slate { hi: hex(0x5B6C8E), lo: hex(0x34425E), frame: hex(0x36425C), ridge: (hex(0x7D8DAA), hex(0x1E2840)), text: hex(0xF3F5F8) };
+        let slate = Slate { hi: hex(0xE6E7E8), lo: hex(0xE6E7E8), frame: hex(0x000000), ridge: (hex(0x000000), hex(0xFFFFFF)), text: hex(0x000000) };
         let lcd = Lcd {
-            deep: hex(0x00225F),
-            well: hex(0x1C3D7D),
-            hover: hex(0x24488C),
-            rule: hex(0x3A5A9A),
-            ghost: hex(0x0E3477),
-            outline: hex(0x0B1F4F),
-            text: hex(0xA8C8FF),
-            text_hi: hex(0xE6F0FF),
-            text_dim: hex(0x8DB0EE),
-            digits: hex(0xDCEBFF),
+            deep: hex(0xFFFFFF),
+            well: hex(0xFFFFFF),
+            hover: hex(0xD8DBDE),
+            rule: hex(0x9A9EA2),
+            ghost: hex(0xE8EAEC),
+            outline: hex(0x000000),
+            text: hex(0x000000),
+            text_hi: hex(0x000000),
+            text_dim: hex(0x45494D),
+            digits: hex(0x000000),
         };
         let sel = Sel {
-            top: hex(0x3A68CE),
-            bottom: hex(0x2450B4),
-            mid: hex(0x2F5CC1),
-            lip: hex(0x7FA2E8),
+            top: hex(0x000000),
+            bottom: hex(0x000000),
+            mid: hex(0x000000),
+            lip: hex(0x000000),
             text: hex(0xFFFFFF),
-            lit_top: hex(0xE3EDFF),
-            lit_bottom: hex(0x9DBDF2),
-            lit_outline: hex(0x2F5CC1),
+            lit_top: hex(0x8E9296),
+            lit_bottom: hex(0x8E9296),
+            lit_outline: hex(0x000000),
         };
-        let amber = Amber { base: hex(0xFFA424), hi: hex(0xFFDC90), lo: hex(0xD86000), text: hex(0xFFB43C) };
-        let gloss = Gloss { top: hex(0xFFFFFF), upper: hex(0xE2E7EE), line: hex(0xC2C9D4), low: hex(0x9EA8B8), bounce: hex(0xB3BCC9) };
-        let gloss_bar = Gloss { top: hex(0xF4F6FA), upper: hex(0xD6DCE5), line: hex(0xB3BBC8), low: hex(0x949FB1), bounce: hex(0xA9B2C1) };
-        let gloss_lit = Gloss { top: hex(0xF4F8FF), upper: hex(0xD5E4FF), line: hex(0xAFC9F4), low: hex(0x8DAEE8), bounce: hex(0xA4C0EF) };
-        let gloss_pressed = Gloss { top: hex(0x9EA8B8), upper: hex(0xAFB8C6), line: hex(0xBFC6D1), low: hex(0xD3D8E0), bounce: hex(0xC6CCD6) };
+        let amber = Amber { base: hex(0xFFA424), hi: hex(0xFFDC90), lo: hex(0xD86000), text: hex(0x7A3E00) };
+        let flat = |c: Color32| Gloss { top: c, upper: c, line: c, low: c, bounce: c };
+        let gloss = flat(hex(0xC4C7CA));
+        let gloss_bar = flat(silver.s2);
+        let gloss_lit = flat(sel.lit_bottom);
+        let gloss_pressed = flat(hex(0xA2A6AA));
         let ink = Ink {
-            text: hex(0x0F1C3A),
-            label: hex(0x2E3A55),
-            button: hex(0x0C2A78),
-            glyph: hex(0x1A49B8),
-            disabled: hex(0x485266),
-            paper: hex(0xFBFCFE),
-            paper_disabled: hex(0xE8EBF0),
+            text: hex(0x000000),
+            label: hex(0x16191C),
+            button: hex(0x000000),
+            glyph: hex(0x000080),
+            disabled: hex(0x3A3E42),
+            paper: hex(0xFFFFFF),
+            paper_disabled: hex(0xDCDEE0),
         };
-        // Bars run from `s1` to the recess silver `s4`: the reference's deep top-to-bottom sweep.
         let metal = Metal {
             hi: silver.s1,
             mid: silver.s2,
-            lo: silver.s4,
+            lo: silver.s3,
             light: silver.s0,
             face: silver.s2,
             shadow: silver.s5,
             dark: silver.s6,
-            // Faint: at most ±2 % luminance, on bars only (UI_SPEC.md §1: text never on texture).
-            streak: 0.25,
+            streak: 0.0,
             header_tint: hex(0xFFFFFF),
             specular: silver.s0,
             pressed: sel.lit_bottom,
         };
         let (black, white, grey, dim) = (ink.text, hex(0xFFFFFF), ink.disabled, ink.label);
-        let accent = sel.mid;
+        let accent = ink.glyph;
         Self {
             m,
             font,
@@ -608,15 +588,15 @@ impl Theme {
             gloss_bar,
             gloss_lit,
             gloss_pressed,
-            gloss_knob: gloss,
-            bevel: Bevel { lip: hex(0xFFFFFF), lip_soft: hex(0xFFFFFF).gamma_multiply(0.45), soften: hex(0xFFFFFF), field_edge: silver.s5 },
+            // Avid's light grey fader caps.
+            gloss_knob: flat(hex(0xD6D9DC)),
+            bevel: Bevel { lip: hex(0xFFFFFF), lip_soft: hex(0xFFFFFF).gamma_multiply(0.45), soften: hex(0xFFFFFF), field_edge: silver.s6 },
             event_ink: ink.text,
-            kind: ThemeKind::Silver,
             ink,
 
             menu_text: black,
-            // Menus: silver popups with an outline and the selection blue.
-            menu_popup_bg: silver.s1,
+            // Menus: white with a black outline, the row under the pointer inverted.
+            menu_popup_bg: hex(0xFFFFFF),
             menu_popup_border: silver.s6,
             menu_popup_hover: sel.mid,
             menu_popup_text: black,
@@ -627,9 +607,9 @@ impl Theme {
             line_dark: metal.shadow,
             panel_bg: silver.s2,
             band_bg: silver.s3,
-            // Blue-slate lanes: the navy family, desaturated so the pastel events keep their colour (§2.7).
-            lane_bg: hex(0x2B3550),
-            empty_lane_bg: hex(0x222A40),
+            // Avid's slate-blue troughs; the pastel events keep their colour (§2.7).
+            lane_bg: hex(0x3B4A5A),
+            empty_lane_bg: hex(0x2F3B48),
 
             tab_text: ink.label,
             tab_text_active: black,
@@ -646,7 +626,7 @@ impl Theme {
             icon_disabled: grey,
             input_bg: ink.paper,
             input_placeholder: grey,
-            tooltip_bg: silver.s1,
+            tooltip_bg: hex(0xFFFFFF),
             tooltip_text: black,
             tooltip_border: silver.s6,
 
@@ -660,21 +640,21 @@ impl Theme {
             track_separator_2: silver.s5,
             strip_divider: metal.dark,
 
-            // The navy LCD with segmented digits.
+            // A white read-out with black segmented digits.
             time_display_bg: lcd.deep,
             time_display_text: lcd.digits,
             ruler_text: black,
             ruler_major_tick: black,
             ruler_minor_tick: silver.s6,
-            grid_line: hex(0x3D4A68),
+            grid_line: hex(0x52637A),
             scroll_track: silver.s4,
-            scroll_arrow: ink.glyph,
+            scroll_arrow: black,
 
             loop_sel_line: accent,
             loop_flag: hex(0xFFD800),
             loop_flag_shade: hex(0xB09400),
             loop_bar_on: accent,
-            selection_overlay: hexa(0x00AEEF, 0.18),
+            selection_overlay: hexa(0xFFFFFF, 0.16),
             length_tag_bg: silver.s1,
             length_tag_text: black,
             marker_flag: hex(0xE08A2A),
@@ -686,12 +666,12 @@ impl Theme {
             region_text: black,
             region_line: hex(0x3C9A50),
 
-            playhead_line: hex(0x00C8FF),
-            playhead_line_inverted: hex(0x00C8FF),
-            playhead_outline: hex(0x00304A),
+            playhead_line: white,
+            playhead_line_inverted: hex(0x000000),
+            playhead_outline: hex(0x000000),
             playhead_head: white,
 
-            event_selected_border: hex(0x00C8FF),
+            event_selected_border: white,
             event_selected_border_ripple: hex(0xE03030),
             event_text: white,
             fade_curve: hex(0x0000C8),
@@ -700,7 +680,7 @@ impl Theme {
             fade_region_tint: hexa(0x000000, 0.30),
             fade_handle: hex(0x0050FF),
             fade_handle_2: hex(0x0030A0),
-            snap_line: hex(0x00C8FF),
+            snap_line: white,
             snap: SNAP,
             checker_a: hex(0x9A9A9A),
             checker_b: hex(0xC8C8C8),
@@ -717,19 +697,19 @@ impl Theme {
             workspace_frame: hex(0x505050),
             kf_ruler: silver.s3,
             kf_lane: silver.s2,
-            kf_lane_alt: hex(0xD2D7DE),
+            kf_lane_alt: hex(0xC8CBCE),
             kf_row_sel: sel.lit_top,
 
-            meter_bg: lcd.deep,
+            meter_bg: hex(0x26303C),
             meter_green: hex(0x00E020),
             meter_yellow: hex(0xF0E000),
             meter_red: hex(0xFF2020),
             meter_label: black,
-            fader_track: metal.shadow,
-            fader_thumb: metal.face,
+            fader_track: hex(0x3B4A5A),
+            fader_thumb: hex(0xD6D9DC),
             fader_thumb_bar: metal.dark,
 
-            warning_text: hex(0xA00000),
+            warning_text: hex(0x800000),
             // Video sits on black (UI_SPEC.md §1: neutral for pictures).
             preview_bg: hex(0x000000),
             preview_frame: hex(0x000000),
@@ -741,158 +721,10 @@ impl Theme {
         }
     }
 
-    /// The token set of `kind`.
-    pub fn of(kind: ThemeKind) -> Self {
-        match kind {
-            ThemeKind::Silver => Self::new(),
-            ThemeKind::Dark => Self::dark(),
-        }
-    }
-
-    /// UI_SPEC.md §2.9: the Dark token set. The same metrics, fonts, recipes and domain colours as Silver; gunmetal
-    /// brushed chrome with thin light lips, near-black LCD wells with azure read-outs, dark fields with light ink, a
-    /// steel-grey selection, azure lit toggles and the same amber.
-    pub fn dark() -> Self {
-        let mut t = Self::new();
-        let silver = Silver {
-            s0: hex(0x5A6069),
-            s1: hex(0x3A3E45),
-            s2: hex(0x33363C),
-            s3: hex(0x2A2D32),
-            s4: hex(0x202226),
-            s5: hex(0x121315),
-            s6: hex(0x08090A),
-        };
-        let slate = Slate { hi: hex(0x3C4048), lo: hex(0x23262B), frame: hex(0x16181B), ridge: (hex(0x50555E), hex(0x0A0B0C)), text: hex(0xE8EAEE) };
-        let lcd = Lcd {
-            deep: hex(0x06090D),
-            well: hex(0x0A0F15),
-            hover: hex(0x142030),
-            rule: hex(0x1E2B3A),
-            ghost: hex(0x0E1824),
-            outline: hex(0x000000),
-            text: hex(0x46A8FF),
-            text_hi: hex(0xD2E8FF),
-            text_dim: hex(0x3A8FDB),
-            digits: hex(0x5BB8FF),
-        };
-        let sel = Sel {
-            top: hex(0x4C5463),
-            bottom: hex(0x394050),
-            mid: hex(0x434A58),
-            lip: hex(0x6A7384),
-            text: hex(0xFFFFFF),
-            lit_top: hex(0x2A609F),
-            lit_bottom: hex(0x1E4F8C),
-            lit_outline: hex(0x46A8FF),
-        };
-        let ink = Ink {
-            text: hex(0xE4E7EC),
-            label: hex(0xB9C0CA),
-            button: hex(0xDCE6F4),
-            glyph: hex(0x5CB4FF),
-            disabled: hex(0xA6ACB6),
-            paper: hex(0x16191D),
-            paper_disabled: hex(0x24272C),
-        };
-        t.gloss = Gloss { top: hex(0x5C626C), upper: hex(0x4A4F58), line: hex(0x383C43), low: hex(0x2C2F35), bounce: hex(0x33373E) };
-        t.gloss_bar = Gloss { top: hex(0x484C54), upper: hex(0x393C43), line: hex(0x2C2F35), low: hex(0x222428), bounce: hex(0x2A2D32) };
-        t.gloss_lit = Gloss { top: hex(0x2A609F), upper: hex(0x22568F), line: hex(0x1A477C), low: hex(0x163E6E), bounce: hex(0x1B4578) };
-        t.gloss_pressed = Gloss { top: hex(0x222428), upper: hex(0x2A2D32), line: hex(0x33363C), low: hex(0x3E424A), bounce: hex(0x383C43) };
-        t.gloss_knob = Gloss { top: hex(0xF0F2F5), upper: hex(0xCDD1D7), line: hex(0xA3A9B2), low: hex(0x7E848D), bounce: hex(0x8E949D) };
-        t.bevel = Bevel {
-            lip: hex(0xFFFFFF).gamma_multiply(0.28),
-            lip_soft: hex(0xFFFFFF).gamma_multiply(0.10),
-            soften: hex(0x3A3E45),
-            field_edge: hex(0x7A818C),
-        };
-        t.kind = ThemeKind::Dark;
-        let metal = Metal {
-            hi: silver.s1,
-            mid: silver.s2,
-            lo: silver.s4,
-            light: silver.s0,
-            face: silver.s2,
-            shadow: silver.s5,
-            dark: silver.s6,
-            streak: 0.25,
-            header_tint: hex(0xFFFFFF),
-            specular: silver.s0,
-            pressed: sel.lit_bottom,
-        };
-        let azure = hex(0x3C9CFF);
-        t.menu_text = ink.text;
-        t.menu_popup_bg = silver.s1;
-        t.menu_popup_border = silver.s6;
-        t.menu_popup_hover = sel.mid;
-        t.menu_popup_text = ink.text;
-        t.menu_popup_text_disabled = ink.disabled;
-        t.frame = slate.frame;
-        t.toolbar_bg = metal.mid;
-        t.line_dark = metal.shadow;
-        t.panel_bg = silver.s2;
-        t.band_bg = silver.s3;
-        // Charcoal lanes: dark, neutral, so the pastel events keep their colour and their ink.
-        t.lane_bg = hex(0x1D2025);
-        t.empty_lane_bg = hex(0x16181B);
-        t.tab_text = ink.label;
-        t.tab_text_active = ink.text;
-        t.tab_text_hover = ink.text;
-        t.text = ink.text;
-        t.text_secondary = ink.label;
-        t.text_label = ink.label;
-        t.text_value = ink.text;
-        t.text_dim = ink.label;
-        t.text_disabled = ink.disabled;
-        // The icons' black ink drawn light (icons.rs maps near-black strokes to it on Dark).
-        t.icon = hex(0xE6E8EC);
-        t.icon_disabled = ink.disabled;
-        t.input_bg = ink.paper;
-        t.input_placeholder = ink.disabled;
-        t.tooltip_bg = silver.s1;
-        t.tooltip_text = ink.text;
-        t.tooltip_border = silver.s6;
-        t.button_active_bg = sel.lit_bottom;
-        t.button_hover_bg = metal.hi;
-        t.accent = azure;
-        t.track_header_bg = silver.s2;
-        t.track_header_top = metal.light;
-        t.track_separator = slate.frame;
-        t.track_separator_2 = silver.s5;
-        t.strip_divider = metal.dark;
-        t.time_display_bg = lcd.deep;
-        t.time_display_text = lcd.digits;
-        t.ruler_text = ink.text;
-        t.ruler_major_tick = ink.text;
-        t.ruler_minor_tick = ink.label;
-        t.grid_line = hex(0x2E323A);
-        t.scroll_track = silver.s4;
-        t.scroll_arrow = ink.glyph;
-        t.loop_sel_line = azure;
-        t.loop_bar_on = azure;
-        t.length_tag_bg = silver.s1;
-        t.length_tag_text = ink.text;
-        t.workspace_bg = hex(0x2B2E33);
-        t.workspace_grid = hex(0x3C4048);
-        t.workspace_frame = hex(0x9AA1AB);
-        t.kf_ruler = silver.s3;
-        t.kf_lane = silver.s2;
-        t.kf_lane_alt = hex(0x2E3136);
-        t.kf_row_sel = hex(0x2B4A70);
-        t.meter_bg = lcd.deep;
-        t.meter_label = ink.text;
-        t.fader_track = metal.shadow;
-        t.fader_thumb = metal.face;
-        t.fader_thumb_bar = metal.dark;
-        t.warning_text = hex(0xFF8A7A);
-        (t.silver, t.slate, t.lcd, t.sel, t.ink, t.metal) = (silver, slate, lcd, sel, ink, metal);
-        t
-    }
-
     /// The tokens mapped onto egui::Visuals: silver faces, paper fields, `r_ctl` corners, the selection blue; popups
     /// and tooltips on `s1` with an `s6` outline (UI_SPEC.md §5).
     pub fn visuals(&self) -> Visuals {
-        let mut v = if self.kind == ThemeKind::Dark { Visuals::dark() } else { Visuals::light() };
+        let mut v = Visuals::light();
         v.override_text_color = Some(self.text);
         v.panel_fill = self.panel_bg;
         v.window_fill = self.silver.s1;
@@ -907,13 +739,14 @@ impl Theme {
         let r = CornerRadius::same(self.m.r_ctl);
         v.window_corner_radius = CornerRadius::same(self.m.r_frame);
         v.menu_corner_radius = r;
-        v.selection.bg_fill = self.sel.mid;
+        // egui-drawn highlights keep their black ink (its override colour), so they take the lit grey.
+        v.selection.bg_fill = self.sel.lit_bottom;
 
         let (s, ink) = (&self.silver, &self.ink);
         let w = &mut v.widgets;
         w.noninteractive.bg_fill = self.panel_bg;
         w.noninteractive.weak_bg_fill = self.panel_bg;
-        // Silver faces with an outline, navy ink, paper fields (`bg_fill`: check boxes, slider rails).
+        // Grey faces with an outline, black ink, white fields (`bg_fill`: check boxes, slider rails).
         w.noninteractive.bg_stroke = Stroke::new(1.0_f32, s.s5);
         w.noninteractive.fg_stroke = Stroke::new(1.0_f32, ink.text);
         w.inactive.bg_fill = ink.paper;
@@ -937,7 +770,7 @@ impl Theme {
             st.expansion = 0.0;
         }
         w.noninteractive.corner_radius = CornerRadius::ZERO;
-        v.selection.stroke = Stroke::new(1.0_f32, self.sel.text);
+        v.selection.stroke = Stroke::new(1.0_f32, self.ink.text);
         v.window_stroke = Stroke::new(1.0_f32, s.s6);
         v.text_cursor.stroke = Stroke::new(1.0_f32, ink.text);
         v
@@ -1200,20 +1033,6 @@ pub fn icon_strength(c: Color32, k: f32) -> Color32 {
 }
 
 static CURRENT: LazyLock<RwLock<Theme>> = LazyLock::new(|| RwLock::new(Theme::new()));
-/// The token set chosen in Preferences › Display (`MILAN_THEME=dark` in the harness).
-static KIND: RwLock<ThemeKind> = RwLock::new(ThemeKind::Silver);
-
-/// Switches the token set and applies it to `ctx` at once (live, no restart).
-pub fn set_kind(ctx: &egui::Context, kind: ThemeKind) {
-    if *KIND.read().unwrap() != kind {
-        *KIND.write().unwrap() = kind;
-        apply(ctx);
-    }
-}
-
-pub fn kind() -> ThemeKind {
-    *KIND.read().unwrap()
-}
 /// Track colours edited in Preferences › Display; replaces the default palette when set.
 static PALETTE: RwLock<Option<[Color32; 8]>> = RwLock::new(None);
 
@@ -1229,7 +1048,7 @@ pub fn get() -> Theme {
 
 /// Stores the theme (with the user's track colours) and applies it to `ctx`.
 pub fn apply(ctx: &egui::Context) {
-    let mut t = Theme::of(kind());
+    let mut t = Theme::new();
     if let Some(p) = *PALETTE.read().unwrap() {
         t.track_colors = p;
     }
@@ -1254,16 +1073,18 @@ pub fn apply(ctx: &egui::Context) {
 mod tests {
     use super::*;
 
-    /// Native title bar, in-window menu, Tahoma 8 pt, the one radius family, faint streaks, silver menus with the
-    /// selection blue, navy ink (UI_SPEC.md §2-§4).
+    /// Native title bar, in-window menu, Tahoma 8 pt, square corners, no streaks, white menus with the inverted
+    /// selection, black ink (UI_SPEC.md §2-§4).
     #[test]
     fn spec_values() {
         let c = Theme::new();
         assert!(c.m.menu_bar_h > 0.0, "in-window menu row");
-        assert_eq!((c.font.ui, c.m.icon_stroke, c.m.widget_radius, c.metal.streak), (11.0, 1.0, 3, 0.25));
-        assert_eq!((c.m.r_frame, c.m.r_ctl, c.m.r_small), (5, 3, 2));
-        assert_eq!((c.menu_popup_bg, c.menu_popup_hover, c.text), (hex(0xF3F5F8), hex(0x2F5CC1), hex(0x0F1C3A)));
-        assert_eq!((c.lcd.deep, c.lcd.well, c.amber.base), (hex(0x00225F), hex(0x1C3D7D), hex(0xFFA424)));
+        assert_eq!((c.font.ui, c.m.icon_stroke, c.m.widget_radius, c.metal.streak), (11.0, 1.0, 0, 0.0));
+        assert_eq!((c.m.r_frame, c.m.r_ctl, c.m.r_small), (0, 0, 0), "square corners");
+        assert_eq!((c.menu_popup_bg, c.menu_popup_hover, c.text), (hex(0xFFFFFF), hex(0x000000), hex(0x000000)));
+        assert_eq!((c.lcd.deep, c.lcd.well, c.amber.base), (hex(0xFFFFFF), hex(0xFFFFFF), hex(0xFFA424)));
+        // Flat chrome: no gloss gradient.
+        assert_eq!(c.gloss.top, c.gloss.low);
         // One silver: the dialogs paint with the dock windows' palette.
         assert_eq!((c.dialog().page, c.dialog_metal().face), (c.panel_bg, c.metal.face));
         assert!(!c.visuals().dark_mode);
@@ -1293,9 +1114,7 @@ mod tests {
     /// on the worst stop of each background a label can sit on.
     #[test]
     fn contrast_aa() {
-        for t in [Theme::new(), Theme::dark()] {
-            contrast_aa_of(&t);
-        }
+        contrast_aa_of(&Theme::new());
     }
 
     /// `c` lightened by `f` toward white: the streak texture's lightest pixel.
@@ -1350,7 +1169,9 @@ mod tests {
             ("dialog text on page", d.text, d.page),
             ("dialog disabled on page", d.text_disabled, d.page),
             ("dialog text on field", d.text, d.field),
-            ("progress label on its groove", sel.text, l.deep),
+            ("progress label on its groove", l.text, l.deep),
+            ("progress label on its done part", sel.text, sel.bottom),
+            ("white text on the meter well", t.text_bright, t.meter_bg),
             ("tab label on inactive tab", t.tab_text, s.s4),
             ("ruler text on band", t.ruler_text, s.s3),
             ("meter label on silver", t.meter_label, s.s3),
@@ -1377,7 +1198,7 @@ mod tests {
             .filter(|&(_, r)| r < 4.5)
             .map(|(name, r)| format!("{name}: {r:.2}"))
             .collect();
-        assert!(fails.is_empty(), "{:?}: below WCAG AA 4.5:1: {fails:?}", t.kind);
+        assert!(fails.is_empty(), "below WCAG AA 4.5:1: {fails:?}");
         // The streaks stay faint: ±2 % at most.
         assert!(streak <= 0.02, "{streak}");
     }

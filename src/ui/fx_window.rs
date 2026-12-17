@@ -388,95 +388,113 @@ impl FxWindow {
             field_style(ui);
 
             // ---- Chain bar ----
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&label).strong());
-                ui.add_space(6.0);
-                let mut rects = Vec::new();
-                for (i, f) in list.iter().enumerate() {
-                    if chain {
-                        let mut on = f.enabled;
-                        if ui.add_enabled(editable, Checkbox::without_text(&mut on)).on_hover_text("Bypass").changed() {
-                            op = Some(ChainOp::Enable(i, on));
-                        }
-                    }
-                    let name = chain_name(&f.plugin);
-                    let sense = if chain && editable { Sense::click_and_drag() } else { Sense::click() };
-                    let r = ui.add(Button::new(name).selected(i == self.sel).sense(sense));
-                    if r.clicked() {
-                        self.sel = i;
-                    }
-                    if r.drag_started() {
-                        self.drag = Some(i);
-                    }
-                    rects.push(r.rect);
-                }
-                // A released pill goes between the pills either side of the pointer.
-                if let Some(from) = self.drag.filter(|_| !ui.input(|i| i.pointer.any_down())) {
-                    if let Some(x) = ui.input(|i| i.pointer.latest_pos()).map(|p| p.x) {
-                        let to = rects.iter().enumerate().filter(|(k, r)| *k != from && r.center().x < x).count();
-                        (op, self.sel) = (Some(ChainOp::Move(from, to)), to);
-                    }
-                    self.drag = None;
-                }
+            // Sized from the window: the chain buttons keep the right edge and the plug-ins wrap onto more rows in
+            // the room left of them (at any interface scale), never under the buttons.
+            let bar = vec2(ui.available_width(), ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(bar, Layout::right_to_left(Align::Min), |ui| {
                 if chain {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::push_button_enabled(ui, editable && !list.is_empty(), "fx×").on_hover_text("Remove Selected Plug-in").clicked() {
-                            op = Some(ChainOp::Remove(self.sel));
-                            self.sel = self.sel.saturating_sub(1);
-                        }
-                        ui.add_enabled_ui(editable, |ui| {
-                            // shortcut: a menu of plug-ins and their presets, without the chooser's thumbnails; reuse
-                            // the chooser widget here if users miss them.
-                            ui.menu_button("fx+", |ui| {
-                                // A plug-in's presets as its submenu; a click adds it.
-                                let mut add: Option<Fx> = None;
-                                let mut item = |ui: &mut Ui, info: &'static PluginInfo| {
-                                    ui.menu_button(info.name, |ui| {
-                                        let builtin = info.presets.iter().map(|p| (p.name.to_string(), plugins::new_fx(info, Some(p))));
-                                        let mine =
-                                            users.iter().filter(|u| u.plugin == info.id).map(|u| (u.name.clone(), plugins::new_user_fx(info, u)));
-                                        for (name, fx) in builtin.chain(mine) {
-                                            if ui.button(name).clicked() {
-                                                add = Some(fx);
-                                                ui.close_menu();
-                                            }
+                    if widgets::push_button_enabled(ui, editable && !list.is_empty(), "fx×").on_hover_text("Remove Selected Plug-in").clicked() {
+                        op = Some(ChainOp::Remove(self.sel));
+                        self.sel = self.sel.saturating_sub(1);
+                    }
+                    ui.add_enabled_ui(editable, |ui| {
+                        // shortcut: a menu of plug-ins and their presets, without the chooser's thumbnails; reuse
+                        // the chooser widget here if users miss them.
+                        ui.menu_button("fx+", |ui| {
+                            // A plug-in's presets as its submenu; a click adds it.
+                            let mut add: Option<Fx> = None;
+                            let mut item = |ui: &mut Ui, info: &'static PluginInfo| {
+                                ui.menu_button(info.name, |ui| {
+                                    let builtin = info.presets.iter().map(|p| (p.name.to_string(), plugins::new_fx(info, Some(p))));
+                                    let mine = users.iter().filter(|u| u.plugin == info.id).map(|u| (u.name.clone(), plugins::new_user_fx(info, u)));
+                                    for (name, fx) in builtin.chain(mine) {
+                                        if ui.button(name).clicked() {
+                                            add = Some(fx);
+                                            ui.close_menu();
                                         }
-                                    });
-                                };
-                                let all: Vec<&'static PluginInfo> = plugins::catalog(kind).collect();
-                                for info in all.iter().filter(|i| !aplug::is_ext(i.id)) {
-                                    item(ui, info);
-                                }
-                                // R34a: VST3 and CLAP effects under their vendor.
-                                let mut vendors: Vec<&str> = all.iter().filter(|i| aplug::is_ext(i.id)).map(|i| i.group).collect();
-                                vendors.sort_by_cached_key(|v| plugins::alphabetical(v));
-                                vendors.dedup();
-                                if !vendors.is_empty() {
-                                    ui.separator();
-                                }
-                                for vendor in vendors {
-                                    ui.menu_button(vendor, |ui| {
-                                        for info in all.iter().filter(|i| aplug::is_ext(i.id) && i.group == vendor) {
-                                            item(ui, info);
+                                    }
+                                });
+                            };
+                            // FX Packages (by date created, oldest first): the whole chain is added.
+                            if !audio {
+                                ui.menu_button("FX Packages", |ui| {
+                                    let all = crate::engine::mvfx::packages::all();
+                                    for pk in all.iter().filter(|p| !p.fx.is_empty()) {
+                                        let label = if pk.builtin { pk.name.clone() } else { format!("{} (yours)", pk.name) };
+                                        if ui.button(label).on_hover_text(crate::engine::mvfx::packages::summary(pk)).clicked() {
+                                            (op, self.sel) = (Some(ChainOp::AddAll(crate::engine::mvfx::packages::instantiate(pk))), list.len());
+                                            ui.close_menu();
                                         }
-                                    });
-                                }
-                                if let Some(fx) = add {
-                                    (op, self.sel) = (Some(ChainOp::Add(fx)), list.len());
-                                }
-                            })
-                            .response
-                            .on_hover_text("Plug-in Chain...");
-                        });
-                        if !audio
-                            && widgets::push_button_enabled(ui, !list.is_empty(), "Save As...")
-                                .on_hover_text("Save the chain as an FX Package (Video FX window, Filter Packages)")
-                                .clicked()
-                        {
-                            self.pkg_as = Some(String::new());
-                        }
+                                    }
+                                });
+                                ui.separator();
+                            }
+                            let all: Vec<&'static PluginInfo> = plugins::catalog(kind).collect();
+                            for info in all.iter().filter(|i| !aplug::is_ext(i.id)) {
+                                item(ui, info);
+                            }
+                            // R34a: VST3 and CLAP effects under their vendor.
+                            let mut vendors: Vec<&str> = all.iter().filter(|i| aplug::is_ext(i.id)).map(|i| i.group).collect();
+                            vendors.sort_by_cached_key(|v| plugins::alphabetical(v));
+                            vendors.dedup();
+                            if !vendors.is_empty() {
+                                ui.separator();
+                            }
+                            for vendor in vendors {
+                                ui.menu_button(vendor, |ui| {
+                                    for info in all.iter().filter(|i| aplug::is_ext(i.id) && i.group == vendor) {
+                                        item(ui, info);
+                                    }
+                                });
+                            }
+                            if let Some(fx) = add {
+                                (op, self.sel) = (Some(ChainOp::Add(fx)), list.len());
+                            }
+                        })
+                        .response
+                        .on_hover_text("Plug-in Chain...");
                     });
+                    if !audio
+                        && widgets::push_button_enabled(ui, !list.is_empty(), "Save As...")
+                            .on_hover_text("Save the chain as an FX Package (Video FX window, Filter Packages)")
+                            .clicked()
+                    {
+                        self.pkg_as = Some(String::new());
+                    }
                 }
+                ui.with_layout(Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
+                    ui.label(RichText::new(&label).strong());
+                    ui.add_space(6.0);
+                    let mut rects = Vec::new();
+                    for (i, f) in list.iter().enumerate() {
+                        if chain {
+                            let mut on = f.enabled;
+                            if ui.add_enabled(editable, Checkbox::without_text(&mut on)).on_hover_text("Bypass").changed() {
+                                op = Some(ChainOp::Enable(i, on));
+                            }
+                        }
+                        let name = chain_name(&f.plugin);
+                        let sense = if chain && editable { Sense::click_and_drag() } else { Sense::click() };
+                        let r = ui.add(Button::new(name).selected(i == self.sel).sense(sense));
+                        if r.clicked() {
+                            self.sel = i;
+                        }
+                        if r.drag_started() {
+                            self.drag = Some(i);
+                        }
+                        rects.push(r.rect);
+                    }
+                    // A released pill goes between the pills either side of the pointer.
+                    if let Some(from) = self.drag.filter(|_| !ui.input(|i| i.pointer.any_down())) {
+                        if let Some(at) = ui.input(|i| i.pointer.latest_pos()) {
+                            // The pills wrap onto rows: those on a row above, and those left of the pointer on its row.
+                            let before = |r: &Rect| r.max.y < at.y || (r.min.y <= at.y && r.center().x < at.x);
+                            let to = rects.iter().enumerate().filter(|(k, r)| *k != from && before(r)).count();
+                            (op, self.sel) = (Some(ChainOp::Move(from, to)), to);
+                        }
+                        self.drag = None;
+                    }
+                });
             });
             if let Some(name) = &mut self.pkg_as {
                 let mut done = false;
@@ -751,6 +769,8 @@ impl FxWindow {
             let ofx_ui = &mut self.ofx_ui;
             let place = OfxPlace { at, size, fps, par };
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                // Sliders take the window's width (the name column and the value box beside them stay put).
+                ui.spacing_mut().slider_width = (ui.available_width() - LABEL_W - 130.0).clamp(100.0, 640.0);
                 if let Some(rows) = &ofx_rows {
                     let busy = ofx::busy(&fx.id).is_some();
                     for row in rows {

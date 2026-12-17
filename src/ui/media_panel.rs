@@ -445,6 +445,8 @@ pub fn draw_media_browser(
 
     let mut cmd: Option<(usize, ItemCmd)> = None;
     let mut bg: Option<BgCmd> = None;
+    // (item, the dropped tile, the item takes Media FX).
+    let mut fx_drop: Option<(usize, std::sync::Arc<super::PluginDrag>, bool)> = None;
     widgets::scroll_pane(ui, right, "media_items", |ui| {
         if project.media_pool.is_empty() {
             let t = theme::get();
@@ -491,6 +493,10 @@ pub fn draw_media_browser(
                 moving,
             };
             item_interaction(ui, &r, i, caps, &timecode, &mut cmd);
+            // A Video FX tile or FX Package dropped on an item goes on its Media FX.
+            if let Some(d) = super::plugin_dropped(&r) {
+                fx_drop = Some((i, d, video && !generated));
+            }
             // The payload is every selected item when the grabbed one is selected, so they are added across time.
             if r.drag_started() {
                 r.dnd_set_drag_payload(MediaDrag::Pool(targets(view, &items, i), None));
@@ -542,6 +548,16 @@ pub fn draw_media_browser(
     }
     if let Some(c) = tree_cmd {
         tree_command(project, history, view, c, &items);
+    }
+    if let Some((i, d, takes)) = fx_drop {
+        let (target, before) = (edit::FxTarget::MediaFx(project.media_pool[i].id.clone()), project.clone());
+        if takes && d.kind == crate::engine::plugins::PluginKind::VideoFx && d.add_to(project, &target) {
+            history.push(before);
+            (*selected, *sel_clips) = (Some(i), Vec::new());
+            super::open_tool(ui.ctx(), super::ToolWin::Fx(target));
+        } else {
+            super::hint(ui.ctx(), "Drop video FX or an FX Package on a video file in Project Media.");
+        }
     }
     let ids = |view: &MediaView, i: usize| -> Vec<String> {
         targets(view, &items, i).into_iter().filter_map(|k| project.media_pool.get(k).map(|m| m.id.clone())).collect()

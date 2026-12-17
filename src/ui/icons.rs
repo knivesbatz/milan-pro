@@ -294,16 +294,7 @@ impl Pen<'_> {
     /// The forced tint, else the colour snapped to the palette.
     fn c(&self, c: Color32) -> Color32 {
         // R49: Preferences › Display › Icon color strength, then the period palette.
-        self.force.unwrap_or_else(|| {
-            let q = quantize_2006(theme::icon_strength(c, self.t.icon_strength));
-            // Dark: the black ink of glyphs, letters and pointers is drawn light, so it reads on dark chrome (the
-            // fills keep their colours and dark outline).
-            if self.t.kind == theme::ThemeKind::Dark && q.r() < 0x50 && q.g() < 0x50 && q.b() < 0x50 && c.a() > 0 {
-                Color32::from_rgba_premultiplied(0xE0, 0xE0, 0xE0, q.a())
-            } else {
-                q
-            }
-        })
+        self.force.unwrap_or_else(|| quantize_2006(theme::icon_strength(c, self.t.icon_strength)))
     }
     fn ink(&self) -> Color32 {
         self.c(self.t.icon)

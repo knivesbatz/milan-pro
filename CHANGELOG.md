@@ -7,6 +7,25 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.16.0
+
+### Added
+- **FX Packages everywhere a chain is:** the FX window's fx+ menu lists FX Packages (built-in and yours), so a package
+  goes on any video chain: an event, a track, Video Output or Media FX. A Video FX tile or package dropped on a video
+  file in Project Media goes on its Media FX; a package double-clicked in the Video FX window with no video event
+  selected goes on the selected video track.
+
+### Changed
+- **The 1993 look:** Milan Pro now looks like a 1993 video editor on a Macintosh: Avid-grey chrome with hard square
+  bevels and black outlines, white value fields and bins with black type, the inverted black selection, slate-blue
+  timeline lanes and troughs, flat pinstriped captions, square corners. Window layouts are unchanged.
+- **One look, no themes:** the Dark theme and Preferences › Display › Theme are gone (preferences saved with either
+  theme still load).
+- **Filter Packages by date created:** FX Packages list oldest first (the built-in ones, then yours in the order you
+  saved them; saving over one keeps its place).
+- **The FX window sizes itself to the window:** the chain's plug-ins wrap onto more rows beside Save As / fx+ / fx×
+  instead of running under them (at 150 % and up), and the parameter sliders take the window's width.
+
 ## 0.15.0
 
 ### Added

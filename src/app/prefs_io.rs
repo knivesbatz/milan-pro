@@ -121,13 +121,12 @@ impl MeridianApp {
     }
 }
 
-/// The theme follows `new` at once (no restart): the track colours, the token set and (R49) the Display page's
-/// envelope and snap colours and icon colour strength.
+/// The look follows `new` at once (no restart): the track colours and (R49) the Display page's envelope and snap
+/// colours and icon colour strength.
 fn apply_theme(ctx: &egui::Context, old: &Prefs, new: &Prefs) {
     if new.track_colors != old.track_colors {
         theme::set_palette(ctx, new.palette());
     }
-    theme::set_kind(ctx, new.theme);
     if new.user_colors() != old.user_colors() {
         theme::set_user_colors(ctx, new.user_colors());
     }

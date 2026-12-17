@@ -59,6 +59,10 @@ pub struct Package {
     /// Built in (not saved to, nor deleted from, the user's file).
     #[serde(skip)]
     pub builtin: bool,
+    /// When the user first saved it (seconds since 1970, UTC); 0 for built-in packages and ones saved before this
+    /// was kept. Packages list in this order, oldest first.
+    #[serde(default)]
+    pub created: u64,
 }
 
 /// A built-in package: (plug-in id, built-in preset name) in chain order.
@@ -193,18 +197,27 @@ pub fn builtins() -> Vec<Package> {
                     })
                     .collect();
             let desc = if needs.is_empty() { b.desc.into() } else { format!("{} (needs {})", b.desc, needs.join(", ")) };
-            Package { name: b.name.into(), desc, fx, builtin: true }
+            Package { name: b.name.into(), desc, fx, builtin: true, created: 0 }
         })
         .collect()
 }
 
-/// Built-in packages, then the user's.
+/// Every package by date created, oldest first: the built-in ones (in their own order), then the user's in the order
+/// they were saved (ones saved before dates were kept first, in the file's order).
 pub fn all() -> Vec<Package> {
     let mut v = builtins();
-    v.extend(load_user());
-    // Listed alphabetically, built-in and the user's together, as plug-ins are.
-    v.sort_by_cached_key(|p| crate::plugins::alphabetical(&p.name));
+    v.extend(sorted(load_user()));
     v
+}
+
+/// The user's packages oldest first; a stable sort, so equal dates keep the file's order.
+fn sorted(mut v: Vec<Package>) -> Vec<Package> {
+    v.sort_by_key(|p| p.created);
+    v
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// The package's FX as new instances (fresh ids, single keys at 0); FX of a plug-in that is missing stay, bypassed,
@@ -240,7 +253,7 @@ pub fn of_chain(chain: &[Fx], name: &str, t: f64) -> Package {
             PackageFx { plugin: u.plugin, params: u.params, text: u.text }
         })
         .collect();
-    Package { name: name.into(), desc: String::new(), fx, builtin: false }
+    Package { name: name.into(), desc: String::new(), fx, builtin: false, created: now() }
 }
 
 /// A package's chooser tile as the UI thread draws it: its chain on the sample picture, hosted FX (OFX) left out. The
@@ -305,8 +318,12 @@ fn read(path: &Path) -> io::Result<Vec<Package>> {
     }
 }
 
-fn write(path: &Path, p: Package) -> io::Result<()> {
+/// Saving over a package of the same name keeps its place: its date created stays.
+fn write(path: &Path, mut p: Package) -> io::Result<()> {
     rewrite(path, |all| {
+        if let Some(old) = all.iter().find(|q| q.name == p.name) {
+            p.created = old.created;
+        }
         all.retain(|q| q.name != p.name);
         all.push(p);
     })
@@ -389,6 +406,7 @@ mod tests {
                 text: [("stamp_text".to_string(), "REC".to_string())].into(),
             }],
             builtin: false,
+            created: 0,
         };
         let f = &instantiate(&mine)[0];
         assert!(!f.enabled && f.params["video_noise"].keys[0].v == 900.0 && f.text["stamp_text"] == "REC");
@@ -460,5 +478,30 @@ mod tests {
         assert!(write(&file, pkg).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ damaged");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Packages list by date created, oldest first: the built-in ones, then the user's as saved; saving over one keeps
+    /// its date (and place), and ones without a date (saved before dates were kept) come first in the file's order.
+    #[test]
+    fn packages_list_by_date_created() {
+        let dir = std::env::temp_dir().join("milan-agent").join("mvfx").join(format!("package-dates-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fx_packages.json");
+        let _ = std::fs::remove_file(&file);
+        let pk = |name: &str, created: u64| Package { name: name.into(), desc: String::new(), fx: Vec::new(), builtin: false, created };
+        write(&file, pk("Zebra", 300)).unwrap();
+        write(&file, pk("Apple", 500)).unwrap();
+        write(&file, pk("Old B", 0)).unwrap();
+        write(&file, pk("Mango", 400)).unwrap();
+        write(&file, pk("Old A", 0)).unwrap();
+        // Saved again later: keeps its date.
+        write(&file, pk("Zebra", 900)).unwrap();
+        let names: Vec<String> = sorted(read(&file).unwrap()).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Old B", "Old A", "Zebra", "Mango", "Apple"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Built-in packages first, in their own order.
+        let b: Vec<String> = builtins().into_iter().map(|p| p.name).collect();
+        assert_eq!(b, BUILTIN.iter().map(|b| b.name.to_string()).collect::<Vec<_>>());
+        assert!(of_chain(&[], "New", 0.0).created > 0);
     }
 }

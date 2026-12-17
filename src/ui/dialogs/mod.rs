@@ -93,7 +93,7 @@ pub fn style(base: &Style, t: &Theme) -> Style {
     let d = t.dialog();
     let mut s = base.clone();
     let v = &mut s.visuals;
-    v.dark_mode = t.kind == theme::ThemeKind::Dark;
+    v.dark_mode = false;
     v.override_text_color = Some(d.text);
     v.panel_fill = d.page;
     v.window_fill = d.field;
@@ -101,8 +101,8 @@ pub fn style(base: &Style, t: &Theme) -> Style {
     v.window_stroke = Stroke::new(1.0_f32, d.border);
     v.window_corner_radius = CornerRadius::same(t.m.r_ctl);
     v.menu_corner_radius = CornerRadius::same(t.m.r_ctl);
-    v.selection.bg_fill = d.accent;
-    v.selection.stroke = Stroke::new(1.0_f32, d.accent_text);
+    v.selection.bg_fill = t.sel.lit_bottom;
+    v.selection.stroke = Stroke::new(1.0_f32, d.text);
     v.text_cursor.stroke = Stroke::new(1.0_f32, d.text);
     let r = CornerRadius::same(t.m.widget_radius);
     let w = &mut v.widgets;
@@ -244,10 +244,10 @@ pub fn classic_caption(ui: &mut Ui, win: Rect, title: &str, id: &str, help: bool
     let win = widgets::px(win);
     let rad = t.m.r_frame as f32;
     let cap = Rect::from_min_size(win.min + vec2(1.0, 1.0), vec2(win.width() - 2.0, 20.0));
-    // The body: a brushed-panel sweep from `s1` to `s3` (no streaks: text sits on it), rounded at the bottom only.
+    // The body: flat panel grey (1993).
     let body = win.with_min_y(cap.max.y);
     let s = &t.silver;
-    widgets::grad(&p.with_clip_rect(body.intersect(p.clip_rect())), body.with_min_y(body.min.y - rad), rad, &[(0.0, s.s1), (0.3, s.s2), (1.0, s.s3)]);
+    widgets::grad(&p.with_clip_rect(body.intersect(p.clip_rect())), body.with_min_y(body.min.y - rad), rad, &[(0.0, s.s2), (1.0, s.s2)]);
     // Rounded at the top only: painted taller and clipped at the caption's bottom.
     let pc = p.with_clip_rect(cap.intersect(p.clip_rect()));
     widgets::grad(&pc, cap.with_max_y(cap.max.y + rad), rad - 1.0, &[(0.0, d.caption.0), (1.0, d.caption.1)]);

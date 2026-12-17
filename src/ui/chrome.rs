@@ -121,7 +121,7 @@ pub fn paint_bands(p: &Painter, t: &Theme, a: &Areas, full: Rect) {
 pub fn menu_style(base: &Style, t: &Theme) -> Style {
     let mut s = base.clone();
     let v = &mut s.visuals;
-    v.dark_mode = t.kind == super::theme::ThemeKind::Dark;
+    v.dark_mode = false;
     v.override_text_color = Some(t.menu_popup_text);
     v.window_fill = t.menu_popup_bg;
     v.panel_fill = t.menu_popup_bg;
@@ -142,8 +142,9 @@ pub fn menu_style(base: &Style, t: &Theme) -> Style {
         st.bg_stroke = Stroke::new(1.0_f32, t.sel.lit_outline);
         st.corner_radius = CornerRadius::same(t.m.r_small);
     }
-    v.selection.bg_fill = t.sel.mid;
-    v.selection.stroke = Stroke::new(1.0_f32, t.sel.text);
+    // egui-drawn highlights (its labels keep their black ink): the lit grey, as System 7 highlighted.
+    v.selection.bg_fill = t.sel.lit_bottom;
+    v.selection.stroke = Stroke::new(1.0_f32, t.menu_popup_text);
     s.spacing.interact_size.y = t.m.popup_row_h;
     s.spacing.item_spacing.y = 0.0;
     s.spacing.menu_margin = Margin::same(3);

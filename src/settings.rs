@@ -214,10 +214,6 @@ pub struct Prefs {
     pub envelope_colors: BTreeMap<String, [u8; 3]>,
     pub snap_colors: BTreeMap<String, [u8; 3]>,
     pub icon_strength: u8,
-    /// Options › Preferences › Display › Theme: the design system's token set (Silver, the default, or Dark).
-    /// Older preferences load as Silver. Window layouts are the same in both.
-    #[serde(default)]
-    pub theme: crate::ui::theme::ThemeKind,
     /// R59: Preferences › CD Settings; Preferences › MIDI and › Sync with Options › Timecode's three switches; what the
     /// time display shows (its menu's Time at Cursor, MIDI Timecode In / Out, MIDI Clock Out).
     pub cd: CdPrefs,
@@ -528,7 +524,6 @@ impl Default for Prefs {
             envelope_colors: BTreeMap::new(),
             snap_colors: BTreeMap::new(),
             icon_strength: 75,
-            theme: crate::ui::theme::ThemeKind::Silver,
             cd: CdPrefs::default(),
             midi: Default::default(),
             time_shown: TimeShown::Cursor,
@@ -1523,7 +1518,6 @@ mod tests {
             envelope_colors: BTreeMap::from([("Volume".to_string(), [1, 2, 3])]),
             snap_colors: BTreeMap::from([("Cursor".to_string(), [4, 5, 6])]),
             icon_strength: 40,
-            theme: crate::ui::theme::ThemeKind::Dark,
             cd: CdPrefs {
                 write_speed: 8,
                 underrun_protection: false,
@@ -1587,7 +1581,9 @@ mod tests {
         let d = serde_json::from_str::<Prefs>("{}").unwrap();
         assert!(!d.open_last && d.temp_folder.is_none() && d.new_project.is_none() && d.header_buttons == HeaderButtons::default());
         assert_eq!((d.normalize_peak_db, d.icon_strength, d.ui_scale, d.analyze_loudness), (-0.1, 75, None, true));
-        assert_eq!(d.theme, crate::ui::theme::ThemeKind::Silver, "older preferences load as Silver");
+        // There are no themes: preferences saved with the old Theme choice (Silver or Dark) still load.
+        let old = serde_json::from_str::<Prefs>(r#"{"theme": "Dark", "icon_strength": 40}"#).unwrap();
+        assert_eq!(old.icon_strength, 40);
     }
 
     /// A broken `layouts` (not a map, or a bad entry) loses only what is broken, never the other preferences.
