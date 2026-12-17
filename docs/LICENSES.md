@@ -56,7 +56,7 @@ Every crate states a licence from the permissive list the script accepts (MIT, A
 
 | Crate | Version | Licence | Source | Licence files in the crate |
 |---|---|---|---|---|
-| ab_glyph | 0.2.32 | Apache-2.0 | crates.io | LICENSE |
+| ab_glyph | 0.2.33 | Apache-2.0 | crates.io | LICENSE |
 | ab_glyph_rasterizer | 0.1.10 | Apache-2.0 | crates.io | LICENSE |
 | accesskit | 0.17.1 | MIT OR Apache-2.0 | crates.io |  |
 | accesskit_atspi_common | 0.10.1 | MIT OR Apache-2.0 | crates.io |  |
@@ -319,7 +319,7 @@ Every crate states a licence from the permissive list the script accepts (MIT, A
 | orbclient | 0.3.55 | MIT | crates.io | LICENSE |
 | ordered-float | 4.6.0 | MIT | crates.io | LICENSE-MIT |
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
-| owned_ttf_parser | 0.25.1 | Apache-2.0 | crates.io | LICENSE |
+| owned_ttf_parser | 0.25.3 | Apache-2.0 | crates.io | LICENSE |
 | parking | 2.2.1 | Apache-2.0 OR MIT | crates.io | LICENSE-APACHE, LICENSE-MIT, LICENSE-THIRD-PARTY |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
@@ -379,10 +379,10 @@ Every crate states a licence from the permissive list the script accepts (MIT, A
 | scoped-tls | 1.0.1 | MIT/Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | semver | 1.0.28 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
-| serde | 1.0.229 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
-| serde_derive | 1.0.229 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
+| serde | 1.0.230 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
 | sha1 | 0.10.7 | MIT OR Apache-2.0 | crates.io | LICENSE-APACHE, LICENSE-MIT |
