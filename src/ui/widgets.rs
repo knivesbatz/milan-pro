@@ -900,13 +900,16 @@ pub fn check_box(p: &Painter, r: Rect, checked: bool, enabled: bool, _ink: Color
     let t = theme::get();
     let b = px(Rect::from_center_size(r.center(), vec2(13.0, 13.0)));
     let rad = t.m.r_small as f32;
+    // 1993: a plain white box with a one-point black (grey when off) outline, checked with an X from corner to corner.
+    let _ = m;
+    let edge = if enabled { t.text } else { t.ink.disabled };
     p.rect_filled(b, rad, if enabled { t.ink.paper } else { t.ink.paper_disabled });
-    recess_edge(p, b, rad, &Metal { shadow: t.bevel.field_edge, ..*m });
+    p.rect_stroke(b, rad, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
     if checked {
-        let c = if enabled { t.ink.glyph } else { t.ink.disabled };
-        let o = b.min;
-        let pts = vec![o + vec2(3.0, 6.5), o + vec2(5.5, 9.0), o + vec2(10.0, 3.8)];
-        p.add(Shape::line(pts, Stroke::new(2.0_f32, c)));
+        let i = b.shrink(1.0);
+        let s = Stroke::new(1.0_f32, edge);
+        p.line_segment([i.left_top(), i.right_bottom()], s);
+        p.line_segment([i.right_top(), i.left_bottom()], s);
     }
 }
 
@@ -917,15 +920,13 @@ pub fn radio_mark(p: &Painter, r: Rect, on: bool, enabled: bool, _ink: Color32, 
     let t = theme::get();
     let c = r.center().floor() + vec2(0.5, 0.5);
     let rad = 6.0;
+    // 1993: a white disc with a one-point black outline; on, a solid black dot.
+    let _ = (m, PI);
+    let edge = if enabled { t.text } else { t.ink.disabled };
     p.circle_filled(c, rad, if enabled { t.ink.paper } else { t.ink.paper_disabled });
-    let pts: Vec<Pos2> = (0..=12).map(|i| c + Vec2::angled(PI * 1.1 + PI * 0.8 * i as f32 / 12.0) * (rad - 1.2)).collect();
-    p.add(Shape::line(pts, Stroke::new(1.0_f32, Color32::from_black_alpha(60))));
-    let _ = m;
-    p.circle_stroke(c, rad - 0.5, Stroke::new(1.0_f32, t.bevel.field_edge));
+    p.circle_stroke(c, rad - 0.5, Stroke::new(1.0_f32, edge));
     if on {
-        let dot = if enabled { t.sel.mid } else { t.ink.disabled };
-        p.circle_filled(c, 3.0, dot);
-        p.circle_filled(c + vec2(-0.8, -0.8), 1.0, Color32::from_white_alpha(170));
+        p.circle_filled(c, 3.0, edge);
     }
 }
 

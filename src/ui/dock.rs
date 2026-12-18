@@ -719,14 +719,20 @@ impl Dock {
             // widths shows the later columns narrower alike (their widths are kept), so the first still gets MIN_W.
             // shortcut: left and right areas lay their groups out as columns too; stacking them needs a drop on a
             // group's edge to split it, add that if side areas get crowded.
+            // On a narrow (4:3, 1024-wide) window the first column keeps a usable share (up to 30 %, at most 320):
+            // the wide later columns give way in proportion; narrow ones (the Master Bus) keep their width.
+            const NARROW: f32 = 160.0;
             let later: f32 = visible[1..].iter().map(|&g| self.groups[g].width).sum();
-            let room = rect.width() - MIN_W - sw * visible[1..].len() as f32;
-            let scale = if later > room && later > 0.0 { (room / later).max(0.0) } else { 1.0 };
-            let rest: f32 = visible[1..].iter().map(|&g| self.groups[g].width * scale + sw).sum();
+            let fixed: f32 = visible[1..].iter().map(|&g| self.groups[g].width).filter(|&w| w <= NARROW).sum();
+            let first = (rect.width() * 0.3).clamp(MIN_W, 320.0);
+            let room = rect.width() - first - sw * visible[1..].len() as f32;
+            let scale = if later > room && later > fixed { ((room - fixed) / (later - fixed)).clamp(0.0, 1.0) } else { 1.0 };
+            let col_w = |w: f32| if w <= NARROW { w } else { (w * scale).max(MIN_W.min(w)) };
+            let rest: f32 = visible[1..].iter().map(|&g| col_w(self.groups[g].width) + sw).sum();
             let mut x = rect.min.x;
             let start = cols.len();
             for (j, &g) in visible.iter().enumerate() {
-                let w = if j == 0 { (rect.width() - rest).max(MIN_W) } else { self.groups[g].width * scale };
+                let w = if j == 0 { (rect.width() - rest).max(MIN_W) } else { col_w(self.groups[g].width) };
                 let w = w.min(rect.max.x - x).max(0.0).round();
                 cols.push((g, Rect::from_min_max(pos2(x, rect.min.y), pos2(x + w, rect.max.y))));
                 x += w + sw;

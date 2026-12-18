@@ -223,6 +223,12 @@ fn grow_id() -> Id {
     Id::new("dialog_grow")
 }
 
+/// How much bigger than its designed size the dialog being drawn has been made (its size box); dialogs that lay out
+/// their own boxes rather than a `page` add it to the box that should grow.
+pub fn grow(ui: &Ui) -> Vec2 {
+    ui.ctx().data(|d| d.get_temp::<Vec2>(grow_id())).unwrap_or_default()
+}
+
 fn area(ctx: &Context, id: &str, size: Vec2, kind: UiKind) -> Area {
     Area::new(Id::new(id))
         .kind(kind)
@@ -268,6 +274,10 @@ fn framed<R>(ui: &mut Ui, id: &str, title: &str, Dims { default, min, size }: Di
     // The grips go on the window as drawn (a page may lay out a little wider than asked).
     let shown = Rect::from_min_max(win.min, win.max.max(ui.min_rect().max));
     resize_grips(ui, id, win.size(), shown, min);
+    // 1993: a hard two-point black shadow along the right and bottom edges, outside the window.
+    let p = ui.painter();
+    p.rect_filled(Rect::from_min_max(pos2(shown.max.x, shown.min.y + 2.0), shown.max + vec2(2.0, 2.0)), 0.0, Color32::BLACK);
+    p.rect_filled(Rect::from_min_max(pos2(shown.min.x + 2.0, shown.max.y), shown.max + vec2(2.0, 2.0)), 0.0, Color32::BLACK);
     (inner.inner, close)
 }
 
@@ -275,8 +285,8 @@ fn framed<R>(ui: &mut Ui, id: &str, title: &str, Dims { default, min, size }: Di
 /// drag the window's size, which it keeps while Milan Pro runs (reopened, it opens at that size); a double-click on the size box restores the
 /// default. Never smaller than `min`, never larger than the app's window.
 fn resize_grips(ui: &mut Ui, id: &str, nominal: Vec2, win: Rect, min: Vec2) {
-    const EDGE: f32 = 4.0;
-    const BOX: f32 = 15.0;
+    const EDGE: f32 = 6.0;
+    const BOX: f32 = 18.0;
     let t = theme::get();
     let corner = Rect::from_min_max(win.max - vec2(BOX, BOX), win.max);
     let right = Rect::from_x_y_ranges(Rangef::new(win.max.x - EDGE, win.max.x), Rangef::new(win.min.y + title_h(), corner.min.y));

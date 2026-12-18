@@ -471,14 +471,14 @@ impl RenderDialog {
             // Category tree.
             white_box(ui, 4, |ui| {
                 ui.set_width(190.0);
-                ui.set_height(380.0);
+                ui.set_height(380.0 + super::grow(ui).y);
                 // Frames inherit the row's horizontal layout; the tree is a column.
                 ui.vertical(|ui| self.tree(ui));
             });
             ui.vertical(|ui| {
                 white_box(ui, 6, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.set_height(170.0);
+                    ui.set_height(170.0 + super::grow(ui).y);
                     ScrollArea::vertical().id_salt("render_grid_scroll").auto_shrink(false).show(ui, |ui| {
                         if self.details {
                             Grid::new("render_details").num_columns(4).striped(false).show(ui, |ui| {
@@ -499,9 +499,14 @@ impl RenderDialog {
                                 }
                             });
                         } else {
-                            Grid::new("render_grid").num_columns(4).spacing(vec2(10.0, 10.0)).show(ui, |ui| {
+                            // As many columns as fit (a tile at least 170 wide), the tiles sharing the width.
+                            let room = ui.available_width() - 12.0;
+                            let cols = ((room + 10.0) / 180.0).floor().clamp(1.0, 8.0);
+                            let tile_w = ((room - 10.0 * (cols - 1.0)) / cols).floor().max(150.0);
+                            let cols = cols as usize;
+                            Grid::new("render_grid").num_columns(cols).spacing(vec2(10.0, 10.0)).show(ui, |ui| {
                                 for (n, tp) in shown.iter().enumerate() {
-                                    let (r, hit) = ui.allocate_exact_size(vec2(170.0, 56.0), Sense::click());
+                                    let (r, hit) = ui.allocate_exact_size(vec2(tile_w, 56.0), Sense::click());
                                     let p = ui.painter();
                                     // A raised bevelled tile, pressed in (blue tint) when chosen.
                                     let state = if self.chosen == **tp {
@@ -532,7 +537,11 @@ impl RenderDialog {
                                         text::TextWrapping { max_width: w, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
                                     let title = p.layout_job(job);
                                     p.with_clip_rect(r).galley(pos2(icon.max.x + 6.0, r.min.y + 6.0), title, d.text);
-                                    let desc = p.layout(tp.notes.clone(), t.font(11.0), ink, w);
+                                    // Two lines at most, ending in "…" (the details box below has the whole note).
+                                    let mut job = text::LayoutJob::simple(tp.notes.clone(), t.font(11.0), ink, w);
+                                    job.wrap =
+                                        text::TextWrapping { max_width: w, max_rows: 2, break_anywhere: false, overflow_character: Some('…') };
+                                    let desc = p.layout_job(job);
                                     p.with_clip_rect(r).galley(pos2(icon.max.x + 6.0, r.min.y + 22.0), desc, ink);
                                     if hit.clicked() {
                                         self.chosen = (*tp).clone();
@@ -541,7 +550,7 @@ impl RenderDialog {
                                         star_hit = Some(tp.name.clone());
                                     }
                                     hit.on_hover_text(format!("{}\n{}\nRight-click: add to or remove from Favorites", tp.name, tp.format()));
-                                    if n % 4 == 3 {
+                                    if n % cols == cols - 1 {
                                         ui.end_row();
                                     }
                                 }

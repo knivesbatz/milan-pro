@@ -734,8 +734,10 @@ impl Theme {
         v.warn_fg_color = self.warning_text;
         v.error_fg_color = self.warning_text;
         v.hyperlink_color = self.accent;
-        v.window_shadow = Shadow::NONE;
-        v.popup_shadow = Shadow::NONE;
+        // 1993: windows, menus and pop-ups cast a hard black shadow down and to the right (no blur).
+        let hard = Shadow { offset: [2, 2], blur: 0, spread: 0, color: Color32::BLACK };
+        v.window_shadow = hard;
+        v.popup_shadow = hard;
         let r = CornerRadius::same(self.m.r_ctl);
         v.window_corner_radius = CornerRadius::same(self.m.r_frame);
         v.menu_corner_radius = r;

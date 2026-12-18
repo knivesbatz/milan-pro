@@ -7,6 +7,21 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.19.0
+
+### Changed
+- **Scaling on small and 4:3 screens:** on a narrow window (1024x768, 1280x960) the Project Media and Explorer
+  column keeps a usable share of the width (up to 30 %, at most 320 points); the wide columns beside it give way and
+  the Master Bus keeps its width. Wide screens look as before.
+- **Render As templates follow the dialog's size:** as many columns as fit, tiles sharing the width, and a
+  description too long for its tile ends in "…" instead of being cut through a line. Making the dialog taller makes
+  the template list and the category tree taller.
+- **Resizing is easier to catch:** the edges a dialog or tool window resizes by are 6 points wide (4 before) and its
+  size box 18 (15).
+- **A more authentic 1993 look:** checkboxes are plain white boxes with a black outline, ticked with an X as on a
+  1993 Macintosh; radio buttons are a black ring with a solid black dot; dialogs, menus and pop-ups cast a hard black
+  shadow down and to the right. Nothing moves: only how things are drawn changed.
+
 ## 0.18.0
 
 ### Added
