@@ -48,8 +48,8 @@ fn eight_bit_plugins_are_bit_identical_to_the_base_engine() {
     let (a, b) = (at("a-r40b", 160, 90), at("m-r40b", 160, 90));
     let mut h = BASIS;
     // Film Emulation, (R58) Red Eye Reduction and (R7, 2026-12-01 sweep) the Mask Generator came after the base engine;
-    // they are new plug-ins, not 8-bit paths that may move.
-    let new = |id: &str| id == crate::film::ID || id == plugins::RED_EYE || id == "milan.comp.mask_generator";
+    // they are new plug-ins, not 8-bit paths that may move; so is (0.18) Highlight Glow.
+    let new = |id: &str| id == crate::film::ID || id == plugins::RED_EYE || id == "milan.comp.mask_generator" || id == "milan.fx.highlight_glow";
     for info in plugins::builtins().filter(|p| !new(p.id)) {
         for pr in info.presets {
             let mut e = preset_eval(info, Some(pr));

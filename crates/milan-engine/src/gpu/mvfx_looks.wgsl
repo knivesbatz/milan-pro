@@ -31,6 +31,31 @@ fn fs_bright(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
     return pack(vec4<f32>(mul(mul(p.x, v), t.x), mul(mul(p.y, v), t.y), mul(mul(p.z, v), t.z), mul(p.w, v)));
 }
 
+fn skin_w(c: vec3<f32>) -> f32 {
+    let ch = sub(c.x, c.z);
+    if !(c.x >= c.y && c.y >= c.z && ch > 0.004) {
+        return 0.0;
+    }
+    let hf = div(sub(c.y, c.z), ch);
+    let s = div(ch, c.x);
+    return mul(mul(mul(sstep(0.02, 0.12, hf), sub(1.0, sstep(0.68, 0.8, hf))), sstep(0.05, 0.1, s)), sub(1.0, sstep(0.6, 0.75, s)));
+}
+
+@fragment
+fn fs_bright_key(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
+    let q = px_of(pos);
+    let p = at_a(q.x, q.y);
+    let c = straight(p);
+    var key = luma(c);
+    if u.i.x == 1 {
+        key = max(max(c.x, c.y), c.z);
+    }
+    var v = clamp(mul(sub(key, u.f[0].x), u.f[0].y), 0.0, 1.0);
+    v = mul(v, sub(1.0, mul(u.f[0].z, skin_w(c))));
+    let t = u.f[1];
+    return pack(vec4<f32>(mul(mul(p.x, v), t.x), mul(mul(p.y, v), t.y), mul(mul(p.z, v), t.z), mul(p.w, v)));
+}
+
 @fragment
 fn fs_add(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
     let q = px_of(pos);

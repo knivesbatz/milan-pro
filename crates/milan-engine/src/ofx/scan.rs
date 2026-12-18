@@ -52,7 +52,8 @@ pub struct ScanCache {
     pub binaries: Vec<Binary>,
 }
 
-const VERSION: u32 = 3;
+/// 4 (0.18): scans before it timed commercial suites out, so their cached failures are read again.
+const VERSION: u32 = 4;
 
 impl ScanCache {
     /// The cache at `path`; empty when missing, damaged or of another version (it is only a cache).
@@ -184,7 +185,7 @@ pub fn kind_of(path: &Path) -> &'static str {
     }
 }
 
-/// The 64-bit binaries of every `*.ofx.bundle` under `dirs` (bundles up to 4 folders deep; a bundle is not entered
+/// The 64-bit binaries of every `*.ofx.bundle` under `dirs` (bundles up to 6 folders deep; a bundle is not entered
 /// further), every `*.vst3` module (a bundle's `Contents\x86_64-win\*.vst3`, or a single file) and every `*.clap`
 /// file, sorted, each once.
 pub fn find_binaries(dirs: &[PathBuf]) -> Vec<PathBuf> {
@@ -216,7 +217,7 @@ pub fn find_binaries(dirs: &[PathBuf]) -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     for d in dirs {
-        walk(d, 4, &mut out);
+        walk(d, 6, &mut out);
     }
     let mut seen = BTreeSet::new();
     out.retain(|p| seen.insert(p.to_string_lossy().to_lowercase()));
@@ -285,13 +286,25 @@ pub fn describe_binary(binary: &Path) -> Binary {
         conn.quit();
         return out;
     }
+    // The first describe in each host may set a suite's engine up, so it waits longer; hosts that keep not answering
+    // leave the rest of the binary out instead of a long wait per plug-in.
+    let (mut fresh, mut hung) = (true, 0usize);
     for i in 0..n {
-        match conn.request(&Req::Describe { index: i }, Some(describe_timeout())) {
+        if hung >= super::client::MAX_HUNG_DESCRIBES {
+            out.errors.push((Some(i), format!("not described: {hung} plug-ins before it in this file did not answer")));
+            continue;
+        }
+        let limit = if fresh { describe_timeout().max(super::client::FIRST_DESCRIBE_TIMEOUT) } else { describe_timeout() };
+        let reply = conn.request(&Req::Describe { index: i }, Some(limit));
+        fresh = false;
+        hung = if matches!(reply, Err(super::client::Fail::Hung(_))) { hung + 1 } else { 0 };
+        match reply {
             Ok(Reply::Described(d)) => out.plugins.push(*d),
             Ok(Reply::Error(e)) => out.errors.push((Some(i), e)),
             Ok(r) => out.errors.push((Some(i), format!("unexpected reply {r:?}"))),
             Err(e) => {
                 out.errors.push((Some(i), format!("describing plug-in {i}: {e}")));
+                fresh = true;
                 // A crashed or killed host: the rest are described in a new one.
                 match Conn::start(binary) {
                     Ok((c, _)) => conn = c,

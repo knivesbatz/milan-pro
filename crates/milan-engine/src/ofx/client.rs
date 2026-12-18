@@ -9,12 +9,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use super::proto::{self, Reply, Req};
 
-/// Loading a binary (its DLL load and every plug-in's load action): generous, a first load may be scanned by antivirus.
-pub const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// Loading a binary (its DLL load and every plug-in's load action): generous, a first load may be scanned by antivirus,
+/// and commercial suites (one engine behind a hundred effects) start that engine and check their licence here. Scans
+/// run on a thread of their own, so a long wait costs nothing but time.
+pub const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// The first describe in a plug-in host: a suite may set its engine up lazily, on the first effect described.
+pub const FIRST_DESCRIBE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Plug-in hosts in a row that did not answer a describe before the rest of a binary is left out.
+pub const MAX_HUNG_DESCRIBES: usize = 3;
 /// A4: flattening an AE-format instance's sequence data before a save.
 pub const FLATTEN_TIMEOUT: Duration = Duration::from_secs(5);
-/// One plug-in's describe and describeInContext: 2 s, longer in a compatibility probe.
-pub static DESCRIBE_TIMEOUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2_000);
+/// One plug-in's describe and describeInContext: 15 s (2 s before 0.18 failed whole commercial suites).
+pub static DESCRIBE_TIMEOUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(15_000);
 
 pub fn describe_timeout() -> Duration {
     Duration::from_millis(DESCRIBE_TIMEOUT_MS.load(std::sync::atomic::Ordering::Relaxed))

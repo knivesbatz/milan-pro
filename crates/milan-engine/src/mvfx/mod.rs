@@ -293,6 +293,53 @@ mod tests {
         }
     }
 
+    /// Highlight Glow: a bright blue beam glows over its radius; a bright peach face beside it does not, unless "Protect
+    /// skin tones" is off; "Show what glows" shows the beam and not the face.
+    #[test]
+    fn highlight_glow_glows_beams_and_not_faces() {
+        use crate::plugins::{eval, find, new_fx};
+        use crate::project::{Keyframe, Keyframes};
+        use crate::vfx::apply;
+        use crate::Rgba8;
+        let (w, h) = (400usize, 540usize);
+        let (face, beam) = (Rgba8::from_rgb(250, 222, 196), Rgba8::from_rgb(200, 240, 255));
+        let mut src = Rgba8Image { size: [w, h], pixels: vec![Rgba8::from_rgb(0, 0, 0); w * h] };
+        for y in 0..h {
+            for x in 0..w {
+                if (20..80).contains(&x) {
+                    src.pixels[y * w + x] = face;
+                } else if (300..320).contains(&x) {
+                    src.pixels[y * w + x] = beam;
+                }
+            }
+        }
+        let info = find("milan.fx.highlight_glow").unwrap();
+        let run = |vals: &[(&str, f32)]| {
+            let mut fx = new_fx(info, None);
+            for &(k, v) in vals {
+                fx.params.insert(k.into(), Keyframes { keys: vec![Keyframe { t: 0.0, v, curve: Default::default() }] });
+            }
+            let mut img = src.clone();
+            apply(&mut img, &eval(&fx, 0.0).unwrap(), 1);
+            img
+        };
+        let lum = |img: &Rgba8Image, x: usize| img.pixels[h / 2 * w + x].to_array()[..3].iter().map(|&c| c as u32).sum::<u32>();
+        let on = run(&[]);
+        assert!(lum(&on, 325) > 60, "beside the beam: {}", lum(&on, 325));
+        assert!(lum(&on, 85) < 6, "beside the face: {}", lum(&on, 85));
+        assert_eq!(on.pixels[h / 2 * w + 50], face, "the face itself");
+        let off = run(&[("protect_skin", 0.0)]);
+        assert!(lum(&off, 85) > 60, "an unprotected face glows: {}", lum(&off, 85));
+        let sky = Rgba8Image { size: [w, h], pixels: vec![Rgba8::from_rgb(90, 150, 235); w * h] };
+        let mut lit = sky.clone();
+        let mut fx = new_fx(info, None);
+        fx.params.insert("radius".into(), Keyframes { keys: vec![Keyframe { t: 0.0, v: 10.0, curve: Default::default() }] });
+        apply(&mut lit, &eval(&fx, 0.0).unwrap(), 1);
+        assert_eq!(lit, sky, "a blue sky does not glow");
+        let shown = run(&[("show_source", 1.0)]);
+        assert!(lum(&shown, 310) > 200 && lum(&shown, 50) < 6, "{} {}", lum(&shown, 310), lum(&shown, 50));
+    }
+
     /// Every plug-in and preset renders on the chooser's sample, the same on one stripe as on several; every
     /// transition is exactly A at 0 and B at 1 and moves between.
     #[test]

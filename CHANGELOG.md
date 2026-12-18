@@ -7,6 +7,22 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.18.0
+
+### Added
+- **Highlight Glow** (Video FX › Light): glows the brightest parts of the picture (light beams, the sun, sparks)
+  over a radius you set in pixels, while **Protect skin tones** keeps bright faces from glowing. **Glow from** keys on
+  brightness, or on the brightest channel for saturated coloured beams (a blue sky does not glow with Brightness);
+  **Show what glows** shows only the glow source while you set the threshold. Presets: 90s Anime Beam, Coloured
+  Energy Beam, 90s Anime Sun, Tight Sparkle and Dreamy Bloom. Runs on the GPU, matching the CPU exactly.
+
+### Fixed
+- **Large commercial OFX suites (such as NewBlueFX TotalFX 7) are no longer dropped by the plug-in scan:** a suite
+  that starts its engine or checks its licence while loading had 10 s to load and 2 s per effect, and was listed as
+  failed when it took longer. It now gets 2 minutes to load, a minute for the first effect and 15 s for each one
+  after; a file whose effects keep not answering is left out after three. Plug-in folders are searched 6 levels
+  deep (4 before). Plug-ins that failed in an earlier scan are read again once after updating.
+
 ## 0.17.0
 
 ### Added

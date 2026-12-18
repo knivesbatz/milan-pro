@@ -24,11 +24,12 @@ pub const TEMPORAL: &[&str] = &[
 ];
 /// Blur on the way (parity 3 in 255).
 #[cfg(test)]
-pub const BLURS: &[&str] = &["milan.fx.glow", "milan.fx.soft_contrast", "milan.fx.starburst", "milan.fx.light_rays"];
+pub const BLURS: &[&str] = &["milan.fx.glow", "milan.fx.highlight_glow", "milan.fx.soft_contrast", "milan.fx.starburst", "milan.fx.light_rays"];
 
 pub static KERNELS: &[(&str, Kernel)] = &[
     ("gradient_map", k_gradient_map),
     ("bright", k_bright),
+    ("bright_key", k_bright_key),
     ("add", k_add),
     ("soft_contrast", k_soft_contrast),
     ("film_grain", k_film_grain),
@@ -131,6 +132,20 @@ pub fn recipe(e: &FxEval, w: usize, h: usize) -> Option<Vec<Step>> {
                 Step::Blur { of: Src::Step(0), rx: r, ry: r },
                 k("add", m, vec![], Src::In(0), Src::Step(1)),
             ]
+        }
+        "milan.fx.highlight_glow" => {
+            let r = (e.f("radius") * hf / 1080.0).round().max(1.0) as usize;
+            let mut b = m0();
+            b.f[0] = [e.f("threshold"), 1.0 / e.f("softness").max(0.001), e.f("protect_skin"), 0.0];
+            b.f[1] = e.c("color");
+            b.i[0] = e.i("key") as i32;
+            let source = k("bright_key", b, vec![], Src::In(0), Src::In(0));
+            if e.on("show_source") {
+                vec![source]
+            } else {
+                m.f[0][0] = e.f("intensity");
+                vec![source, Step::Blur { of: Src::Step(0), rx: r, ry: r }, k("add", m, vec![], Src::In(0), Src::Step(1))]
+            }
         }
         "milan.fx.soft_contrast" => {
             let d = e.f("diffusion") / 100.0;
@@ -380,6 +395,29 @@ fn k_bright(m: &M, _: &[u32], x: i32, y: i32, a: Img, _: Img) -> Rgba8 {
     let mut v = ((l - m.f[0][0]) * m.f[0][1]).clamp(0.0, 1.0);
     let s = m.f[0][2];
     v *= 1.0 - s + s * v;
+    let t = m.f[1];
+    pack([p[0] * v * t[0], p[1] * v * t[1], p[2] * v * t[2], p[3] * v])
+}
+
+/// How much a straight colour looks like skin, 0..1: red >= green >= blue, a hue of about 7-45 degrees (peach, tan,
+/// brown; the sun's yellow and white cores are outside it) and a saturation of 0.1-0.6. Mirrored in `skin_w`.
+pub(crate) fn skin(c: [f32; 3]) -> f32 {
+    let (r, g, b) = (c[0], c[1], c[2]);
+    let ch = r - b;
+    if !(r >= g && g >= b && ch > 0.004) {
+        return 0.0;
+    }
+    let (hf, s) = ((g - b) / ch, ch / r);
+    pm::sstep(0.02, 0.12, hf) * (1.0 - pm::sstep(0.68, 0.8, hf)) * pm::sstep(0.05, 0.1, s) * (1.0 - pm::sstep(0.6, 0.75, s))
+}
+
+/// Highlight Glow's source: luma (or the brightest channel) over a threshold, with skin tones held back.
+fn k_bright_key(m: &M, _: &[u32], x: i32, y: i32, a: Img, _: Img) -> Rgba8 {
+    let p = a.at(x, y);
+    let c = straight(p);
+    let key = if m.i[0] == 1 { c[0].max(c[1]).max(c[2]) } else { luma(c) };
+    let mut v = ((key - m.f[0][0]) * m.f[0][1]).clamp(0.0, 1.0);
+    v *= 1.0 - m.f[0][2] * skin(c);
     let t = m.f[1];
     pack([p[0] * v * t[0], p[1] * v * t[1], p[2] * v * t[2], p[3] * v])
 }
