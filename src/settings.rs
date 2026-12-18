@@ -129,9 +129,12 @@ pub struct Prefs {
     /// as VEGAS 23's install has it).
     pub float_dock: Option<bool>,
     /// R14: Preferences › Preview Device (Windows Graphics Card): the display (`\\.\DISPLAY2`; None = the first one that
-    /// is not the primary), "Scale output to fit display" (off), "Display frames in Video Preview window during
-    /// playback" (on) and "Use project output rotation setting" (on).
+    /// is not the primary), "Scale output to fit display" (on since 0.20.1: the whole picture fills the display,
+    /// letterboxed; off shows one project pixel per display pixel), "Display frames in Video Preview window during
+    /// playback" (on) and "Use project output rotation setting" (on). The fit setting is stored under a new name, so
+    /// preferences saved with the old 1:1 default open fitted.
     pub ext_display: Option<String>,
+    #[serde(rename = "ext_fit_display")]
     pub ext_fit: bool,
     pub ext_in_window: bool,
     pub ext_rotate: bool,
@@ -481,7 +484,7 @@ impl Default for Prefs {
             tabs_on_top: false,
             float_dock: None,
             ext_display: None,
-            ext_fit: false,
+            ext_fit: true,
             ext_in_window: true,
             ext_rotate: true,
             keys: BTreeMap::new(),
@@ -1284,13 +1287,16 @@ mod tests {
         let k = Prefs { auto_hide_docks: true, tabs_on_top: true, ..Default::default() };
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&k).unwrap()).unwrap(), k);
         // R14: old preferences dock floating windows as VEGAS 23's install does, and preview externally on the first
-        // secondary display at 1:1, with frames in the Video Preview window too and the output rotation applied.
+        // secondary display, fitted to it (0.20.1), with frames in the Video Preview window too and the output rotation
+        // applied.
         assert!(d.float_dock());
-        assert!(d.ext_display.is_none() && !d.ext_fit && d.ext_in_window && d.ext_rotate);
+        assert!(d.ext_display.is_none() && d.ext_fit && d.ext_in_window && d.ext_rotate);
+        let old: Prefs = serde_json::from_str(r#"{"ext_fit": false}"#).unwrap();
+        assert!(old.ext_fit, "the old 1:1 default does not carry over");
         let e = Prefs {
             float_dock: Some(false),
             ext_display: Some(r"\\.\DISPLAY2".into()),
-            ext_fit: true,
+            ext_fit: false,
             ext_in_window: false,
             ext_rotate: false,
             ..Default::default()
@@ -1476,7 +1482,7 @@ mod tests {
             tabs_on_top: true,
             float_dock: Some(false),
             ext_display: Some(r"\\.\DISPLAY2".into()),
-            ext_fit: true,
+            ext_fit: false,
             ext_in_window: false,
             ext_rotate: false,
             keys,

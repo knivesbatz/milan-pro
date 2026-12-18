@@ -669,7 +669,9 @@ fn preview_device(ui: &mut Ui, d: &mut Prefs, monitors: &[crate::ui::monitors::M
         crate::ui::monitors::identify(ui.ctx(), monitors);
     }
     ui.add_space(6.0);
-    widgets::checkbox(ui, &mut d.ext_fit, "Scale output to fit display").on_hover_text("Off: one project pixel per display pixel, centred");
+    widgets::checkbox(ui, &mut d.ext_fit, "Scale output to fit display").on_hover_text(
+        "On: the whole picture as large as the display allows, in its own shape (black bars, never stretched or cropped). Off: one project pixel per display pixel, centred",
+    );
     widgets::checkbox_enabled(ui, false, &mut false, "Apply deinterlace filter").on_disabled_hover_text(
         Fixed("frames are progressive already: interlaced sources are deinterlaced as they are decoded (Project Properties > Deinterlace method)")
             .text(),
@@ -683,7 +685,7 @@ fn preview_device(ui: &mut Ui, d: &mut Prefs, monitors: &[crate::ui::monitors::M
     widgets::checkbox(ui, &mut d.ext_in_window, "Display frames in Video Preview window during playback");
     widgets::checkbox(ui, &mut d.ext_rotate, "Use project output rotation setting");
     if default_all(ui) {
-        (d.ext_display, d.ext_fit, d.ext_in_window, d.ext_rotate) = (None, false, true, true);
+        (d.ext_display, d.ext_fit, d.ext_in_window, d.ext_rotate) = (None, true, true, true);
     }
 }
 

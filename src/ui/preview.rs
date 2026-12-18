@@ -513,7 +513,10 @@ pub fn draw_external(ui: &mut Ui, project: &Project, preview: &mut Preview, fit:
     p.rect_filled(rect, 0.0, Color32::BLACK);
     let s = &project.settings;
     let rot = if rotate { s.rotation } else { 0 };
-    let frame = external_frame(rect, vec2(s.width as f32, s.height.max(1) as f32), rot % 180 == 90, fit, ui.ctx().pixels_per_point());
+    // Displays have square pixels: a project with non-square pixels (720×480 DV at 0.9091) is shown in its true shape.
+    let par = s.par.clamp(0.1, 10.0) as f32;
+    let size = vec2(s.width as f32 * par, s.height.max(1) as f32);
+    let frame = external_frame(rect, size, rot % 180 == 90, fit, ui.ctx().pixels_per_point());
     let w = if rot % 180 == 90 { frame.height() } else { frame.width() } * ui.ctx().pixels_per_point();
     preview.display_w = preview.display_w.max(w as u32);
     if let Some(tex) = preview.external_texture().filter(|_| !mute) {
@@ -597,6 +600,10 @@ mod tests {
         assert!(close(external_frame(display, hd, false, true, ppp).size(), display.size().round()));
         let sd = external_frame(display, vec2(640.0, 480.0), false, true, ppp);
         assert_eq!((sd.height(), sd.width()), (960.0, 1280.0));
+        // 4:3 NTSC DV (720x480, pixels 0.9091 wide), as `draw_external` passes it: fills the height, about 4:3 wide.
+        let dv = external_frame(display, vec2(720.0 * 0.9091, 480.0), false, true, ppp);
+        assert_eq!(dv.height(), 960.0);
+        assert!((dv.width() / dv.height() - 1.3636).abs() < 0.01, "{dv:?}");
         let turned = external_frame(display, hd, true, false, ppp);
         assert!(close(turned.size() * ppp, vec2(1080.0, 1920.0)));
         // Larger than the display at 1:1: cropped by the display, still centred.

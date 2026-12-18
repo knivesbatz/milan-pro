@@ -7,6 +7,17 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.20.1
+
+### Fixed
+- **Full-screen preview (Preview on External Monitor, Alt+Shift+4) fills the screen.** "Scale output to fit
+  display" is now on by default, so a 4:3 (or any) project is shown as large as the display allows in its own shape,
+  with black bars at the sides, never stretched or cropped. Before, it was off and a 640×480 or 720×480 project
+  showed one video pixel per screen pixel, a small box in the middle. Preferences saved with the old default open
+  fitted; Options › Preferences › Preview Device still turns it off.
+- **Non-square pixels on the full-screen preview:** projects with a pixel aspect ratio other than 1 (720×480 DV) are
+  shown in their true shape instead of slightly too wide.
+
 ## 0.20.0
 
 ### Changed

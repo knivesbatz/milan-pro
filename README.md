@@ -148,7 +148,7 @@ Requires Rust 1.85+ (edition 2024) on Windows. The repository is a Cargo workspa
 
 ## Roadmap
 
-Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.20.0:
+Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.20.1:
 
 - **Maintainer actions:** confirm the open VEGAS behaviours in VEGAS and export real example projects from it ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)); the minisign key pair and a code-signing certificate for signed updates ([SECURITY.md](SECURITY.md)).
 - **Plug-ins:** OFX overlays, temporal access (frames at other times) and GPU render suites; the rest of AE-format effect hosting beyond today's experimental 8-bit filters: float, transitions and SmartFX ([docs/AE_PREMIERE_PLUGINS.md](docs/AE_PREMIERE_PLUGINS.md)).
