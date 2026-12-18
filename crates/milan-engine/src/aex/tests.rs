@@ -25,13 +25,13 @@ fn effect(name: &str, match_name: &str, out_flags: u32) -> pipl::Effect {
     }
 }
 
-/// A1 acceptance: nothing is searched while the feature is off (the default); when on, the shared folders the registry
-/// names come first, then the standard shared folders, then the user's, each once. Adobe application folders are not
-/// among them.
+/// A1 acceptance: nothing is searched while the feature is off; when on (the default since 0.17), the shared folders
+/// the registry names come first, then the standard shared folders, then the user's, each once. Adobe application
+/// folders are not among them.
 #[test]
-fn scan_is_off_by_default() {
-    let off = AexPrefs::default();
-    assert!(!off.enabled);
+fn scan_is_on_by_default_and_off_when_switched_off() {
+    assert!(AexPrefs::default().enabled, "on by default");
+    let off = AexPrefs { enabled: false, folders: Vec::new() };
     assert!(folders(&off).is_empty(), "the real folders too");
     let env = |k: &str| (k == "ProgramFiles").then(|| r"C:\PF".into());
     assert!(folders_with(&off, &env, &|| vec![PathBuf::from(r"C:\Reg")]).is_empty());
@@ -41,9 +41,14 @@ fn scan_is_off_by_default() {
         [r"C:\Reg\MediaCore", r"C:\PF\Adobe\Common\Plug-ins\7.0\MediaCore", r"C:\PF\Adobe\Common\Plugins\7.0\MediaCore", r"D:\mine"]
             .map(PathBuf::from)
     );
-    // The preference is kept with the OFX ones and an old preferences file (no "aex") reads as off.
+    // The preference is kept with the OFX ones; an old preferences file (no "aex", or the pre-0.17 "enabled": false
+    // everyone had) reads as on, and "on": false stays off.
     let p: ofx::OfxPrefs = serde_json::from_str(r#"{"folders":[]}"#).unwrap();
     assert_eq!(p.aex, AexPrefs::default());
+    let p: ofx::OfxPrefs = serde_json::from_str(r#"{"folders":[],"aex":{"enabled":false,"folders":["D:\\fx"]}}"#).unwrap();
+    assert!(p.aex.enabled && p.aex.folders == [PathBuf::from(r"D:\fx")]);
+    let p: ofx::OfxPrefs = serde_json::from_str(r#"{"folders":[],"aex":{"on":false}}"#).unwrap();
+    assert!(!p.aex.enabled);
     // A scan with the feature off lists no AE-format file even in a searched folder.
     let d = temp("off");
     std::fs::write(d.join("x.aex"), pipl::tests_support::fake_dll(&[effect("X", "VEND X", 0)])).unwrap();
@@ -157,7 +162,7 @@ fn aex_scan_lists_the_test_plugin() {
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     let names: Vec<&str> = b.plugins.iter().map(|d| d.label.as_str()).collect();
-    assert_eq!(names.len(), 13, "{names:?}");
+    assert_eq!(names.len(), 14, "{names:?}");
     assert_eq!(names[0], "Test Invert");
     let counter = b.plugins.iter().find(|d| d.label == "Test Counter").unwrap();
     let a = counter.aex.as_ref().unwrap();
@@ -167,7 +172,7 @@ fn aex_scan_lists_the_test_plugin() {
     assert!(b.plugins.iter().find(|d| d.label == "Test Params").unwrap().aex.as_ref().unwrap().caps.iter().any(|c| c.contains("custom controls")));
     ofx::set_registry(&cache, &ofx::OfxPrefs::default());
     let rows: Vec<ofx::Entry> = ofx::entries().into_iter().filter(|e| e.binary == b.path).collect();
-    assert_eq!(rows.len(), 13);
+    assert_eq!(rows.len(), 14);
     assert!(rows.iter().all(|e| e.kind == KIND && e.id.starts_with("aex:MLNT ")));
     ofx::set_registry(&ScanCache::default(), &Default::default());
 }
@@ -241,6 +246,7 @@ const PREVIOUS: &str = "aex:MLNT Test Previous Frame";
 const SUPERVISOR: &str = "aex:MLNT Test Supervisor";
 const LAYER: &str = "aex:MLNT Test Layer";
 const ECHO: &str = "aex:MLNT Test Echo";
+const ARB: &str = "aex:MLNT Test Arb";
 
 fn registered() -> ScanCache {
     assert!(ofx::client::host_exe().is_some(), "build milan-plugin-host first: cargo build --release");
@@ -303,7 +309,7 @@ fn aex_test_plugin_describes() {
     let cache = registered();
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
-    assert_eq!(b.plugins.len(), 13);
+    assert_eq!(b.plugins.len(), 14);
     let d = b.plugins.iter().find(|d| ofx::id_of(d) == PARAMS).unwrap();
     let a = d.aex.as_ref().unwrap();
     assert!(a.described && a.unsupported.is_empty(), "{a:?}");
@@ -360,7 +366,7 @@ fn a_plugin_that_crashes_in_global_setup_is_contained() {
     assert!(matches!(&e.status, Status::Failed(w) if w.contains("crashed")), "{:?}", e.status);
     assert!(plugins::find(CRASH_SETUP).is_none());
     let es = ofx::entries();
-    assert_eq!(es.iter().filter(|e| e.kind == KIND && e.status == Status::Ok).count(), 12, "{es:?}");
+    assert_eq!(es.iter().filter(|e| e.kind == KIND && e.status == Status::Ok).count(), 13, "{es:?}");
     let img = picture();
     let out = run(&new_fx(INVERT), &img, 0.0);
     assert!(ofx::failure(INVERT).is_none() && out != img);
@@ -481,6 +487,42 @@ fn sequence_data_survives_save_and_load() {
     assert_eq!(run(&back, &img, 0.0).pixels[0].r(), 4, "a new host resets up from the saved count (3), then counts");
     // An instance with nothing saved starts from 0.
     assert_eq!(run(&new_fx(COUNTER), &img, 0.0).pixels[0].r(), 1);
+    ofx::close_hosts();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Arbitrary data parameters (effects that keep a look or preset as their own data, as commercial suites do): each
+/// instance gets its own copy of the plug-in's default (never the shared default handle), the value is flattened into
+/// `Fx.blob` on save (`arb<id>`) and unflattened when a new plug-in host loads the project.
+#[test]
+#[ignore]
+fn arbitrary_data_survives_save_and_load() {
+    let _registry = crate::ofx::registry_test_lock();
+    use crate::project::{Clip, Project};
+    registered();
+    let fx = new_fx(ARB);
+    let img = Rgba8Image::new([4, 4], Rgba8::BLACK);
+    let out = run(&fx, &img, 0.0);
+    assert_eq!(out.pixels[0].r(), 128, "rendered with its own copy of the default: {:?}", ofx::failure(ARB));
+    let dir = temp("arb");
+    let path = dir.join("Arb.mnle");
+    let mut p = Project::new("Arb");
+    let mut c = Clip::new("c", 0.0, 1.0);
+    c.fx.push(fx.clone());
+    p.timeline.video_tracks[0].clips.push(c);
+    p.save(&path).unwrap();
+    let saved = p.timeline.video_tracks[0].clips[0].fx[0].clone();
+    let flat = ofx::proto::unb64(saved.blob.get("arb1").expect("the value is flattened on save"));
+    assert_eq!(flat, b"ARB1\x80", "the plug-in's own flat bytes");
+    // A project whose value differs (as the plug-in's own editor would leave it) renders with that value in a new host.
+    let mut changed = saved.clone();
+    changed.blob.insert("arb1".into(), ofx::proto::b64(b"ARB1\x40"));
+    ofx::close_hosts();
+    lock(&BLOBS).clear();
+    note_blob(&changed);
+    assert_eq!(run(&changed, &img, 0.0).pixels[0].r(), 64, "unflattened in a new host: {:?}", ofx::failure(ARB));
+    let loaded = Project::load(&path).unwrap();
+    assert_eq!(loaded.timeline.video_tracks[0].clips[0].fx[0].blob, saved.blob);
     ofx::close_hosts();
     std::fs::remove_dir_all(&dir).unwrap();
 }

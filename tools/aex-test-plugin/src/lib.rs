@@ -5,7 +5,8 @@
 //! global setup), Hang (render never returns), Params (every parameter type, a hidden and a greyed one), Marker (paints
 //! known corners: row order and channel order), Counter (sequence data holding a pointer: setup, flatten, resetup),
 //! Callbacks (every tier-a callback and suite, checked), Previous Frame (checks out its input one frame earlier),
-//! Supervisor (a supervised checkbox greys and sets its sibling), Layer (a layer parameter), Echo (ten checkouts).
+//! Supervisor (a supervised checkbox greys and sets its sibling), Layer (a layer parameter), Echo (ten checkouts), Arb
+//! (an arbitrary data parameter holding the output level: every callback, and no render from the shared default).
 #![allow(clippy::missing_safety_doc, dead_code)]
 #[path = "../../../crates/milan-plugin-host/src/aex/abi.rs"]
 mod abi;
@@ -571,7 +572,128 @@ unsafe fn echo(c: i32, ind: &mut InData, out: &mut OutData, _p: *mut *mut ParamD
 }
 entry!(MilanTestEcho, echo, effects::ECHO);
 
+// ---------------------------------------------------------------- Arb
+
+/// The arbitrary data value: a level, behind a magic number so a stray handle is noticed.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ArbVal {
+    magic: u32,
+    level: u32,
+}
+
+const ARBV: u32 = 0x41524256;
+/// The flat form: "ARB1" and the level byte.
+const ARB_FLAT: &[u8; 4] = b"ARB1";
+const ARB_DEFAULT: u32 = 128;
+/// The default handle made at parameter setup, so a render can tell it was given its own copy.
+static ARB_DEFAULT_H: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe fn new_arb(ind: &InData, level: u32) -> Handle {
+    unsafe {
+        let hs = handle_suite(ind);
+        let h = (hs.new_handle)(std::mem::size_of::<ArbVal>() as u64);
+        *((hs.lock_handle)(h) as *mut ArbVal) = ArbVal { magic: ARBV, level };
+        h
+    }
+}
+
+unsafe fn arb_level(ind: &InData, h: Handle) -> Option<u32> {
+    unsafe {
+        if h.is_null() {
+            return None;
+        }
+        let v = *((handle_suite(ind).lock_handle)(h) as *const ArbVal);
+        (v.magic == ARBV).then_some(v.level)
+    }
+}
+
+unsafe fn arb_callback(ind: &InData, x: &mut ArbParamsExtra) -> Err {
+    unsafe {
+        let hs = handle_suite(ind);
+        match x.which_function {
+            arb_fn::NEW => {
+                *x.u.new_func.arb_ph = new_arb(ind, ARB_DEFAULT);
+                err::NONE
+            }
+            arb_fn::DISPOSE => {
+                (hs.dispose_handle)(x.u.dispose_func.arb_h);
+                err::NONE
+            }
+            arb_fn::COPY => {
+                let c = x.u.copy_func;
+                let level = arb_level(ind, c.src_arb_h).unwrap_or(ARB_DEFAULT);
+                *c.dst_arb_ph = new_arb(ind, level);
+                err::NONE
+            }
+            arb_fn::FLAT_SIZE => {
+                *x.u.flat_size_func.flat_data_size = 5;
+                err::NONE
+            }
+            arb_fn::FLATTEN => {
+                let f = x.u.flatten_func;
+                let Some(level) = arb_level(ind, f.arb_h) else { return err::INTERNAL_STRUCT_DAMAGED };
+                if f.buf_size < 5 {
+                    return err::INTERNAL_STRUCT_DAMAGED;
+                }
+                let out = std::slice::from_raw_parts_mut(f.flat_data as *mut u8, 5);
+                out[..4].copy_from_slice(ARB_FLAT);
+                out[4] = level as u8;
+                err::NONE
+            }
+            arb_fn::UNFLATTEN => {
+                let f = x.u.unflatten_func;
+                let flat = std::slice::from_raw_parts(f.flat_data as *const u8, f.buf_size as usize);
+                if flat.len() != 5 || &flat[..4] != ARB_FLAT {
+                    return err::INTERNAL_STRUCT_DAMAGED;
+                }
+                *f.arb_ph = new_arb(ind, flat[4] as u32);
+                err::NONE
+            }
+            _ => err::NONE,
+        }
+    }
+}
+
+unsafe fn arb(c: i32, ind: &mut InData, out: &mut OutData, params: *mut *mut ParamDef, output: *mut World, extra: *mut c_void) -> Err {
+    unsafe {
+        match c {
+            cmd::PARAMS_SETUP => {
+                out.num_params = 2;
+                let mut d = ParamDef { param_type: param::ARBITRARY_DATA, uu: 1, ..Default::default() };
+                name(&mut d, "Look");
+                let h = new_arb(ind, ARB_DEFAULT);
+                ARB_DEFAULT_H.store(h as usize, std::sync::atomic::Ordering::Relaxed);
+                d.u.arb_d = ArbitraryDef { id: 1, pad: 0, dephault: h, value: std::ptr::null_mut(), refcon: std::ptr::null_mut() };
+                add(ind, d)
+            }
+            cmd::ARBITRARY_CALLBACK => arb_callback(ind, &mut *(extra as *mut ArbParamsExtra)),
+            cmd::RENDER => {
+                let v = param(params, 1).u.arb_d.value;
+                if v as usize == ARB_DEFAULT_H.load(std::sync::atomic::Ordering::Relaxed) {
+                    message(out, "rendered with the shared default instead of its own copy");
+                    return err::INTERNAL_STRUCT_DAMAGED;
+                }
+                let Some(level) = arb_level(ind, v) else {
+                    message(out, "no arbitrary data value");
+                    return err::INTERNAL_STRUCT_DAMAGED;
+                };
+                let o = &*output;
+                for y in 0..o.height {
+                    for x in 0..o.width {
+                        let l = level as u8;
+                        *px(o, x, y) = Pixel { alpha: 255, red: l, green: l, blue: l };
+                    }
+                }
+                err::NONE
+            }
+            _ => err::NONE,
+        }
+    }
+}
+entry!(MilanTestArb, arb, effects::ARB);
+
 #[test]
 fn every_effect_has_an_entry() {
-    assert_eq!(effects::ALL.len(), 13);
+    assert_eq!(effects::ALL.len(), 14);
 }

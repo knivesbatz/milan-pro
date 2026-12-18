@@ -54,7 +54,27 @@ struct Instance {
     sent: HashMap<String, PVal>,
     /// The run-time state reported last (hidden, enabled), per name.
     state: Vec<ParamState>,
+    /// Arbitrary data values this instance owns (made by the plug-in's callbacks), per parameter index.
+    arbs: Vec<(usize, Handle)>,
     used: u64,
+}
+
+impl Instance {
+    /// Follow arbitrary data values the plug-in replaced during a call.
+    fn sync_arbs(&mut self) {
+        for (k, h) in &mut self.arbs {
+            // SAFETY: parameter `k` is an arbitrary data parameter (`arb_d` is its union member).
+            let now = unsafe { self.params[*k].u.arb_d.value };
+            if !now.is_null() {
+                *h = now;
+            }
+        }
+    }
+}
+
+/// The key of arbitrary data parameter `id`'s flattened value in `Fx.blob`.
+fn arb_key(id: i32) -> String {
+    format!("arb{id}")
 }
 
 pub struct Module {
@@ -317,7 +337,7 @@ impl Module {
         }
         let (params, names, popups) = describe_params(&setup.defs);
         if setup.defs.iter().skip(1).any(|a| a.def.param_type == param::ARBITRARY_DATA || a.def.param_type == param::CUSTOM) {
-            caps.push("custom data parameters: kept at their defaults".into());
+            caps.push("custom data parameters: no editor in Milan Pro; each instance has its own copy, saved with the project".into());
         }
         setup.names = names;
         setup.popups = popups;
@@ -377,7 +397,8 @@ impl Module {
         let index = r.index as usize;
         let Some(Ok(s)) = &self.fx[index].setup else { return Err("not set up".into()) };
         // After setup the id slot holds change flags (`uu`), cleared.
-        let params: Vec<ParamDef> = s.defs.iter().map(|a| ParamDef { uu: 0, ..a.def }).collect();
+        let mut params: Vec<ParamDef> = s.defs.iter().map(|a| ParamDef { uu: 0, ..a.def }).collect();
+        let arbs = self.make_arbs(index, &mut params, &r.blob, msgs);
         let f = Frame::of(r);
         let flat = r.blob.get("seq").map(|b| proto::unb64(b)).filter(|b| !b.is_empty());
         let (c, seq_in) = match &flat {
@@ -392,11 +413,87 @@ impl Module {
             // The plug-in made its own data from the flat copy (and may have disposed of it already).
             suites::dispose_handle(seq_in);
         }
-        self.instances.insert(key, Instance { seq, params, none_layers: Vec::new(), sent: HashMap::new(), state: Vec::new(), used: self.clock });
+        self.instances
+            .insert(key, Instance { seq, params, none_layers: Vec::new(), sent: HashMap::new(), state: Vec::new(), arbs, used: self.clock });
         Ok(())
     }
 
+    /// One arbitrary data callback (`which`, with `u`) about parameter `k` of effect `index`.
+    fn arb(&self, index: usize, k: usize, which: i32, u: ArbFuncParams) -> Result<(), String> {
+        let Some(Ok(s)) = &self.fx[index].setup else { return Err("not set up".into()) };
+        // SAFETY: parameter `k` is an arbitrary data parameter.
+        let refcon = unsafe { s.defs[k].def.u.arb_d.refcon };
+        let mut extra = ArbParamsExtra { id: k as i32, padding: 0, refcon, which_function: which, u };
+        let f = Frame { w: 1, h: 1, full_w: 1, full_h: 1, scale: 30 * STEP as u32, par: 1.0, ..Default::default() };
+        let mut ind = self.in_data(index, std::ptr::null_mut(), &f, s.defs.len());
+        let mut out = self.out_data(index, std::ptr::null_mut());
+        let extra_ptr = &mut extra as *mut ArbParamsExtra as *mut c_void;
+        self.call(index, cmd::ARBITRARY_CALLBACK, &mut ind, &mut out, &mut [], std::ptr::null_mut(), extra_ptr, &mut Vec::new())
+    }
+
+    /// The instance's own copy of each arbitrary data value: unflattened from the project (`arb<id>` in its blob), else
+    /// copied from the plug-in's default; the default itself when the plug-in makes neither.
+    fn make_arbs(&self, index: usize, params: &mut [ParamDef], blob: &BTreeMap<String, String>, msgs: &mut Vec<String>) -> Vec<(usize, Handle)> {
+        let mut owned = Vec::new();
+        let Some(Ok(s)) = &self.fx[index].setup else { return owned };
+        for (k, p) in params.iter_mut().enumerate().skip(1) {
+            if p.param_type != param::ARBITRARY_DATA {
+                continue;
+            }
+            // SAFETY: an arbitrary data parameter.
+            let dephault = unsafe { p.u.arb_d.dephault };
+            let mut h: Handle = std::ptr::null_mut();
+            if let Some(b) = blob.get(&arb_key(s.defs[k].def.uu)).map(|b| proto::unb64(b)).filter(|b| !b.is_empty()) {
+                let u = ArbFuncParams { unflatten_func: ArbUnflatten { buf_size: b.len() as u32, flat_data: b.as_ptr().cast(), arb_ph: &mut h } };
+                if let Err(e) = self.arb(index, k, arb_fn::UNFLATTEN, u) {
+                    msgs.push(format!("its saved {} could not be read back ({e}): the default is used", fixed_str(&p.name)));
+                    h = std::ptr::null_mut();
+                }
+            }
+            if h.is_null() {
+                let u = ArbFuncParams { copy_func: ArbCopy { src_arb_h: dephault, dst_arb_ph: &mut h } };
+                if self.arb(index, k, arb_fn::COPY, u).is_err() {
+                    h = std::ptr::null_mut();
+                }
+            }
+            if h.is_null() || h == dephault {
+                p.u.arb_d.value = dephault;
+            } else {
+                p.u.arb_d.value = h;
+                owned.push((k, h));
+            }
+        }
+        owned
+    }
+
+    /// Each owned arbitrary data value, flattened (`arb<id>` → base64), for `Fx.blob`.
+    fn flatten_arbs(&self, index: usize, inst: &Instance, blob: &mut BTreeMap<String, String>, msgs: &mut Vec<String>) {
+        let Some(Ok(s)) = &self.fx[index].setup else { return };
+        for &(k, h) in &inst.arbs {
+            let mut size = 0u32;
+            let u = ArbFuncParams { flat_size_func: ArbFlatSize { arb_h: h, flat_data_size: &mut size } };
+            if let Err(e) = self.arb(index, k, arb_fn::FLAT_SIZE, u) {
+                msgs.push(e);
+                continue;
+            }
+            if size == 0 || size as usize > MAX_BLOB {
+                continue;
+            }
+            let mut buf = vec![0u8; size as usize];
+            let u = ArbFuncParams { flatten_func: ArbFlatten { arb_h: h, buf_size: size, flat_data: buf.as_mut_ptr().cast() } };
+            match self.arb(index, k, arb_fn::FLATTEN, u) {
+                Ok(()) => {
+                    blob.insert(arb_key(s.defs[k].def.uu), proto::b64(&buf));
+                }
+                Err(e) => msgs.push(e),
+            }
+        }
+    }
+
     fn setdown(&self, index: usize, i: Instance) {
+        for &(k, h) in &i.arbs {
+            let _ = self.arb(index, k, arb_fn::DISPOSE, ArbFuncParams { dispose_func: ArbOne { arb_h: h } });
+        }
         let mut ind = self.in_data(
             index,
             i.seq,
@@ -446,6 +543,9 @@ impl Module {
         let mut blob = BTreeMap::new();
         if !bytes.is_empty() && bytes.len() <= MAX_BLOB {
             blob.insert("seq".to_string(), proto::b64(&bytes));
+        }
+        if let Some(inst) = self.instances.get(&key) {
+            self.flatten_arbs(i, inst, &mut blob, &mut msgs);
         }
         Reply::Rendered(Outcome { blob: Some(blob), messages: msgs, ..Default::default() })
     }
@@ -588,6 +688,7 @@ impl Module {
         })();
         suites::SOURCE.with(|s| *s.borrow_mut() = None);
         inst.seq = out.sequence_data;
+        inst.sync_arbs();
         let (refused, checkouts) = suites::with(|c| {
             c.checked.clear();
             (std::mem::take(&mut c.refused), c.checkouts)

@@ -28,8 +28,9 @@ pub const PREVIOUS: usize = 9;
 pub const SUPERVISOR: usize = 10;
 pub const LAYER: usize = 11;
 pub const ECHO: usize = 12;
+pub const ARB: usize = 13;
 
-pub const ALL: [Fx; 13] = [
+pub const ALL: [Fx; 14] = [
     Fx { name: "Test Invert", match_name: "MLNT Test Invert", entry: "MilanTestInvert", out_flags: 0, out_flags2: 0 },
     Fx { name: "Test Gain", match_name: "MLNT Test Gain", entry: "MilanTestGain", out_flags: 0, out_flags2: 0 },
     Fx { name: "Test Crash", match_name: "MLNT Test Crash", entry: "MilanTestCrash", out_flags: 0, out_flags2: 0 },
@@ -43,4 +44,5 @@ pub const ALL: [Fx; 13] = [
     Fx { name: "Test Supervisor", match_name: "MLNT Test Supervisor", entry: "MilanTestSupervisor", out_flags: SEND_UPDATE_PARAMS_UI, out_flags2: 0 },
     Fx { name: "Test Layer", match_name: "MLNT Test Layer", entry: "MilanTestLayer", out_flags: 0, out_flags2: 0 },
     Fx { name: "Test Echo", match_name: "MLNT Test Echo", entry: "MilanTestEcho", out_flags: WIDE_TIME_INPUT, out_flags2: 0 },
+    Fx { name: "Test Arb", match_name: "MLNT Test Arb", entry: "MilanTestArb", out_flags: 0, out_flags2: 0 },
 ];

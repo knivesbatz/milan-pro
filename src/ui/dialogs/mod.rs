@@ -163,11 +163,12 @@ pub fn with_style<R>(ctx: &Context, f: impl FnOnce() -> R) -> R {
 /// A modal, movable dialog of `size` (title row included) with a native-style title row: title text, a greyed
 /// "?" and ×. Returns the body's result and whether × or Esc asked to close.
 pub fn modal<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
-    let size = fit(ctx, size);
+    let (base, size) = (fit(ctx, size), sized(ctx, id, size, size));
+    let dims = Dims { default: base, min: base, size };
     with_style(ctx, || {
         let (area, frame) = (area(ctx, id, size, UiKind::Modal), dialog_frame());
         let resp =
-            Modal::new(Id::new(id)).area(area).frame(frame).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| framed(ui, id, title, size, body));
+            Modal::new(Id::new(id)).area(area).frame(frame).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| framed(ui, id, title, dims, body));
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         let (r, close) = resp.inner;
         (r, close || esc)
@@ -176,9 +177,10 @@ pub fn modal<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnO
 
 /// `modal` without the modality: the app stays usable behind it, and Esc does not close it.
 pub fn window<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
-    let size = fit(ctx, size);
+    let (base, size) = (fit(ctx, size), sized(ctx, id, size, size));
+    let dims = Dims { default: base, min: base, size };
     with_style(ctx, || {
-        area(ctx, id, size, UiKind::Window).show(ctx, |ui| dialog_frame().show(ui, |ui| framed(ui, id, title, size, body)).inner).inner
+        area(ctx, id, size, UiKind::Window).show(ctx, |ui| dialog_frame().show(ui, |ui| framed(ui, id, title, dims, body)).inner).inner
     })
 }
 
@@ -187,7 +189,11 @@ pub fn window<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl Fn
 pub fn tool_window<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let t = theme::get();
     let frame = Frame::NONE.fill(t.panel_bg).corner_radius(t.m.r_frame);
-    area(ctx, id, size, UiKind::Window).show(ctx, |ui| frame.show(ui, |ui| framed(ui, id, title, size, body)).inner).inner
+    // Tool windows lay out from the room they are given, so they may also be made smaller than their default.
+    let min = (size * 0.6).max(vec2(320.0, 140.0)).min(size);
+    let dims = Dims { default: fit(ctx, size), min: fit(ctx, min), size: sized(ctx, id, size, min) };
+    let size = dims.size;
+    area(ctx, id, size, UiKind::Window).show(ctx, |ui| frame.show(ui, |ui| framed(ui, id, title, dims, body)).inner).inner
 }
 
 pub fn tool_layer(id: &str) -> LayerId {
@@ -198,6 +204,23 @@ pub fn tool_layer(id: &str) -> LayerId {
 fn fit(ctx: &Context, size: Vec2) -> Vec2 {
     let room = ctx.screen_rect().size() - vec2(8.0, 8.0);
     vec2(size.x.min(room.x), size.y.min(room.y)).max(vec2(200.0, 150.0))
+}
+
+/// Where a window's size, as the user last dragged it, is kept (with the app's other egui memory).
+fn size_id(id: &str) -> Id {
+    Id::new((id, "window_size"))
+}
+
+/// The size window `id` opens at: the one the user dragged it to, else `size`; never below `min`, never larger than
+/// the app's window.
+fn sized(ctx: &Context, id: &str, size: Vec2, min: Vec2) -> Vec2 {
+    let kept = ctx.data_mut(|d| d.get_persisted::<Vec2>(size_id(id)));
+    fit(ctx, kept.unwrap_or(size).max(min))
+}
+
+/// How much bigger than its default the dialog being drawn was made (`page` grows by it).
+fn grow_id() -> Id {
+    Id::new("dialog_grow")
 }
 
 fn area(ctx: &Context, id: &str, size: Vec2, kind: UiKind) -> Area {
@@ -219,19 +242,77 @@ fn dialog_frame() -> Frame {
 
 /// Title row with "?" and × above `body`; whether × was clicked (`classic_caption`, shared with the tool windows and
 /// floating windows).
-fn framed<R>(ui: &mut Ui, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+/// A window's default, smallest and current size.
+#[derive(Clone, Copy)]
+struct Dims {
+    default: Vec2,
+    min: Vec2,
+    size: Vec2,
+}
+
+fn framed<R>(ui: &mut Ui, id: &str, title: &str, Dims { default, min, size }: Dims, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     ui.set_min_size(size);
     ui.set_max_size(size);
     let top = ui.min_rect().min;
     let th = title_h();
-    let close = classic_caption(ui, Rect::from_min_size(top, size), title, id, true);
+    let win = Rect::from_min_size(top, size);
+    let close = classic_caption(ui, win, title, id, true);
     ui.allocate_space(vec2(size.x, th));
+    ui.ctx().data_mut(|d| d.insert_temp(grow_id(), (size - default).max(Vec2::ZERO)));
     let inner = Frame::NONE.inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 10 }).show(ui, |ui| {
         ui.set_width(size.x - 20.0);
         ui.set_min_height(size.y - th - 16.0);
         body(ui)
     });
+    ui.ctx().data_mut(|d| d.insert_temp(grow_id(), Vec2::ZERO));
+    // The grips go on the window as drawn (a page may lay out a little wider than asked).
+    let shown = Rect::from_min_max(win.min, win.max.max(ui.min_rect().max));
+    resize_grips(ui, id, win.size(), shown, min);
     (inner.inner, close)
+}
+
+/// Resizing (every dialog and tool window): the right and bottom edges and the size box in the bottom-right corner
+/// drag the window's size, which it keeps while Milan Pro runs (reopened, it opens at that size); a double-click on the size box restores the
+/// default. Never smaller than `min`, never larger than the app's window.
+fn resize_grips(ui: &mut Ui, id: &str, nominal: Vec2, win: Rect, min: Vec2) {
+    const EDGE: f32 = 4.0;
+    const BOX: f32 = 15.0;
+    let t = theme::get();
+    let corner = Rect::from_min_max(win.max - vec2(BOX, BOX), win.max);
+    let right = Rect::from_x_y_ranges(Rangef::new(win.max.x - EDGE, win.max.x), Rangef::new(win.min.y + title_h(), corner.min.y));
+    let bottom = Rect::from_x_y_ranges(Rangef::new(win.min.x, corner.min.x), Rangef::new(win.max.y - EDGE, win.max.y));
+    let grips = [
+        (right, vec2(1.0, 0.0), CursorIcon::ResizeHorizontal, "r"),
+        (bottom, vec2(0.0, 1.0), CursorIcon::ResizeVertical, "b"),
+        (corner, vec2(1.0, 1.0), CursorIcon::ResizeNwSe, "c"),
+    ];
+    let mut size = nominal;
+    let mut changed = false;
+    for (rect, axes, icon, k) in grips {
+        let r = ui.interact(rect, Id::new((id, "resize", k)), Sense::click_and_drag());
+        if r.hovered() || r.dragged() {
+            ui.ctx().set_cursor_icon(icon);
+        }
+        if r.dragged() {
+            size += r.drag_delta() * axes;
+            changed = true;
+        }
+        if k == "c" && r.double_clicked() {
+            ui.ctx().data_mut(|d| d.remove::<Vec2>(size_id(id)));
+        }
+    }
+    if changed {
+        let size = fit(ui.ctx(), size.max(min));
+        ui.ctx().data_mut(|d| d.insert_persisted(size_id(id), size));
+        ui.ctx().request_repaint();
+    }
+    // The size box, as the Mac drew it: a small square overlapping a larger one, in the frame's ink.
+    let p = ui.painter();
+    let ink = Stroke::new(1.0_f32, t.silver.s5);
+    let o = widgets::px(corner).min;
+    p.rect_stroke(Rect::from_min_size(o + vec2(5.0, 5.0), vec2(8.0, 8.0)), 0.0, ink, StrokeKind::Inside);
+    p.rect_filled(Rect::from_min_size(o + vec2(2.0, 2.0), vec2(7.0, 7.0)), 0.0, t.panel_bg);
+    p.rect_stroke(Rect::from_min_size(o + vec2(2.0, 2.0), vec2(7.0, 7.0)), 0.0, ink, StrokeKind::Inside);
 }
 
 /// The window chrome over `win` (UI_SPEC.md §5 Dialogs): a `slate.frame` outline with `r_frame` corners, the 20 px
@@ -384,6 +465,8 @@ pub fn page<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     // R48: what is left for the page above the dialog's button row; a dialog squeezed by a small window scrolls its
     // page (at 100 % on a 1080-line display nothing changes).
     let room = (ui.ctx().screen_rect().max.y - ui.cursor().min.y - 16.0 - 56.0).floor().max(120.0);
+    // A dialog made taller (its size box) gives its page the extra height.
+    let height = height + ui.ctx().data(|d| d.get_temp::<Vec2>(grow_id())).unwrap_or_default().y;
     let out = frame.inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if room >= height {
@@ -503,5 +586,56 @@ pub fn time_edit(ui: &mut Ui, id: &str, v: &mut f64, show: impl Fn(f64) -> Strin
         ui.data_mut(|d| d.remove::<String>(buf_id));
     } else if r.has_focus() {
         ui.data_mut(|d| d.insert_temp(buf_id, buf));
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    /// One frame of `window` "resize_test" (400 × 300) with `events`; the window's rect.
+    fn frame(ctx: &Context, events: Vec<Event>) -> Rect {
+        let time = Some(ctx.input(|i| i.time) + 0.15);
+        let raw = RawInput { events, time, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+        let mut rect = Rect::NOTHING;
+        let _ = ctx.run(raw, |ctx| {
+            window(ctx, "resize_test", "Resize", vec2(400.0, 300.0), |ui| rect = ui.max_rect());
+        });
+        ctx.memory(|m| m.area_rect(Id::new("resize_test"))).unwrap_or(rect)
+    }
+
+    fn drag(ctx: &Context, from: Pos2, to: Pos2) {
+        let press = |p: Pos2, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(ctx, vec![Event::PointerMoved(from)]);
+        frame(ctx, vec![press(from, true)]);
+        for k in 1..=4 {
+            frame(ctx, vec![Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))]);
+        }
+        frame(ctx, vec![press(to, false)]);
+    }
+
+    /// Dragging the size box makes a dialog bigger (kept for its next frame), never smaller than its default, never
+    /// larger than the app's window; the right edge drags the width only.
+    #[test]
+    fn dialogs_resize_by_their_size_box_and_edges() {
+        let ctx = Context::default();
+        let r0 = frame(&ctx, vec![]);
+        frame(&ctx, vec![]);
+        // The area is the window plus egui's item spacing under it; the size box sits in the window's corner.
+        let extra = r0.size() - vec2(400.0, 300.0);
+        assert_eq!(r0.width(), 400.0);
+        let corner = r0.min + vec2(400.0, 300.0) - vec2(6.0, 6.0);
+        drag(&ctx, corner, corner + vec2(120.0, 80.0));
+        let r1 = frame(&ctx, vec![]);
+        assert_eq!(r1.size() - extra, vec2(520.0, 380.0), "size box drags both ways");
+        let edge = pos2(r1.max.x - 2.0, r1.center().y);
+        drag(&ctx, edge, edge + vec2(-400.0, 0.0));
+        let r2 = frame(&ctx, vec![]);
+        assert_eq!(r2.size() - extra, vec2(400.0, 380.0), "the right edge drags the width, down to the default");
+        let corner = r2.max - extra - vec2(6.0, 6.0);
+        drag(&ctx, corner, corner + vec2(3000.0, 3000.0));
+        let r3 = frame(&ctx, vec![]);
+        let s3 = r3.size() - extra;
+        assert!(s3.x <= 1592.0 && s3.y <= 892.0 && s3.x > 1500.0, "never larger than the app: {s3:?}");
     }
 }

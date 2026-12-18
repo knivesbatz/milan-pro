@@ -7,6 +7,26 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.17.0
+
+### Added
+- **Resizable windows:** every dialog and tool window (Render As, Preferences, Project Properties, the FX window,
+  Pan/Crop, Track Motion and the rest) resizes by its right and bottom edges and by the size box in its bottom-right
+  corner. It keeps its size while Milan Pro runs; double-click the size box for the default. Dialogs never shrink
+  below their designed size, their pages grow with them, and tool windows lay out to the room they have.
+- **AE-format effects with their own data:** effects that keep a look or preset as arbitrary data (as commercial
+  suites for Premiere Pro do) now get it: each instance has its own copy, saved with the project and restored when it
+  is opened again.
+
+### Changed
+- **AE-format effects are on by default:** effect suites installed for Premiere Pro or After Effects are scanned
+  from the shared Adobe plug-in folders and show in the Video FX window, without turning on the experimental switch
+  first (it can still be turned off in Plug-In Manager › Folders). Commercial suites such as NewBlueFX TotalFX 7 for
+  Adobe have not been tested with Milan Pro yet: an effect that needs something Milan Pro does not provide says so in
+  the FX window.
+- **Loop (render) region ends are easier to catch:** each end can be dragged anywhere above it on the ruler band (the
+  loop bar, the marker bar and the time ruler), with a resize pointer; dragging one end past the other carries on.
+
 ## 0.16.0
 
 ### Added

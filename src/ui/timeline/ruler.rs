@@ -221,6 +221,21 @@ pub(super) fn loop_drag_to(tl: &mut Timeline, drag: LoopDrag, t: f64) {
     });
 }
 
+/// Half-width of a loop region end's grip, in points.
+const GRIP: f32 = 5.0;
+
+/// The loop region's end within `GRIP` of `x` (the nearer one when both are), if any.
+fn loop_end_at(g: &Geo, region: Option<(f64, f64)>, x: f32) -> Option<LoopDrag> {
+    let (a, b) = region.filter(|(a, b)| b > a)?;
+    let (da, db) = ((x - g.to_x(a)).abs(), (x - g.to_x(b)).abs());
+    match (da <= GRIP, db <= GRIP) {
+        (true, true) if db < da => Some(LoopDrag::End),
+        (true, _) => Some(LoopDrag::Start),
+        (false, true) => Some(LoopDrag::End),
+        _ => None,
+    }
+}
+
 /// Snap `t` to the project's snap targets unless snapping is off (Shift disables it during a drag).
 pub(super) fn snapped(ui: &Ui, project: &Project, t: f64, g: &Geo, snapping: bool, st: &mut TlState) -> f64 {
     if !snapping || ui.input(|i| i.modifiers.shift) {
@@ -245,18 +260,43 @@ pub(super) fn interact(ui: &Ui, g: &Geo, project: &mut Project, history: &mut Hi
         let end = crate::render::content_end(project);
         project.timeline.loop_region = (end > 0.0).then_some((0.0, end));
     }
+    // The loop (render) region's ends: grips the band's full height (loop bar, marker bar and ruler), so an end is
+    // caught anywhere above it, not only in the 6 px loop bar. Marker tags over an end still win (made later).
+    let mut grips = Vec::new();
+    // (Kept while one is dragged, through the moment the two ends meet.)
+    let grabbed = matches!(st.loop_drag, Some(LoopDrag::Start | LoopDrag::End));
+    if let Some((a, b)) = project.timeline.loop_region.filter(|(a, b)| b > a || grabbed) {
+        let rows = Rangef::new(loop_r.min.y - 1.0, g.band.max.y);
+        for (end, x) in [(LoopDrag::Start, g.to_x(a)), (LoopDrag::End, g.to_x(b))] {
+            if x < g.band.min.x - GRIP || x > g.band.max.x + GRIP {
+                continue;
+            }
+            let id = ui.id().with(("loop_grip", matches!(end, LoopDrag::End)));
+            grips.push((end, ui.interact(Rect::from_x_y_ranges(Rangef::new(x - GRIP, x + GRIP), rows), id, Sense::drag())));
+        }
+    }
     if lr.drag_started() {
         if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
             let t0 = g.to_time(o.x).max(0.0);
-            st.loop_drag = Some(match project.timeline.loop_region {
-                Some((a, _)) if (o.x - g.to_x(a)).abs() <= 5.0 => LoopDrag::Start,
-                Some((_, b)) if (o.x - g.to_x(b)).abs() <= 5.0 => LoopDrag::End,
-                Some((a, b)) if t0 > a && t0 < b => LoopDrag::Move(t0 - a),
-                _ => LoopDrag::Create(snapped(ui, project, t0, g, snapping, st)),
+            st.loop_drag = Some(match loop_end_at(g, project.timeline.loop_region, o.x) {
+                Some(end) => end,
+                None => match project.timeline.loop_region {
+                    Some((a, b)) if t0 > a && t0 < b => LoopDrag::Move(t0 - a),
+                    _ => LoopDrag::Create(snapped(ui, project, t0, g, snapping, st)),
+                },
             });
         }
     }
-    if let (Some(drag), Some(p)) = (st.loop_drag, lr.interact_pointer_pos().filter(|_| lr.dragged())) {
+    for (end, r) in &grips {
+        if r.drag_started() {
+            st.loop_drag = Some(*end);
+        }
+        if r.hovered() || r.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+    }
+    let held = std::iter::once(&lr).chain(grips.iter().map(|(_, r)| r)).find(|r| r.dragged());
+    if let (Some(drag), Some(p)) = (st.loop_drag, held.and_then(|r| r.interact_pointer_pos())) {
         let mut tp = g.to_time(p.x);
         if let LoopDrag::Move(gr) = drag {
             // Snap the moved region by its start.
@@ -265,16 +305,26 @@ pub(super) fn interact(ui: &Ui, g: &Geo, project: &mut Project, history: &mut Hi
             tp = snapped(ui, project, tp, g, snapping, st);
         }
         loop_drag_to(&mut project.timeline, drag, tp);
+        // Past the other end the drag carries on as that end, so the region keeps following the pointer.
+        if let (Some((a, b)), LoopDrag::Start | LoopDrag::End) = (project.timeline.loop_region, drag) {
+            st.loop_drag = Some(if (tp - a).abs() <= (tp - b).abs() { LoopDrag::Start } else { LoopDrag::End });
+        }
     }
-    if lr.drag_stopped() {
+    if lr.drag_stopped() || grips.iter().any(|(_, r)| r.drag_stopped()) {
         st.loop_drag = None;
         let frame = 1.0 / fps.max(1.0);
         if project.timeline.loop_region.is_some_and(|(a, b)| b - a < frame) {
             project.timeline.loop_region = None;
         }
     }
-    if lr.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+    if let Some(h) = lr.hover_pos() {
+        let inside = project.timeline.loop_region.is_some_and(|(a, b)| h.x > g.to_x(a) && h.x < g.to_x(b));
+        let icon = match loop_end_at(g, project.timeline.loop_region, h.x) {
+            Some(_) => CursorIcon::ResizeHorizontal,
+            None if inside => CursorIcon::Grab,
+            None => CursorIcon::Default,
+        };
+        ui.ctx().set_cursor_icon(if lr.dragged() && inside { CursorIcon::Grabbing } else { icon });
     }
 
     // Marker tags: click moves the cursor there, drag moves the marker, double-click renames.

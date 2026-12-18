@@ -120,6 +120,11 @@ Pages are named by their titles in the list above ("PF_InData", "Parameters", ..
 | Suite-not-found error | 'S!Fd' | R | |
 | Interaction callback prototypes | | G | Interaction callbacks |
 | Interaction callback order: checkout_param, checkin_param, add_param, abort, progress, register_ui, three audio ones, 3 + 10 reserved slots | | R | the page lists the macros in another order |
+| Arbitrary data: `PF_Cmd_ARBITRARY_CALLBACK` with a `PF_ArbParamsExtra` in `extra`; the plug-in makes the default (`arb_d.dephault`) at parameter setup, `value` zeroed | | G | Arbitrary data parameters (read 2026-12-18); Command selectors |
+| Arbitrary data selectors, names and order | NEW, DISPOSE, COPY, FLAT_SIZE, FLATTEN, UNFLATTEN, INTERP, COMPARE, PRINT_SIZE, PRINT, SCAN | G | Arbitrary data parameters (its table) |
+| Arbitrary data selector values | 0, 1, 2 ... in that order | G-inf | a C enumeration listed in full in that order; UNVERIFIED |
+| COPY: the source handle and a pointer to the destination (`src_arbH`, `dest_arbPH`); a NULL source asks for a default | | G | Arbitrary data parameters |
+| `PF_ArbParamsExtra` layout: parameter index (32-bit), padding, refcon pointer, selector (32-bit), then the per-selector union (new: refcon, handle pointer; dispose: handle; flat size: handle, u32 pointer; flatten: handle, u32 size, buffer; unflatten: u32 size, buffer, handle pointer; interp: two handles, f64, handle pointer) | offsets 0, 4, 8, 16, 24; 56 bytes | R | |
 
 ### A3: suites and utility callbacks (`crates/milan-plugin-host/src/aex/suites.rs`)
 
@@ -159,4 +164,3 @@ Pages are named by their titles in the list above ("PF_InData", "Parameters", ..
 |---|---|
 | A6: PF Pixel Format Suite (`AddSupportedPixelFormat`), PF Utility Suite, Premiere Pixel Format Suite | The pages name the suites and some functions but give no name string, version, function order or prototype, and no numeric pixel-format values (Bigger differences; SweetPea suites; Pixel formats). Without them float frames cannot be offered; `PF_IterateFloatSuite1`'s table is public but useless without float worlds. |
 | A7: PF Transition Suite (`RegisterTransitionInputParam`) and transition progress | The pages name the function and say it is called before adding the other clip's layer parameter, but give no prototype, table order, name string or version, and say nothing about how progress reaches the effect. |
-| Arbitrary data parameter callbacks | `PF_ArbParamsExtra` is named and its fields only in part; its selector values and layout are not public. ARB parameters keep their defaults and are not flattened. |

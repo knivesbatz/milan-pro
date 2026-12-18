@@ -1,5 +1,5 @@
 //! A1-A5 (docs/AE_PREMIERE_PLUGINS.md): AE-format effect plug-ins (`.aex`, written for the Adobe After Effects effect
-//! API), an experimental feature that is off by default (Plug-In Manager › Folders). This module finds them and reads
+//! API), an experimental feature, on by default since 0.17 (Plug-In Manager › Folders). This module finds them and reads
 //! their PiPL resources in Milan's process as data (`pipl`, bounds-checked: no plug-in code runs here), classifies them
 //! before anything is loaded (Adobe's own effects are Blocked; audio effects and other machines are not run), and has
 //! the rest described, rendered and flattened by `milan-plugin-host.exe` (its `aex` personality), one host per file,
@@ -33,13 +33,21 @@ pub const NO_SUPPORT: &str = "Adobe does not support third-party hosts of its pl
 pub const SWITCH: &str = "Experimental: AE-format effects";
 
 /// The AE-format preferences, kept with the OFX ones (`OfxPrefs::aex`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AexPrefs {
-    /// Off by default: nothing is searched, listed or run until the user turns it on.
+    /// On by default since 0.17, so effects installed for Premiere Pro and After Effects show up without a visit to
+    /// the switch. Saved as "on": before 0.17 it was "enabled" and off by default, so those files read as on.
+    #[serde(rename = "on")]
     pub enabled: bool,
     /// The user's folders, searched besides the shared plug-in folders.
     pub folders: Vec<PathBuf>,
+}
+
+impl Default for AexPrefs {
+    fn default() -> Self {
+        AexPrefs { enabled: true, folders: Vec::new() }
+    }
 }
 
 /// Match names of plug-ins with a recorded compatibility test (`docs/compat/aex.csv`): only these show OK; every other

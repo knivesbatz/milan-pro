@@ -1939,6 +1939,17 @@ mod tests {
         r.drag(pos2(300.0, 11.0), pos2(460.0, 11.0));
         let (a, b) = r.project.timeline.loop_region.expect("loop region");
         assert!((a - 0.5625).abs() < 1e-6 && (b - 2.5625).abs() < 1e-6, "loop {a}..{b}");
+
+        // Its ends are caught the band's full height: the end from the marker bar, the start from the time ruler
+        // (no scrub), carried past the other end.
+        let cursor = r.project.timeline.cursor_position;
+        r.drag(pos2(460.0, 22.0), pos2(540.0, 22.0));
+        let (a, b) = r.project.timeline.loop_region.expect("loop region");
+        assert!((a - 0.5625).abs() < 1e-6 && (b - 3.5625).abs() < 1e-6, "end from the marker bar: {a}..{b}");
+        r.drag(pos2(300.0, 38.0), pos2(620.0, 38.0));
+        let (a, b) = r.project.timeline.loop_region.expect("loop region");
+        assert!((a - 3.5625).abs() < 1e-6 && (b - 4.5625).abs() < 1e-6, "start from the ruler, past the end: {a}..{b}");
+        assert_eq!(r.project.timeline.cursor_position, cursor, "a grip drag does not scrub");
     }
 
     /// Ctrl+click three events on two tracks, drag one: all three move by the same delta, in one undo step.

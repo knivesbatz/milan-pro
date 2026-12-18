@@ -468,6 +468,98 @@ pub struct ArbitraryDef {
     pub refcon: *mut c_void,
 }
 
+/// The arbitrary data callbacks' selectors (G: the names, in this order, on the arbitrary data parameters page, which
+/// sends them with `ARBITRARY_CALLBACK` and a `PF_ArbParamsExtra` in `extra`; R: the values, counted from 0 in that
+/// order).
+pub mod arb_fn {
+    pub const NEW: i32 = 0;
+    pub const DISPOSE: i32 = 1;
+    pub const COPY: i32 = 2;
+    pub const FLAT_SIZE: i32 = 3;
+    pub const FLATTEN: i32 = 4;
+    pub const UNFLATTEN: i32 = 5;
+    pub const INTERP: i32 = 6;
+    pub const COMPARE: i32 = 7;
+}
+
+/// The callbacks' per-selector arguments (G: `copy_func_params` with the source handle and a pointer to the
+/// destination; R: the other members, their order and the layout).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union ArbFuncParams {
+    pub new_func: ArbNew,
+    pub dispose_func: ArbOne,
+    pub copy_func: ArbCopy,
+    pub flat_size_func: ArbFlatSize,
+    pub flatten_func: ArbFlatten,
+    pub unflatten_func: ArbUnflatten,
+    pub interp_func: ArbInterp,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArbNew {
+    pub refcon: *mut c_void,
+    pub arb_ph: *mut Handle,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArbOne {
+    pub arb_h: Handle,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArbCopy {
+    pub src_arb_h: Handle,
+    pub dst_arb_ph: *mut Handle,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArbFlatSize {
+    pub arb_h: Handle,
+    pub flat_data_size: *mut u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArbFlatten {
+    pub arb_h: Handle,
+    pub buf_size: u32,
+    pub flat_data: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArbUnflatten {
+    pub buf_size: u32,
+    pub flat_data: *const c_void,
+    pub arb_ph: *mut Handle,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArbInterp {
+    pub left_arb_h: Handle,
+    pub right_arb_h: Handle,
+    pub t: f64,
+    pub interp_ph: *mut Handle,
+}
+
+/// `extra` of `ARBITRARY_CALLBACK` (G: it carries the function selector; R: the parameter index and reference before
+/// it, and the layout).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ArbParamsExtra {
+    pub id: i32,
+    pub padding: i32,
+    pub refcon: *mut c_void,
+    pub which_function: i32,
+    pub u: ArbFuncParams,
+}
+
 /// The per-type part of a parameter (G: the union member names `ld`, `sd`, `fd`, `fs_d`, `ad`, `bd`, `cd`, `td`, `pd`,
 /// `arb_d`, `button_d`).
 #[repr(C)]
@@ -796,6 +888,10 @@ const _: () = {
     assert!(size_of::<CheckBoxDef>() == 16);
     assert!(size_of::<PointDef>() == 20);
     assert!(size_of::<ArbitraryDef>() == 32);
+    assert!(offset_of!(ArbParamsExtra, which_function) == 16);
+    assert!(offset_of!(ArbParamsExtra, u) == 24);
+    assert!(size_of::<ArbFuncParams>() == 32);
+    assert!(size_of::<ArbParamsExtra>() == 56);
     assert!(size_of::<Pixel>() == 4);
     assert!(size_of::<BasicSuite>() == 56);
     assert!(size_of::<AnsiCallbacks>() == 160);

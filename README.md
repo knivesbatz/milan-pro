@@ -4,14 +4,14 @@
 
 An open-source nonlinear video editor written in Rust, with a workflow modeled on Sony VEGAS Pro.
 
-> Early development (v0.16). Editing, preview, effects, transitions, titles, audio FX, OFX video plug-ins, VST3 and CLAP audio plug-ins, recording, rendering and interchange with other editors work. What is still being built is listed under [Roadmap](#roadmap).
+> Early development (v0.17). Editing, preview, effects, transitions, titles, audio FX, OFX video plug-ins, VST3 and CLAP audio plug-ins, recording, rendering and interchange with other editors work. What is still being built is listed under [Roadmap](#roadmap).
 
 <p align="center"><img src="docs/images/screenshot.png" width="860" alt="Milan Pro: Project Media, Video Preview, Master Bus and a five-track timeline"></p>
 <p align="center"><sub>Taken by the screenshot harness on its demo project.</sub></p>
 
 ## Features
 
-| Area | Status in 0.16 |
+| Area | Status in 0.17 |
 |---|---|
 | Interface | One look, a 1993 video editor on a Macintosh (grey square-bevelled chrome, white fields and bins, black inverse selection, slate timeline), on VEGAS Pro's window layout, with VEGAS menus, shortcuts, toolbars, docking and saved window layouts; floating windows; customizable keyboard and toolbars; a command palette; sharp at 100-200 % display scaling (View > Interface Scale); preferences export and import |
 | Editing | Multitrack video and audio; move, trim, split, snapping and grid; ripple; slip, slide, roll and stretch; takes; groups; subclips; nested timelines; multicamera editing; Expanded Edit and edge trimming; markers, regions and command markers; adjustment tracks and events; undo/redo |
@@ -108,7 +108,7 @@ VST3 is hosted through the `vst3` crate (coupler-rs, MIT OR Apache-2.0; Steinber
 
 **AE-format effects (experimental).** Milan Pro can load some effect plug-ins written for the Adobe After Effects effect API (`.aex` files) that you have installed and licensed yourself. Milan Pro includes no Adobe software and no third-party plug-ins. It implements only a basic part of the interface, similar to what video editors (rather than After Effects itself) provide: simple filters with standard controls, in 8-bit. Plug-ins that need After Effects features such as compositions, cameras, lights, masks, their own drawn controls, GPU rendering, 32-bit float or SmartFX will not work, and many commercial plug-ins check for an Adobe host or are licensed only for specific hosts; Milan Pro does not bypass any such check. Each plug-in runs in a separate process, so a failing plug-in cannot crash the editor; the Plug-In Manager shows what loaded, what did not, and why. If a vendor offers an OpenFX version, use that instead. Check your plug-in's licence before using it in Milan Pro. Adobe does not support third-party hosts of its plug-in interface.
 
-- **Off by default.** Turn it on in **View > Window > Plug-In Manager > Folders > Experimental: AE-format effects**. Milan Pro then searches the shared plug-in folders After Effects and Premiere Pro name in the registry, `C:\Program Files\Adobe\Common\Plug-ins\7.0\MediaCore` (and `...\Plugins\...`), and folders you add there (**Add AE-format Folder...**). Adobe application folders are never searched, and Adobe's own effects are listed as Blocked.
+- **On by default** (since 0.17; turn it off in **View > Window > Plug-In Manager > Folders > Experimental: AE-format effects**). Install an effect suite for Premiere Pro or After Effects as its installer offers and it shows in the Video FX window after the next plug-in scan. Milan Pro searches the shared plug-in folders After Effects and Premiere Pro name in the registry, `C:\Program Files\Adobe\Common\Plug-ins\7.0\MediaCore` (and `...\Plugins\...`), and folders you add there (**Add AE-format Folder...**). Adobe application folders are never searched, and Adobe's own effects are listed as Blocked.
 - **What runs:** effects whose PiPL says they are video effects; they appear in the Video FX window under their own category, with generic controls for sliders, angles, checkboxes, colours, points, popups, groups and layer parameters (None or this event), keyframes and presets. Effects that read other frames of their input get them. Projects store them as `aex:<match name>`, each parameter under `p<its id>`, and their flattened sequence data in the project; a project that uses an effect you do not have keeps its settings and shows it as missing.
 - **Status:** every effect is **Untested** until a test of it is recorded in `docs/compat/aex.csv` (so far only Milan Pro's own test plug-in). Milan Pro reports itself to plug-ins as a third-party host (`'PrMr'`) with no serial number.
 - **Limits:** 8-bit only (Premiere's float pixel-format suite is not documented publicly); no transitions (the transition suite is not documented publicly); no SmartFX, audio, custom drawn controls, options dialogs, masks, cameras or AEGP suites. The interface declarations are Milan Pro's own, written from public documentation (`docs/compat/aex-provenance.md`); they are proven only against Milan Pro's own test plug-in so far, not yet against a third-party plug-in.
@@ -148,7 +148,7 @@ Requires Rust 1.85+ (edition 2024) on Windows. The repository is a Cargo workspa
 
 ## Roadmap
 
-Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.16.0:
+Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.17.0:
 
 - **Maintainer actions:** confirm the open VEGAS behaviours in VEGAS and export real example projects from it ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)); the minisign key pair and a code-signing certificate for signed updates ([SECURITY.md](SECURITY.md)).
 - **Plug-ins:** OFX overlays, temporal access (frames at other times) and GPU render suites; the rest of AE-format effect hosting beyond today's experimental 8-bit filters: float, transitions and SmartFX ([docs/AE_PREMIERE_PLUGINS.md](docs/AE_PREMIERE_PLUGINS.md)).

@@ -2,7 +2,7 @@
 //! (built in, the OFX plug-ins found and, R34a/R35, the VST3 and CLAP effects) with their grouping, version and status
 //! (OK / Failed with the reason / Disabled), a check box to turn an external plug-in on or off, Rescan, and the folders
 //! searched (Add Folder; the VST folders also in Preferences › VST Effects). A1: AE-format effects, behind the
-//! experimental switch in Folders (off by default), with the trademark notice next to it.
+//! experimental switch in Folders (on by default since 0.17), with the trademark notice next to it.
 //! Scanning runs on a thread of its own; the plug-ins are described in plug-in host processes, never in Milan.
 use eframe::egui::*;
 use std::path::PathBuf;

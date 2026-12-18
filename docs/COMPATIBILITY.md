@@ -454,7 +454,7 @@ that instead. Check your plug-in's licence before using it in Milan Pro. Adobe d
 its plug-in interface. Adobe, After Effects and Premiere Pro are trademarks of Adobe Inc.; Milan Pro is not
 affiliated with, endorsed or sponsored by Adobe.
 
-The feature is off by default (Plug-In Manager › Folders › Experimental: AE-format effects). The tested plug-ins are
+The feature is on by default since 0.17 (Plug-In Manager › Folders › Experimental: AE-format effects). The tested plug-ins are
 in `docs/compat/aex.csv`, one row per plug-in version actually run. **So far that is only Milan Pro's own test
 plug-in** (`tools/aex-test-plugin`), which is written against Milan Pro's own declarations: it proves the host
 consistent with itself, not that it matches plug-ins built by others. No third-party plug-in has been run yet; every
