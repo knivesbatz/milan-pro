@@ -700,7 +700,7 @@ impl Dock {
         self.shown = rects;
         #[cfg(test)]
         self.drawn.clear();
-        let min_h = t.m.tab_strip_h + t.m.dock_toolbar_h + 4.0;
+        let min_h = tab_strip_h(&t) + t.m.dock_toolbar_h + 4.0;
         let mut cols: Vec<(usize, Rect)> = Vec::new();
         for (k, area) in Area::ALL.into_iter().enumerate() {
             let rect = rects[k];
@@ -934,7 +934,7 @@ impl Dock {
         if super::dialogs::classic_caption(ui, full, title, &format!("float_cap_{title}"), false) {
             action = Some(FloatAction::Close(p));
         }
-        let cap = Rect::from_min_max(full.min + vec2(3.0, 3.0), pos2(full.max.x - 24.0, full.min.y + 21.0));
+        let cap = Rect::from_min_max(full.min + vec2(3.0, 3.0), pos2(full.max.x - 24.0, full.min.y + super::dialogs::title_h() - 3.0));
         let drag = ui.interact(cap, Id::new(("float_cap_drag", p)), Sense::drag());
         if drag.drag_started_by(PointerButton::Primary) && !fixed {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
@@ -1018,7 +1018,7 @@ impl Dock {
     /// A window's toolbar and body in `col`, filled by `content`; returns where its tab strip goes.
     fn window_ui(&self, ui: &mut Ui, t: &Theme, panel: Panel, col: Rect, content: &mut impl FnMut(Panel, &mut Ui, &mut Ui)) -> Rect {
         let p = ui.painter().clone();
-        let h = t.m.tab_strip_h;
+        let h = tab_strip_h(t);
         // Tabs at the bottom (Â§4.3), or at the top (Preferences â€º Display).
         let (strip, top, bottom) = if self.tabs_top {
             (Rect::from_min_size(col.min, vec2(col.width(), h)), col.min.y + h, col.max.y)
@@ -1075,9 +1075,11 @@ impl Dock {
                 p.layout_no_wrap(panel.title().to_owned(), if i == active { t.bold(t.font.dock_tab) } else { t.font(t.font.dock_tab) }, t.tab_text)
             })
             .collect();
+        // Japanese names (`ja`) carry their English under them.
+        let subs: Vec<_> = tabs.iter().enumerate().map(|(i, &panel)| super::widgets::Subtitled::new(&p, panel.title(), 12.0, i == active)).collect();
+        let label_w = |i: usize| subs[i].as_ref().map_or(galleys[i].size().x, |s| s.width());
         // 8 + label + 8, the active tab 2 px wider each side (Windows tab control) with its □ × (+ 34).
-        let widths: Vec<f32> =
-            galleys.iter().enumerate().map(|(i, gl)| (8.0 + gl.size().x + 8.0 + if i == active { 38.0 } else { 0.0 }).round()).collect();
+        let widths: Vec<f32> = (0..tabs.len()).map(|i| (8.0 + label_w(i) + 8.0 + if i == active { 38.0 } else { 0.0 }).round()).collect();
         // Overflow (Â§4.4): â—‚ â–¸ at the right end scroll the tabs; a tab activated elsewhere is scrolled into view.
         let overflow = widths.iter().sum::<f32>() > strip.width();
         let avail = strip.width() - if overflow { 2.0 * ARROW_W } else { 0.0 };
@@ -1120,8 +1122,13 @@ impl Dock {
             } else {
                 -1.0
             };
-            let ty = (r.center().y - galley.size().y * 0.5).round() - shift;
-            p.galley(pos2(tx, ty), galley, color);
+            match &subs[i] {
+                Some(s) => s.paint(&p, pos2(tx + s.width() * 0.5, r.center().y - shift), color),
+                None => {
+                    let ty = (r.center().y - galley.size().y * 0.5).round() - shift;
+                    p.galley(pos2(tx, ty), galley, color);
+                }
+            }
             if is_active {
                 // â–¡ maximise in dock and Ã— close, each in a 13 px cell (Â§4.4).
                 for (k, icon) in [Icon::DockMaximize, Icon::DockClose].into_iter().enumerate() {
@@ -1276,11 +1283,20 @@ fn float_tab(ui: &mut Ui, t: &Theme, panel: Panel, strip: Rect, tabs_top: bool) 
     let p = ui.painter_at(strip);
     tab_strip_bg(&p, t, strip, tabs_top);
     let galley = p.layout_no_wrap(panel.title().to_owned(), t.bold(t.font.dock_tab), t.tab_text_active);
-    let r = Rect::from_min_size(strip.min, vec2(galley.size().x + 16.0, strip.height()));
+    let sub = super::widgets::Subtitled::new(&p, panel.title(), 12.0, true);
+    let w = sub.as_ref().map_or(galley.size().x, |s| s.width());
+    let r = Rect::from_min_size(strip.min, vec2(w + 16.0, strip.height()));
     classic_tab(&p, t, r, true, tabs_top, false);
-    let pos = pos2(r.min.x + 8.0, (r.center().y - galley.size().y * 0.5).round());
-    p.galley(pos, galley, t.tab_text_active);
+    match sub {
+        Some(s) => s.paint(&p, r.center(), t.tab_text_active),
+        None => p.galley(pos2(r.min.x + 8.0, (r.center().y - galley.size().y * 0.5).round()), galley, t.tab_text_active),
+    }
     ui.interact(r, ui.id().with(("float_tab", panel)), Sense::click_and_drag())
+}
+
+/// A tab strip's height: taller when tab names carry English under Japanese (`ja`).
+fn tab_strip_h(t: &Theme) -> f32 {
+    t.m.tab_strip_h + super::ja::tab_extra_h()
 }
 
 fn hline(p: &Painter, x: Rangef, y: f32, c: Color32) {

@@ -80,12 +80,17 @@ use super::theme::{self, Theme};
 use super::widgets;
 
 pub const BUTTON: Vec2 = vec2(75.0, 23.0);
-/// The title row: a 1 px frame, a 20 px slate caption, 3 px to the body.
-const TITLE_H: f32 = 24.0;
+/// The title row: a 1 px frame, a 20 px slate caption, 3 px to the body. Windows give their size with this row.
+pub const TITLE_H: f32 = 24.0;
 
-/// The title row's height.
+/// The title row's height: 10 px taller when captions carry a Japanese title over the English one (`ja`).
 pub fn title_h() -> f32 {
-    TITLE_H
+    TITLE_H + extra_title_h()
+}
+
+/// What a Japanese caption adds to the title row; windows grow by it, so their bodies keep their designed size.
+fn extra_title_h() -> f32 {
+    if super::ja::available() { 10.0 } else { 0.0 }
 }
 
 /// Widget style inside dialogs: the design system's controls on the panel silver.
@@ -163,6 +168,7 @@ pub fn with_style<R>(ctx: &Context, f: impl FnOnce() -> R) -> R {
 /// A modal, movable dialog of `size` (title row included) with a native-style title row: title text, a greyed
 /// "?" and ×. Returns the body's result and whether × or Esc asked to close.
 pub fn modal<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    let size = size + vec2(0.0, extra_title_h());
     let (base, size) = (fit(ctx, size), sized(ctx, id, size, size));
     let dims = Dims { default: base, min: base, size };
     with_style(ctx, || {
@@ -177,6 +183,7 @@ pub fn modal<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnO
 
 /// `modal` without the modality: the app stays usable behind it, and Esc does not close it.
 pub fn window<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    let size = size + vec2(0.0, extra_title_h());
     let (base, size) = (fit(ctx, size), sized(ctx, id, size, size));
     let dims = Dims { default: base, min: base, size };
     with_style(ctx, || {
@@ -188,6 +195,7 @@ pub fn window<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl Fn
 /// Its layer is `tool_layer(id)`.
 pub fn tool_window<R>(ctx: &Context, id: &str, title: &str, size: Vec2, body: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let t = theme::get();
+    let size = size + vec2(0.0, extra_title_h());
     let frame = Frame::NONE.fill(t.panel_bg).corner_radius(t.m.r_frame);
     // Tool windows lay out from the room they are given, so they may also be made smaller than their default.
     let min = (size * 0.6).max(vec2(320.0, 140.0)).min(size);
@@ -229,6 +237,11 @@ pub fn grow(ui: &Ui) -> Vec2 {
     ui.ctx().data(|d| d.get_temp::<Vec2>(grow_id())).unwrap_or_default()
 }
 
+/// The bottom edge of the dialog being drawn (`page` fits above it with the button row).
+fn bottom_id() -> Id {
+    Id::new("dialog_bottom")
+}
+
 fn area(ctx: &Context, id: &str, size: Vec2, kind: UiKind) -> Area {
     Area::new(Id::new(id))
         .kind(kind)
@@ -264,7 +277,10 @@ fn framed<R>(ui: &mut Ui, id: &str, title: &str, Dims { default, min, size }: Di
     let win = Rect::from_min_size(top, size);
     let close = classic_caption(ui, win, title, id, true);
     ui.allocate_space(vec2(size.x, th));
-    ui.ctx().data_mut(|d| d.insert_temp(grow_id(), (size - default).max(Vec2::ZERO)));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(grow_id(), (size - default).max(Vec2::ZERO));
+        d.insert_temp(bottom_id(), win.max.y);
+    });
     let inner = Frame::NONE.inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 10 }).show(ui, |ui| {
         // Nothing is drawn past the window's edges, whatever a row asks for.
         ui.set_clip_rect(win.shrink(1.0).intersect(ui.clip_rect()));
@@ -272,7 +288,10 @@ fn framed<R>(ui: &mut Ui, id: &str, title: &str, Dims { default, min, size }: Di
         ui.set_min_height(size.y - th - 16.0);
         body(ui)
     });
-    ui.ctx().data_mut(|d| d.insert_temp(grow_id(), Vec2::ZERO));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(grow_id(), Vec2::ZERO);
+        d.remove_temp::<f32>(bottom_id());
+    });
     // The grips go on the window as drawn (a page may lay out a little wider than asked).
     let shown = Rect::from_min_max(win.min, win.max.max(ui.min_rect().max));
     resize_grips(ui, id, win.size(), shown, min);
@@ -336,7 +355,7 @@ pub fn classic_caption(ui: &mut Ui, win: Rect, title: &str, id: &str, help: bool
     let p = ui.painter().clone();
     let win = widgets::px(win);
     let rad = t.m.r_frame as f32;
-    let cap = Rect::from_min_size(win.min + vec2(1.0, 1.0), vec2(win.width() - 2.0, 20.0));
+    let cap = Rect::from_min_size(win.min + vec2(1.0, 1.0), vec2(win.width() - 2.0, title_h() - 4.0));
     // The body: flat panel grey (1993).
     let body = win.with_min_y(cap.max.y);
     let s = &t.silver;
@@ -349,10 +368,18 @@ pub fn classic_caption(ui: &mut Ui, win: Rect, title: &str, id: &str, help: bool
     let mut close = false;
     let buttons: &[(&str, bool)] = if help { &[("?", false), ("×", true)] } else { &[("×", true)] };
     let first_button = cap.max.x - 3.0 - 18.0 * buttons.len() as f32;
-    // The title centred over the caption, between two grooved ridges (light over dark, twice).
-    let g = p.layout_no_wrap(title.to_owned(), t.bold(11.0), d.caption_text);
+    // The title centred over the caption, between two grooved ridges (light over dark, twice). With a Japanese title
+    // (`ja`), that in 12 px emboldened as Japanese Windows did (struck twice, a pixel apart), the English under it in
+    // 9 px.
+    let ja = super::ja::heading(title);
+    let g = match &ja {
+        Some(ja) => p.layout_no_wrap(ja.clone(), t.font(12.0), d.caption_text),
+        None => p.layout_no_wrap(title.to_owned(), t.bold(11.0), d.caption_text),
+    };
+    let sub = ja.is_some().then(|| p.layout_no_wrap(title.to_owned(), t.font(9.0), d.caption_text));
     let room = Rangef::new(cap.min.x + 8.0, first_button - 6.0);
-    let tw = g.size().x.min(room.span());
+    let bold = if ja.is_some() { 1.0 } else { 0.0 };
+    let tw = (g.size().x + bold).max(sub.as_ref().map_or(0.0, |s| s.size().x)).min(room.span());
     let tx = (cap.center().x - tw * 0.5).clamp(room.min, (room.max - tw).max(room.min)).round();
     let cy = cap.center().y.round();
     let ridge = |x0: f32, x1: f32| {
@@ -364,13 +391,19 @@ pub fn classic_caption(ui: &mut Ui, win: Rect, title: &str, id: &str, help: bool
     };
     ridge(room.min, tx - 8.0);
     ridge(tx + tw + 8.0, room.max);
-    p.with_clip_rect(Rect::from_x_y_ranges(room, cap.y_range()).intersect(p.clip_rect())).galley(
-        pos2(tx, (cy - g.size().y * 0.5).round()),
-        g,
-        d.caption_text,
-    );
+    let pt = p.with_clip_rect(Rect::from_x_y_ranges(room, cap.y_range()).intersect(p.clip_rect()));
+    match sub {
+        Some(sub) => {
+            let top = (cy - (g.size().y + sub.size().y - 2.0) * 0.5).round();
+            let gx = (tx + (tw - g.size().x - bold) * 0.5).round();
+            pt.galley(pos2(gx + 1.0, top), g.clone(), d.caption_text);
+            pt.galley(pos2(gx, top), g.clone(), d.caption_text);
+            pt.galley(pos2((tx + (tw - sub.size().x) * 0.5).round(), top + g.size().y - 2.0), sub, d.caption_text);
+        }
+        None => pt.galley(pos2(tx, (cy - g.size().y * 0.5).round()), g, d.caption_text),
+    }
     for (k, (glyph, is_close)) in buttons.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(first_button + 18.0 * k as f32, cap.min.y + 3.0), vec2(16.0, 14.0));
+        let r = Rect::from_min_size(pos2(first_button + 18.0 * k as f32, (cy - 7.0).round()), vec2(16.0, 14.0));
         let hit = ui.interact(r, Id::new(id).with(("cap", k)), Sense::click());
         let pressed = hit.is_pointer_button_down_on();
         let state = if pressed {
@@ -419,7 +452,8 @@ pub fn tabs(ui: &mut Ui, rows: &[&[&str]], sel: &mut usize) {
     let t = theme::get();
     let d = t.dialog();
     let w = ui.available_width();
-    let row_h = 18.0;
+    // Japanese tab names (`ja`) carry their English under them on taller tabs.
+    let row_h = 18.0 + super::ja::tab_extra_h();
     let (rect, _) = ui.allocate_exact_size(vec2(w, row_h * rows.len() as f32 + 2.0), Sense::hover());
     let mut firsts = Vec::new();
     let mut acc = 0;
@@ -440,7 +474,13 @@ pub fn tabs(ui: &mut Ui, rows: &[&[&str]], sel: &mut usize) {
         let widths: Vec<f32> = row
             .iter()
             .enumerate()
-            .map(|(k, l)| p.layout_no_wrap(l.to_string(), if firsts[ri] + k == *sel { t.bold(11.0) } else { font.clone() }, d.text).size().x + 12.0)
+            .map(|(k, l)| {
+                let bold = firsts[ri] + k == *sel;
+                match widgets::Subtitled::new(&p, l, 12.0, bold) {
+                    Some(s) => s.width() + 14.0,
+                    None => p.layout_no_wrap(l.to_string(), if bold { t.bold(11.0) } else { font.clone() }, d.text).size().x + 12.0,
+                }
+            })
             .collect();
         // Rows stretch to the full width like Win32 multi-row tabs.
         let extra = ((w - widths.iter().sum::<f32>()) / row.len() as f32).max(0.0);
@@ -457,6 +497,10 @@ pub fn tabs(ui: &mut Ui, rows: &[&[&str]], sel: &mut usize) {
             widgets::tab_face(&p, rp, selected, resp.hovered(), true, false);
             if selected {
                 ui.data_mut(|dd| dd.insert_temp(Id::new("milan_dialog_tab_sel"), rp));
+            }
+            if let Some(s) = widgets::Subtitled::new(&p, label, 12.0, selected) {
+                s.paint(&p, r.center(), if selected { d.text } else { t.ink.label });
+            } else if selected {
                 p.text(r.center(), Align2::CENTER_CENTER, *label, t.bold(11.0), d.text);
             } else {
                 p.text(r.center(), Align2::CENTER_CENTER, *label, font.clone(), t.ink.label);
@@ -474,18 +518,30 @@ pub fn page<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let t = theme::get();
     let d = t.dialog();
     let frame = Frame::NONE.fill(d.page);
-    // R48: what is left for the page above the dialog's button row; a dialog squeezed by a small window scrolls its
-    // page (at 100 % on a 1080-line display nothing changes).
-    let room = (ui.ctx().screen_rect().max.y - ui.cursor().min.y - 16.0 - 56.0).floor().max(120.0);
+    // R48: what is left for the page above the dialog's button row, within the dialog and within the app's window; a
+    // dialog squeezed by a small window scrolls its page (at 100 % on a 1080-line display nothing changes).
+    let bottom = ui.ctx().data(|d| d.get_temp::<f32>(bottom_id())).unwrap_or(f32::INFINITY).min(ui.ctx().screen_rect().max.y - 16.0);
+    let room = (bottom - ui.cursor().min.y - 56.0).floor().max(120.0);
     // A dialog made taller (its size box) gives its page the extra height.
     let height = height + ui.ctx().data(|d| d.get_temp::<Vec2>(grow_id())).unwrap_or_default().y;
+    // A page whose controls came out taller than its box (larger text, a long row) scrolls from the next frame on,
+    // rather than pushing the button row out of the window.
+    let over_id = ui.id().with("dialog_page_overflow");
+    let overflowed = ui.ctx().data(|d| d.get_temp::<bool>(over_id)).unwrap_or(false);
     let out = frame.inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        if room >= height {
+        if room >= height && !overflowed {
             ui.set_min_height(height);
             ui.set_max_height(height);
-            return add(ui);
+            let top = ui.cursor().min.y;
+            let r = add(ui);
+            if ui.min_rect().max.y - top > height + 1.0 {
+                ui.ctx().data_mut(|d| d.insert_temp(over_id, true));
+                ui.ctx().request_repaint();
+            }
+            return r;
         }
+        let room = room.min(height);
         ui.set_min_height(room);
         ui.set_max_height(room);
         ScrollArea::vertical()
@@ -550,10 +606,14 @@ pub fn sized_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Resp
     classic_button(ui, label, size, enabled, false)
 }
 
-/// Right-aligned button row (OK, Cancel, Apply…) with 6 px gaps; the index of the clicked one.
+/// Right-aligned button row (OK, Cancel, Apply…) with 6 px gaps; the index of the clicked one. Aligned to the
+/// window's inner edge even when a wide row above has stretched the layout, so no button is cut off.
 pub fn button_row(ui: &mut Ui, buttons: &[(&str, bool)]) -> Option<usize> {
     let mut hit = None;
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    let top = ui.cursor().min;
+    let right = ui.max_rect().right().min(ui.clip_rect().right() - 9.0).max(top.x + 40.0);
+    let r = Rect::from_min_max(top, pos2(right, top.y + BUTTON.y));
+    ui.allocate_new_ui(UiBuilder::new().max_rect(r).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         for (k, (label, enabled)) in buttons.iter().enumerate().rev() {
             if button(ui, label, *enabled, k == 0).clicked() {

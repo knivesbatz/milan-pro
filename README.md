@@ -4,14 +4,14 @@
 
 An open-source nonlinear video editor written in Rust, with a workflow modeled on Sony VEGAS Pro.
 
-> Early development (v0.19). Editing, preview, effects, transitions, titles, audio FX, OFX video plug-ins, VST3 and CLAP audio plug-ins, recording, rendering and interchange with other editors work. What is still being built is listed under [Roadmap](#roadmap).
+> Early development (v0.20). Editing, preview, effects, transitions, titles, audio FX, OFX video plug-ins, VST3 and CLAP audio plug-ins, recording, rendering and interchange with other editors work. What is still being built is listed under [Roadmap](#roadmap).
 
-<p align="center"><img src="docs/images/screenshot.png" width="860" alt="Milan Pro: Project Media, Video Preview, Master Bus and a five-track timeline"></p>
+<p align="center"><img src="docs/images/screenshot.png" width="860" alt="Milan Pro: Project Properties with its Japanese title over the Project Media, Video Preview, Master Bus and a five-track timeline"></p>
 <p align="center"><sub>Taken by the screenshot harness on its demo project.</sub></p>
 
 ## Features
 
-| Area | Status in 0.19 |
+| Area | Status in 0.20 |
 |---|---|
 | Interface | One look, a 1993 video editor on a Macintosh (grey square-bevelled chrome, white fields and bins, black inverse selection, slate timeline), on VEGAS Pro's window layout, with VEGAS menus, shortcuts, toolbars, docking and saved window layouts; floating windows; customizable keyboard and toolbars; a command palette; sharp at 100-200 % display scaling (View > Interface Scale); preferences export and import |
 | Editing | Multitrack video and audio; move, trim, split, snapping and grid; ripple; slip, slide, roll and stretch; takes; groups; subclips; nested timelines; multicamera editing; Expanded Edit and edge trimming; markers, regions and command markers; adjustment tracks and events; undo/redo |
@@ -35,7 +35,7 @@ An open-source nonlinear video editor written in Rust, with a workflow modeled o
 
 ## Interface
 
-Milan Pro's interface has one design language, shared with its 2002-2006 brand: brushed silver chrome with rounded corners and one top-left light for everything you press, drag or frame; deep navy LCD wells with light-blue text and segmented digits for every live read-out, list and tree; paper wells for typing; black wells for pictures; one selection blue and a single amber accent. Dialogs have slate captions, chrome tabs and section title tabs; every text meets WCAG AA contrast. Two themes share it: **Silver** (the default) and **Dark** (gunmetal chrome, near-black LCD wells with azure read-outs, a steel-grey selection), switched in Options › Preferences › Display › Theme without a restart. It sits on VEGAS Pro's window layout, with VEGAS's menus, shortcuts and docking areas (Tahoma 8 pt keeps the layout as dense). Window layouts can be saved and recalled as in VEGAS. The design system is [docs/UI_SPEC.md](docs/UI_SPEC.md).
+Milan Pro has one look, a 1993 video editor on a Macintosh: Avid-grey chrome with hard square bevels and black outlines, white value fields and bins with black type, the inverted black selection, slate-blue timeline lanes, flat pinstriped captions and square corners. The menu bar, window titles, tabs, group headings and property categories are in Japanese with the English name in small type under or beside them, as on Japanese editions of 1990s editing software (drawn with MS Gothic, Yu Gothic or Meiryo from Windows; English only when none is installed). Its brand is 1993 Windows retail software: a pixel-art reel icon in the 16 VGA colours, raised silver panels and a ray-traced still life in 256 colours. It sits on VEGAS Pro's window layout, with VEGAS's menus, shortcuts and docking areas (Tahoma 8 pt keeps the layout as dense). Window layouts can be saved and recalled as in VEGAS. The design system is [docs/UI_SPEC.md](docs/UI_SPEC.md) and the brand is [assets/brand/BRAND.md](assets/brand/BRAND.md).
 
 ## Music-video FX (2001-2009)
 
@@ -148,7 +148,7 @@ Requires Rust 1.85+ (edition 2024) on Windows. The repository is a Cargo workspa
 
 ## Roadmap
 
-Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.19.0:
+Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.20.0:
 
 - **Maintainer actions:** confirm the open VEGAS behaviours in VEGAS and export real example projects from it ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)); the minisign key pair and a code-signing certificate for signed updates ([SECURITY.md](SECURITY.md)).
 - **Plug-ins:** OFX overlays, temporal access (frames at other times) and GPU render suites; the rest of AE-format effect hosting beyond today's experimental 8-bit filters: float, transitions and SmartFX ([docs/AE_PREMIERE_PLUGINS.md](docs/AE_PREMIERE_PLUGINS.md)).

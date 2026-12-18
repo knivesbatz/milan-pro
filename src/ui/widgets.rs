@@ -562,8 +562,57 @@ pub fn frame_edge(p: &Painter, r: Rect, rad: f32, outer: Color32) {
 /// A grooved title band with a pill title tab (UI_SPEC.md §5 Panel frame), as the period skins frame a panel: twin
 /// grooves along `band` from its left end to a 16 px chrome pill holding `title` at its right end. Nothing when the
 /// band is too short for the pill and 24 px of groove.
+/// A Japanese label with its English under it in small type (`ja`), for tabs and title pills.
+pub struct Subtitled {
+    ja: std::sync::Arc<Galley>,
+    en: std::sync::Arc<Galley>,
+    bold: bool,
+}
+
+impl Subtitled {
+    /// `en`'s Japanese at `size` (emboldened if `bold`) over `en` in 9 px; None when it has no Japanese.
+    pub fn new(p: &Painter, en: &str, size: f32, bold: bool) -> Option<Self> {
+        let ja = super::ja::heading(en)?;
+        let t = theme::get();
+        let ink = t.ink.text;
+        Some(Self { ja: p.layout_no_wrap(ja, t.font(size), ink), en: p.layout_no_wrap(en.to_owned(), t.font(9.0), ink), bold })
+    }
+
+    pub fn width(&self) -> f32 {
+        (self.ja.size().x + if self.bold { 1.0 } else { 0.0 }).max(self.en.size().x)
+    }
+
+    /// Both lines centred on `c`.
+    pub fn paint(&self, p: &Painter, c: Pos2, ink: Color32) {
+        let gap = 3.0;
+        let top = (c.y - (self.ja.size().y + self.en.size().y - gap) * 0.5).round();
+        let jx = (c.x - self.width() * 0.5 + (self.width() - self.ja.size().x - if self.bold { 1.0 } else { 0.0 }) * 0.5).round();
+        if self.bold {
+            p.galley_with_override_text_color(pos2(jx + 1.0, top), self.ja.clone(), ink);
+        }
+        p.galley_with_override_text_color(pos2(jx, top), self.ja.clone(), ink);
+        let ex = (c.x - self.en.size().x * 0.5).round();
+        p.galley_with_override_text_color(pos2(ex, top + self.ja.size().y - gap), self.en.clone(), ink);
+    }
+}
+
 pub fn title_band(p: &Painter, band: Rect, title: &str) {
     let t = theme::get();
+    // Japanese (`ja`): the pill grows to hold the English under the Japanese.
+    if let Some(sub) = Subtitled::new(p, title, 12.0, true) {
+        let tw = sub.width() + 18.0;
+        if band.width() < tw + 24.0 {
+            return;
+        }
+        let cy = theme::snap(band.center().y.round());
+        let pill = px(Rect::from_min_size(pos2(band.max.x - tw, cy - 12.0), vec2(tw, 24.0)));
+        let x = Rangef::new(band.min.x, pill.min.x - 6.0);
+        etched_h(p, x, cy - 3.0, &t.metal);
+        etched_h(p, x, cy + 1.0, &t.metal);
+        chrome(p, pill, 10.0, Chrome::Raised);
+        sub.paint(p, pill.center(), t.ink.text);
+        return;
+    }
     let font = t.bold(t.font.ui);
     let tw = p.layout_no_wrap(title.to_owned(), font.clone(), t.ink.text).size().x + 18.0;
     if band.width() < tw + 24.0 {
@@ -637,9 +686,23 @@ pub fn pill_paint(p: &Painter, r: Rect, label: &str, on: bool, hovered: bool, en
 /// of `row`, with a groove running from it to the row's right end. Returns the pill's rect.
 pub fn section_tab(p: &Painter, row: Rect, text: &str) -> Rect {
     let t = theme::get();
+    let cy = row.center().y.round();
+    // A Japanese heading (`ja`): the Japanese in the tab, emboldened, and the English beside it in small type.
+    if let Some(ja) = super::ja::heading(text) {
+        let g = p.layout_no_wrap(ja, t.font(t.font.ui + 1.0), t.ink.text);
+        let r = px(Rect::from_min_size(pos2(row.min.x, cy - 8.0), vec2(g.size().x + 17.0, 16.0)));
+        chrome(p, r, 8.0, Chrome::Raised);
+        let at = pos2((r.min.x + 8.0).round(), (r.center().y - g.size().y * 0.5).round());
+        p.galley(at + vec2(1.0, 0.0), g.clone(), t.ink.text);
+        p.galley(at, g, t.ink.text);
+        let sub = p.layout_no_wrap(text.to_owned(), t.font(9.0), t.ink.text);
+        let sx = r.max.x + 5.0;
+        p.galley(pos2(sx, (cy - sub.size().y * 0.5).round()), sub.clone(), t.ink.text);
+        etched_h(p, Rangef::new(sx + sub.size().x + 5.0, row.max.x), cy, &t.metal);
+        return r;
+    }
     let font = t.bold(t.font.ui);
     let w = p.layout_no_wrap(text.to_owned(), font.clone(), t.ink.text).size().x + 16.0;
-    let cy = row.center().y.round();
     let r = px(Rect::from_min_size(pos2(row.min.x, cy - 8.0), vec2(w, 16.0)));
     etched_h(p, Rangef::new(r.max.x + 2.0, row.max.x), cy, &t.metal);
     chrome(p, r, 8.0, Chrome::Raised);
@@ -793,8 +856,10 @@ pub fn lcd_paintable(text: &str) -> bool {
 /// The brand bitmaps (assets/brand), decoded once per context.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Brand {
-    /// milan-pro-256.png: the metallic chrome M.
-    Mark,
+    /// milan-pro-16.png: the 16 px pixel icon (the reel), for 16-point marks below 150 % scale.
+    Mark16,
+    /// milan-pro-32.png: the 32 px pixel icon, for 16-point marks at 150 % and up.
+    Mark32,
     /// splash-520x320.png.
     Splash,
     /// about-banner-480x120.png.
@@ -807,7 +872,8 @@ pub fn brand_tex(ctx: &Context, which: Brand) -> TextureHandle {
         return h;
     }
     let png: &[u8] = match which {
-        Brand::Mark => include_bytes!("../../assets/brand/milan-pro-256.png"),
+        Brand::Mark16 => include_bytes!("../../assets/brand/milan-pro-16.png"),
+        Brand::Mark32 => include_bytes!("../../assets/brand/milan-pro-32.png"),
         Brand::Splash => include_bytes!("../../assets/brand/splash-520x320.png"),
         Brand::AboutBanner => include_bytes!("../../assets/brand/about-banner-480x120.png"),
     };
@@ -1083,7 +1149,9 @@ pub fn combo<R>(
     let out = ui
         .scope(|ui| {
             flat_field_visuals(ui, fill);
-            ComboBox::from_id_salt(id).width(width).selected_text(text).show_ui(ui, add)
+            // Never wider than the room it has; a long choice ends in "…" instead of widening the row.
+            let width = width.min(ui.available_width() - 4.0).max(48.0);
+            ComboBox::from_id_salt(id).width(width).truncate().selected_text(text).show_ui(ui, add)
         })
         .inner;
     combo_frame(ui.painter(), out.response.rect, out.inner.is_some(), t.text, &m);

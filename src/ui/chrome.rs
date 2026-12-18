@@ -35,7 +35,8 @@ pub fn areas(t: &Theme, full: Rect, docks: [f32; 4], track_w: f32) -> Areas {
     let g = m.outer_margin;
     // Menu row 20 · 1 px shadow · 2 px raised bevel · toolbar 26 · 1 px shadow · 2 px gap; the status bar stands on a
     // 1 px edge with a 2 px gap above it (UI_SPEC.md §4).
-    let menu = row(full.min.y, m.menu_bar_h, 0.0, 0.0);
+    // Japanese menu names carry their English under them on a row 10 px taller (`ja`).
+    let menu = row(full.min.y, m.menu_bar_h + super::ja::menu_extra_h(), 0.0, 0.0);
     let toolbar = row(menu.max.y + 3.0, m.main_toolbar_h, 0.0, 0.0);
     let dock_top = toolbar.max.y + 3.0;
     let status = row(full.max.y - 1.0 - m.status_h, m.status_h, 0.0, 0.0);

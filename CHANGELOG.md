@@ -7,6 +7,36 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.20.0
+
+### Changed
+- **1993 branding:** Milan Pro's icon, startup splash, Help › About banner, installer pictures and README header
+  are redone as 1993 Windows retail software, to match the 1993 look of the app.
+  - **Icon:** the Milan reel and play button redrawn as pixel art in the 16 Windows 3.1 colours (blue reel, yellow
+    play button, black outline), drawn separately at 16 and 32 pixels. The large sizes are the 32-pixel icon
+    enlarged by whole pixels, so they stay blocky like a real 1993 icon.
+  - **Splash and panels:** a raised silver panel with a ray-traced still life in a sunken frame, "Milan Pro" in navy
+    bold italic with a hard shadow, and "This copy is licensed to: Open-source edition".
+  - **The still life:** a blue reel, a chrome ball and a strip of film on a checkerboard, rendered the way 1993 desktop
+    ray tracers did it (jagged edges, hard shadows, plastic highlights) and reduced to 256 colours.
+  - **Startup progress:** the splash shows the version, a status line and the navy Windows 3.1 Setup gauge with its
+    percentage.
+- **About box credits** describe the 1993 interface instead of the 2005-2007 one.
+- **Japanese headings with English subtitles:** the menu bar (ファイル(F) / File, 編集(E) / Edit…), window and
+  dialog titles, dialog page tabs, docked-window tabs and title pills, dialog group headings (Start, Recent
+  projects…) and the Pan/Crop and Track Motion categories show their Japanese name with the English name in small
+  type under or beside it. Japanese titles and active tabs are emboldened the way Japanese Windows did. The
+  Japanese face is MS Gothic, else Yu Gothic or Meiryo, loaded from Windows; without one everything stays English.
+  The menu bar, title bars and tab rows are 10 px taller, and every window grows by the same amount, so no dialog
+  loses room.
+
+### Fixed
+- **Project Properties scaling:** at 125-200 % on a 768-line or 4:3 display the dialog's page ran under its OK /
+  Cancel / Apply row and the Apply button was cut off. The page now fits above the buttons and scrolls when the
+  window is too short, the buttons always line up with the window's right edge, and combo boxes never get wider
+  than their row (a long choice ends in "…"). Every tabbed dialog gets the same fix.
+- **Welcome dialog:** its "Show this dialog at startup" box and Close button were cut off under the new splash.
+
 ## 0.19.1
 
 ### Fixed

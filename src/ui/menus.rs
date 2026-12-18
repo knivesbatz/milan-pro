@@ -608,6 +608,11 @@ fn label_job(ui: &Ui, label: &str, color: Color32, gutter: f32) -> LayoutJob {
     job
 }
 
+/// "ファイル(F)": a Japanese menu name with its access key in brackets.
+fn ja_label(ja: &str, key: Option<char>) -> String {
+    key.map_or_else(|| ja.to_owned(), |k| format!("{ja}({k})"))
+}
+
 fn row_colors(enabled: bool) -> (Color32, Color32) {
     let t = theme::get();
     let text = if enabled { t.menu_popup_text } else { t.menu_popup_text_disabled };
@@ -1561,8 +1566,21 @@ pub fn draw_menu_bar(ui: &mut Ui) {
         for (k, (label, items)) in MENUS.iter().enumerate() {
             let id = bar_id().with(*label);
             let open = bar.as_ref().is_some_and(|r| r.id == id);
-            let b = Button::new(label_job(ui, label, t.menu_text, 0.0)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE);
-            let mut resp = ui.add(b);
+            // Japanese: "ファイル(F)" with its access key underlined, "File" in small type under it (`ja`).
+            let (text, at) = keymap::mnemonic(label);
+            let ja = super::ja::menu(&text).map(|ja| {
+                let key = at.and_then(|i| text[i..].chars().next()).map(|c| c.to_ascii_uppercase());
+                (ja, key, text.clone())
+            });
+            let mut resp = match &ja {
+                Some((ja, key, en)) => {
+                    let p = ui.painter();
+                    let w = p.layout_no_wrap(ja_label(ja, *key), t.font(12.0), t.menu_text).size().x;
+                    let w = w.max(p.layout_no_wrap(en.clone(), t.font(9.0), t.menu_text).size().x) + 14.0;
+                    ui.allocate_response(vec2(w.ceil(), ui.available_height()), Sense::click())
+                }
+                None => ui.add(Button::new(label_job(ui, label, t.menu_text, 0.0)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)),
+            };
             resp.id = id; // a fixed id, so Alt+letter can open the menu and `draw_menu_bar` can tell which is open
             if open || resp.hovered() {
                 // Over the label (opaque), then the label again on top.
@@ -1576,8 +1594,28 @@ pub fn draw_menu_bar(ui: &mut Ui) {
                     super::widgets::chrome(p, r, t.m.r_ctl as f32, super::widgets::Chrome::Active);
                     t.menu_text
                 };
-                let g = p.layout_job(label_job(ui, label, ink, 0.0));
-                p.galley((r.center() - g.size() * 0.5).round(), g, ink);
+                if ja.is_none() {
+                    let g = p.layout_job(label_job(ui, label, ink, 0.0));
+                    p.galley((r.center() - g.size() * 0.5).round(), g, ink);
+                }
+            }
+            if let Some((ja, key, en)) = &ja {
+                let ink = if open { t.sel.text } else { t.menu_text };
+                let p = ui.painter();
+                let g = p.layout_no_wrap(ja_label(ja, *key), t.font(12.0), ink);
+                let s = p.layout_no_wrap(en.clone(), t.font(9.0), ink);
+                let r = resp.rect;
+                let top = (r.center().y - (g.size().y + s.size().y - 3.0) * 0.5).round();
+                let gx = (r.center().x - g.size().x * 0.5).round();
+                // The access key's underline, under the letter in brackets (always shown, as Japanese Windows does).
+                if let Some(k) = key {
+                    let before = p.layout_no_wrap(format!("{ja}("), t.font(12.0), ink).size().x;
+                    let kw = p.layout_no_wrap(k.to_string(), t.font(12.0), ink).size().x;
+                    let y = top + g.size().y - 2.0;
+                    p.rect_filled(Rect::from_min_size(pos2(gx + before, y), vec2(kw, 1.0)), 0.0, ink);
+                }
+                p.galley(pos2(gx, top), g, ink);
+                p.galley(pos2((r.center().x - s.size().x * 0.5).round(), top + 13.0), s, ink);
             }
             if want == Some(k) {
                 **bar = Some(MenuRoot::new(resp.rect.left_bottom(), id));

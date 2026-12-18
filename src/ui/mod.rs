@@ -14,6 +14,7 @@ pub mod fonts;
 mod fx_window;
 #[allow(dead_code)] // the icon toolkit; not every icon is placed yet
 pub mod icons;
+pub mod ja;
 mod keyframes;
 pub mod keymap;
 pub mod loudness;

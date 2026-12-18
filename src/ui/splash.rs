@@ -1,5 +1,6 @@
 //! Startup splash: a borderless, centred, never-active window showing the brand splash
-//! (assets/brand/splash-520x320.png) with a thin progress bar for `SECS`, then gone. Preferences › General
+//! (assets/brand/splash-520x320.png) with the version, a status line and the Windows 3.1 Setup gauge filling for
+//! `SECS`, then gone. Preferences › General
 //! "Show splash screen at startup" (on by default); never in an off-screen run (the screenshot harness,
 //! `MILAN_UPDATE_AUTO`), which must open no window the user can see.
 use eframe::egui::*;
@@ -58,17 +59,35 @@ impl Splash {
                 widgets::brand_image(p, r, Brand::Splash, SIZE);
                 // Bitmap pixels to points.
                 let u = size.x / SIZE.x;
-                // The version at the right of the art's legal line, and the design system's progress bar (a navy
-                // groove, the selection-blue fill) along the bottom of the brushed-aluminium footer.
-                let ink = theme::get().ink.text;
-                let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
-                p.text(pos2(r.max.x - 24.0 * u, r.min.y + 276.0 * u), Align2::RIGHT_TOP, version, FontId::proportional(11.0 * u), ink);
-                let bar = widgets::px(Rect::from_min_max(pos2(r.min.x + 24.0 * u, r.max.y - 20.0 * u), pos2(r.max.x - 24.0 * u, r.max.y - 14.0 * u)));
-                widgets::progress_blocks(p, bar.expand2(vec2(0.0, u)), f, Color32::TRANSPARENT, &theme::get().metal);
+                let at = |x: f32, y: f32| r.min + vec2(x, y) * u;
+                // Under the licence block of the art (tools/brand/compose.py `win_splash`): the version, a status
+                // line and the Windows 3.1 Setup gauge.
+                let font = theme::get().font(11.0 * u);
+                let black = Color32::BLACK;
+                p.text(at(224.0, 172.0), Align2::LEFT_TOP, format!("Version {}", env!("CARGO_PKG_VERSION")), font.clone(), black);
+                p.text(at(224.0, 190.0), Align2::LEFT_TOP, "Starting Milan Pro\u{2026}", font.clone(), black);
+                setup_gauge(p, widgets::px(Rect::from_min_max(at(224.0, 206.0), at(502.0, 225.0))), f, font);
             });
         });
         true
     }
+}
+
+/// The Windows 3.1 Setup gauge: a sunken box (grey top-left, white bottom-right), white inside, filled navy from
+/// the left, the percentage centred in navy on the white part and white on the navy part.
+fn setup_gauge(p: &Painter, r: Rect, frac: f32, font: FontId) {
+    let navy = Color32::from_rgb(0, 0, 128);
+    let grey = Color32::from_rgb(128, 128, 128);
+    let one = 1.0 / theme::ppp();
+    p.rect_filled(r, 0.0, Color32::WHITE);
+    p.rect_filled(Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + one)), 0.0, grey);
+    p.rect_filled(Rect::from_min_max(r.min, pos2(r.min.x + one, r.max.y)), 0.0, grey);
+    let inner = r.shrink(one);
+    let fill = widgets::px(Rect::from_min_max(inner.min, pos2(inner.min.x + inner.width() * frac.clamp(0.0, 1.0), inner.max.y)));
+    p.rect_filled(fill, 0.0, navy);
+    let label = format!("{}%", (frac.clamp(0.0, 1.0) * 100.0).round() as i32);
+    p.with_clip_rect(inner).text(inner.center(), Align2::CENTER_CENTER, &label, font.clone(), navy);
+    p.with_clip_rect(fill).text(inner.center(), Align2::CENTER_CENTER, &label, font, Color32::WHITE);
 }
 
 #[cfg(test)]

@@ -856,9 +856,11 @@ fn draw(p: &Pen, icon: Icon) {
             p.line(&[(12.0, 4.0), (4.0, 12.0)], ink);
         }
         Logo => {
-            // The brand's metallic chrome M (assets/brand/milan-pro-256.png), tinted when the icon is.
+            // The brand's pixel reel (assets/brand/milan-pro-16.png, or the 32 px one from 150 % scale up), tinted when
+            // the icon is.
             let r = p.r(0.0, 0.0, 16.0, 16.0);
-            let tex = super::widgets::brand_tex(p.p.ctx(), super::widgets::Brand::Mark);
+            let mark = if super::theme::ppp() >= 1.5 { super::widgets::Brand::Mark32 } else { super::widgets::Brand::Mark16 };
+            let tex = super::widgets::brand_tex(p.p.ctx(), mark);
             p.p.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.force.unwrap_or(Color32::WHITE));
         }
         DropDown => p.poly(&[(5.5, 6.5), (10.5, 6.5), (8.0, 9.5)], ink),

@@ -17,8 +17,16 @@ measurement). Nothing here copies a bitmap, a skin or a logo; every surface and 
 
 **Since 0.16 the look is a 1993 video editor on a Macintosh (Avid Media Composer's era), and there is one look: no
 theme choice, no dark mode.** The token *roles* below are unchanged; their current values are in §2.9 (`theme.rs`
-is the source). Window layouts, metrics and fonts are as they were. What follows in §1-§2.8 describes the earlier
-chrome-and-navy values for reference.
+is the source). Window layouts, metrics and fonts are as they were. **Since 0.20 the brand is 1993 too** (Windows
+3.1 retail software: a pixel-art reel icon in the 16 VGA colours, raised silver panels, a ray-traced still life in
+256 colours; `assets/brand/BRAND.md`). **Since 0.20 headings are Japanese with English subtitles** (`ui/ja.rs`):
+a window title with a Japanese name shows it in 12 px, struck twice a pixel apart for bold, with the English in 9 px
+under it, on a caption 10 px taller (windows grow by it, bodies keep their size); dialog group tabs and property
+categories put the Japanese in the tab and the English beside it in 9 px. The menu bar (ファイル(F) over "File"),
+dialog page tabs, docked-window tabs and title pills stack the Japanese over the English; the menu row and tab
+strips are 10 px taller for it. The face is MS Gothic, else Yu Gothic or
+Meiryo, last in every font family; with none installed, headings stay English. What follows in §1-§2.8 describes the earlier chrome-and-navy values and
+the earlier brand for reference.
 
 One design language, shared with the brand (Luna-blue film reel, orange play wedge, chrome-and-amber wordmark):
 **brushed silver chrome + deep navy LCD + one amber accent**, the idiom of the 2002-2006 media software skins
@@ -377,9 +385,12 @@ chrome and on paper, all light, so their dark outline reads everywhere):
 
 ### 8.4 Brand and splash
 
-* `Icon::Logo` paints `milan-pro-256.png` (`widgets::brand_tex`).
-* **Splash** (`ui/splash.rs`): `splash-520x320.png` with the progress recipe of §5 in its groove (x 24-496,
-  y 300-306) for 1.2 s; never in an off-screen run (`Splash::wanted`), and off with the preference.
+* `Icon::Logo` paints the pixel reel, `milan-pro-16.png` below 150 % scale and `milan-pro-32.png` from 150 % up
+  (`widgets::brand_tex`, nearest when enlarged).
+* **Splash** (`ui/splash.rs`): `splash-520x320.png` with, under its licence block, the version (x 224, y 172), the
+  status line (y 190) and the Windows 3.1 Setup gauge (x 224-502, y 206-225: sunken, white, filled navy, the
+  percentage navy on white and white on navy) for 1.2 s; never in an off-screen run (`Splash::wanted`), and off
+  with the preference.
 
 ### 8.5 Harness
 

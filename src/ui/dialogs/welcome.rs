@@ -23,7 +23,7 @@ impl Welcome {
         let t = theme::get();
         let d = t.dialog();
         let mut out = None;
-        let (_, close) = super::modal(ctx, "welcome", "Milan Pro", vec2(540.0, 522.0), |ui| {
+        let (_, close) = super::modal(ctx, "welcome", "Milan Pro", vec2(540.0, 562.0), |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             let size = widgets::brand_size(vec2(520.0, 320.0));
             let (r, _) = ui.allocate_exact_size(vec2(520.0, size.y), Sense::hover());

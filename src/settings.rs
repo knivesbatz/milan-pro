@@ -1040,7 +1040,8 @@ fn video_tab(ui: &mut Ui, d: &mut ProjectSettings, project: &Project, start_new:
         ui.label("Prerendered files folder:").on_disabled_hover_text(why.text());
         ui.horizontal(|ui| {
             let mut folder = crate::engine::prerender::folder().map(|f| f.display().to_string()).unwrap_or_default();
-            widgets::edit(ui, egui::TextEdit::singleline(&mut folder).desired_width(310.0)).on_disabled_hover_text(why.text());
+            let w = (ui.available_width() - 90.0).clamp(80.0, 310.0);
+            widgets::edit(ui, egui::TextEdit::singleline(&mut folder).desired_width(w)).on_disabled_hover_text(why.text());
             widgets::push_button(ui, "Browse...").on_disabled_hover_text(why.text());
         });
     });

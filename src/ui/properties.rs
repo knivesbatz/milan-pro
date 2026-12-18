@@ -5,7 +5,15 @@ use super::{ClipRef, theme};
 
 pub fn draw_properties(ui: &mut Ui, project: &Project, selected_clip: &Option<ClipRef>, selected_media: &Option<usize>) {
     let accent = theme::get().accent;
-    ui.heading(RichText::new("Properties").size(13.0));
+    match super::ja::heading("Properties") {
+        Some(ja) => {
+            ui.label(RichText::new(ja).size(14.0).strong());
+            ui.label(RichText::new("Properties").size(9.0));
+        }
+        None => {
+            ui.heading(RichText::new("Properties").size(13.0));
+        }
+    }
     ui.separator();
 
     if let Some(clip_ref) = selected_clip {

@@ -328,8 +328,19 @@ impl Workspace {
 pub fn category(ui: &mut Ui, text: &str) {
     let t = theme::get();
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, t.toolbar_bg);
-    ui.painter().text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, format!("⊟ {text}"), t.bold(12.0), t.text);
+    let p = ui.painter();
+    p.rect_filled(r, 0.0, t.toolbar_bg);
+    // A Japanese heading (`ja`): the Japanese emboldened, the English after it in small type.
+    if let Some(ja) = super::ja::heading(text) {
+        let g = p.layout_no_wrap(format!("⊟ {ja}"), t.font(12.0), t.text);
+        let at = pos2(r.min.x + 6.0, (r.center().y - g.size().y * 0.5).round());
+        let end = at.x + g.size().x + 1.0;
+        p.galley(at + vec2(1.0, 0.0), g.clone(), t.text);
+        p.galley(at, g, t.text);
+        p.text(pos2(end + 6.0, r.center().y), Align2::LEFT_CENTER, text, t.font(9.0), t.text);
+        return;
+    }
+    p.text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, format!("⊟ {text}"), t.bold(12.0), t.text);
 }
 
 /// One property row: the label, then a drag-value editor. True when the value was edited.

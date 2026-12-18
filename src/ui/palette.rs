@@ -308,7 +308,7 @@ impl Palette {
                 self.reveal = true;
             }
             ui.add_space(4.0);
-            let list_h = SIZE.y - dialogs::title_h() - 16.0 - 30.0 - 4.0 - 26.0;
+            let list_h = SIZE.y - dialogs::TITLE_H - 16.0 - 30.0 - 4.0 - 26.0;
             // The results in a navy list well (UI_SPEC.md §8.2), LCD ink, the selection bar.
             let well = Frame::NONE.fill(t.lcd.well).corner_radius(t.m.r_ctl).inner_margin(3).show(ui, |ui| {
                 ui.set_width(ui.available_width());

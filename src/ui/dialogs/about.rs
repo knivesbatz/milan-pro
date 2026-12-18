@@ -21,8 +21,8 @@ pub fn about(ctx: &Context) -> bool {
         super::group(ui, "Credits");
         for line in [
             "Built in Rust on eframe / egui; media through FFmpeg; OpenFX plug-in host.",
-            "Interface after the 2005-2007 Windows video editors, laid out as VEGAS Pro 23.",
-            "Brand art rendered by tools/brand (Blender and Pillow).",
+            "Interface after 1993 Macintosh and Windows 3.1 editing software, laid out as VEGAS Pro 23.",
+            "Brand art made by tools/brand (a Blender still life ray traced the 1993 way, and Pillow).",
             "Film Emulation ported from the Fotufilm engine (fotufilm.com, Apache-2.0); its film profiles CC BY-SA 4.0.",
         ] {
             ui.label(RichText::new(line).color(d.text));
