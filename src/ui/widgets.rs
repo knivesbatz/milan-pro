@@ -1025,6 +1025,13 @@ pub fn classic_push(ui: &mut Ui, label: &str, size: Vec2, enabled: bool, default
     resp
 }
 
+/// `check_box` painted over the box of an egui check box already added (`resp`), for one placed with `Ui::put`.
+pub fn paint_check_over(ui: &Ui, resp: &Response, checked: bool, enabled: bool) {
+    let t = theme::get();
+    let (_, big) = ui.spacing().icon_rectangles(resp.rect);
+    check_box(ui.painter(), big, checked, enabled && ui.is_enabled(), t.text, &skin(ui, &t));
+}
+
 /// egui's check box with `check_box` painted over its box.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: impl Into<WidgetText>) -> Response {
     checkbox_enabled(ui, true, checked, text)
@@ -1107,7 +1114,8 @@ pub fn spin<N: emath::Numeric>(ui: &mut Ui, v: &mut N, step: f64, build: impl fo
         .scope(|ui| {
             flat_field_visuals(ui, fill);
             // Room for the buttons at the right: the text is centred, so it needs the same on the left.
-            ui.spacing_mut().button_padding.x = SPIN_W + 2.0;
+            // Room for the buttons at the right (and a gap before them): the text is centred, so the same on the left.
+            ui.spacing_mut().button_padding.x = SPIN_W + 6.0;
             ui.add(build(DragValue::new(v)))
         })
         .inner;

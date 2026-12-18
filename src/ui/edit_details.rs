@@ -469,7 +469,9 @@ pub fn edit_details(
                     Edit::Check(on) => {
                         let mut b = on;
                         let at = Rect::from_center_size(cell.center(), vec2(18.0, 18.0));
-                        if ui.put(at, Checkbox::without_text(&mut b)).clicked() {
+                        let r = ui.put(at, Checkbox::without_text(&mut b));
+                        super::widgets::paint_check_over(ui, &r, b, true);
+                        if r.clicked() {
                             pending = Some((row.key.clone(), *col, Input::Toggle));
                         }
                         continue;

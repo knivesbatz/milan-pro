@@ -266,6 +266,8 @@ fn framed<R>(ui: &mut Ui, id: &str, title: &str, Dims { default, min, size }: Di
     ui.allocate_space(vec2(size.x, th));
     ui.ctx().data_mut(|d| d.insert_temp(grow_id(), (size - default).max(Vec2::ZERO)));
     let inner = Frame::NONE.inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 10 }).show(ui, |ui| {
+        // Nothing is drawn past the window's edges, whatever a row asks for.
+        ui.set_clip_rect(win.shrink(1.0).intersect(ui.clip_rect()));
         ui.set_width(size.x - 20.0);
         ui.set_min_height(size.y - th - 16.0);
         body(ui)

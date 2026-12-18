@@ -468,7 +468,7 @@ fn folders_menu(ui: &mut Ui, pm: &mut PluginManager, prefs: &mut OfxPrefs, out: 
     let t = theme::get();
     let mut on = prefs.aex.enabled;
     let hint = "Loads effect plug-ins written for the Adobe After Effects effect API (.aex files) that you have installed and licensed yourself. Each runs in a separate process; Milan Pro bypasses no host or licence check.";
-    if ui.checkbox(&mut on, aex::SWITCH).on_hover_text(hint).changed() {
+    if widgets::checkbox(ui, &mut on, aex::SWITCH).on_hover_text(hint).changed() {
         prefs.aex.enabled = on;
         out.prefs_changed = true;
     }

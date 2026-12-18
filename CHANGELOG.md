@@ -7,6 +7,17 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+## 0.19.1
+
+### Fixed
+- **Text and controls no longer run past a window's edge:** in a narrow FX window the Preset row wraps (Animate and
+  Automation... move to a second line, the preset list gives up width first), the parameter names' column narrows
+  (down to 80 points) so each value and its arrows stay inside, and the plug-in notes wrap at the window's width.
+  No dialog or tool window draws past its own edges any more.
+- **Values clear their spin arrows:** number fields leave a gap between the value and the up/down arrows.
+- **Every checkbox has the 1993 X:** the FX chain's bypass boxes, the Edit Details grid, the AE-format switch in the
+  Plug-In Manager and a greyed preference still drew a tick.
+
 ## 0.19.0
 
 ### Changed

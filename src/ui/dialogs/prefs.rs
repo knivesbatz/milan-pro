@@ -335,7 +335,7 @@ fn general(ui: &mut Ui, d: &mut Prefs) {
         widgets::checkbox(ui, &mut d.open_last, "Automatically open last project on startup");
         widgets::checkbox(ui, &mut d.show_splash, "Show logo splash screen on startup");
         // Space always plays and pauses (the VEGAS 23 keys).
-        ui.add_enabled(false, Checkbox::new(&mut true, "Make spacebar and F12 Play/Pause instead of Play/Stop"))
+        widgets::checkbox_enabled(ui, false, &mut true, "Make spacebar and F12 Play/Pause instead of Play/Stop")
             .on_disabled_hover_text(ALWAYS_ON.text());
         widgets::checkbox(ui, &mut d.show_welcome, "Show Welcome Screen on startup");
         widgets::checkbox(ui, &mut d.auto_update, "Check for updates automatically");

@@ -2146,7 +2146,7 @@ dependencies = [
 
 [[package]]
 name = "milan-core"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "anyhow",
  "log",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "milan-engine"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2182,7 +2182,7 @@ dependencies = [
 
 [[package]]
 name = "milan-interchange"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "anyhow",
  "milan-core",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "milan-plugin-host"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "base64",
  "bytemuck",
@@ -2210,7 +2210,7 @@ dependencies = [
 
 [[package]]
 name = "milan-pro"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "milan-updater"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "log",
  "milan-core",

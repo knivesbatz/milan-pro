@@ -90,10 +90,15 @@ fn node_layout(p: &Project, target: &FxTarget) -> Option<crate::project::AudioLa
     }
 }
 
+/// The name column's width: `LABEL_W`, narrower (down to 80) in a narrow window (set by the parameter list).
+fn label_w(ui: &Ui) -> f32 {
+    ui.ctx().data(|d| d.get_temp::<f32>(Id::new("fx_label_w"))).unwrap_or(LABEL_W)
+}
+
 /// A parameter's name cell: "Name *" when off its default, a hint on hover; true on a double-click (reset).
 fn name_cell(ui: &mut Ui, name: &str, changed: bool, depth: usize, hint: &str) -> bool {
     let text = format!("{}{}", name, if changed { " *" } else { "" });
-    let w = (LABEL_W - depth as f32 * 12.0).max(40.0);
+    let w = (label_w(ui) - depth as f32 * 12.0).max(40.0);
     let lr = ui.add_sized([w, 18.0], Label::new(text).sense(Sense::click()).truncate());
     let lr = if hint.is_empty() { lr.on_hover_text("Double-click to reset") } else { lr.on_hover_text(format!("{hint}\nDouble-click to reset")) };
     lr.double_clicked()
@@ -469,7 +474,7 @@ impl FxWindow {
                     for (i, f) in list.iter().enumerate() {
                         if chain {
                             let mut on = f.enabled;
-                            if ui.add_enabled(editable, Checkbox::without_text(&mut on)).on_hover_text("Bypass").changed() {
+                            if widgets::checkbox_enabled(ui, editable, &mut on, "").on_hover_text("Bypass").changed() {
                                 op = Some(ChainOp::Enable(i, on));
                             }
                         }
@@ -541,12 +546,14 @@ impl FxWindow {
                 ui.add(Label::new(RichText::new(why).color(super::theme::get().warning_text)).wrap());
             }
 
-            // ---- Preset row ----
-            ui.horizontal(|ui| {
+            // ---- Preset row ---- (wraps in a narrow window: Animate and Automation... go to a second line, and the
+            // preset list gives up width first)
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Preset:");
                 let mut pick: Option<Fx> = None;
                 let shown = shown_preset(info, users, fx, self.preset.as_ref());
-                widgets::combo(ui, "fx_preset", 220.0, shown.as_ref().map_or("", |p| p.1.as_str()), |ui| {
+                let combo_w = (ui.available_width() - 70.0).clamp(100.0, 220.0);
+                widgets::combo(ui, "fx_preset", combo_w, shown.as_ref().map_or("", |p| p.1.as_str()), |ui| {
                     for p in info.presets {
                         if ui.selectable_label(shown.as_ref().is_some_and(|s| !s.0 && s.1 == p.name), p.name).clicked() {
                             (pick, self.preset) = (Some(plugins::new_fx(info, Some(p))), Some((false, p.name.to_string())));
@@ -769,8 +776,11 @@ impl FxWindow {
             let ofx_ui = &mut self.ofx_ui;
             let place = OfxPlace { at, size, fps, par };
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                // Sliders take the window's width (the name column and the value box beside them stay put).
-                ui.spacing_mut().slider_width = (ui.available_width() - LABEL_W - 130.0).clamp(100.0, 640.0);
+                // Sliders take the window's width; in a narrow window the name column gives way too (down to 80), so
+                // the value box and its arrows stay inside.
+                let lw = (ui.available_width() * 0.32).clamp(80.0, LABEL_W);
+                ui.ctx().data_mut(|d| d.insert_temp(Id::new("fx_label_w"), lw));
+                ui.spacing_mut().slider_width = (ui.available_width() - lw - 130.0).clamp(60.0, 640.0);
                 if let Some(rows) = &ofx_rows {
                     let busy = ofx::busy(&fx.id).is_some();
                     for row in rows {
@@ -793,7 +803,7 @@ impl FxWindow {
                             }
                             ofx::Row::Button { name, label, depth, enabled, hint } => {
                                 ui.horizontal(|ui| {
-                                    ui.add_space(*depth as f32 * 12.0 + LABEL_W);
+                                    ui.add_space(*depth as f32 * 12.0 + label_w(ui));
                                     let b = widgets::push_button_enabled(ui, *enabled && editable && !busy, label);
                                     if b.on_hover_text(if hint.is_empty() { "Runs in the plug-in" } else { hint.as_str() }).clicked() {
                                         pressed = Some(name.clone());
