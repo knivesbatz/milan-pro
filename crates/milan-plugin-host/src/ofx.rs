@@ -2,7 +2,7 @@
 //! ofxProperty.h, ofxImageEffect.h, ofxParam.h, ofxMemory.h, ofxMultiThread.h, ofxMessage.h, ofxProgress.h,
 //! ofxTimeLine.h, ofxInteract.h, ofxKeySyms.h, ofxParametricParam.h) and OpenFX 1.5's draw suite (ofxDrawSuite.h). The names and string values
 //! come from the OpenFX headers, Copyright (c) 2003-2015 (ofxDrawSuite.h: 2003-2023) The Open Effects
-//! Association Ltd, BSD-3-Clause (see README.md, "OFX plug-ins"). Shared by `milan-plugin-host` and the test plug-in in
+//! Association Ltd, BSD-3-Clause (see README.md, "License"). Shared by `milan-plugin-host` and the test plug-in in
 //! tools/ofx-test-plugin.
 #![allow(dead_code, non_upper_case_globals, non_snake_case, clippy::upper_case_acronyms)]
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
