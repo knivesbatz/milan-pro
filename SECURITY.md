@@ -24,7 +24,7 @@ and `*.githubusercontent.com` are ever contacted, redirects included.
    runs only when the certificate secrets exist (below).
 
 Until the key pair exists, `MINISIGN_PUBLIC_KEY` is empty and updates are checked by SHA-256 alone, which proves the
-download matches the release but not who published it. This is stated in the update dialog and in README.
+download matches the release but not who published it. This is stated in the update dialog and in docs/MANUAL.md.
 
 ## Generating the signing key (maintainer, once)
 
@@ -72,7 +72,7 @@ repository secrets exist:
 - `CODE_SIGN_PASSWORD`: the PFX password.
 
 Obtaining a certificate is a maintainer action: SignPath Foundation (free for open-source projects) or a paid
-service such as Azure Trusted Signing. Until then Windows SmartScreen warns on the installer, and README says
+service such as Azure Trusted Signing. Until then Windows SmartScreen warns on the installer, and docs/MANUAL.md says
 "Code signing: not yet (certificate pending)".
 
 ## Other notes

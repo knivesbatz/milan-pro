@@ -158,7 +158,7 @@ jobs:
           tool: cargo-deny@0.22.2
       - run: cargo deny check licenses advisories bans
 
-  # The oldest Rust Milan Pro supports (`rust-version` in Cargo.toml, README, DEVELOPING.md). Cargo.lock follows the
+  # The oldest Rust Milan Pro supports (`rust-version` in Cargo.toml, docs/MANUAL.md, DEVELOPING.md). Cargo.lock follows the
   # newest crates, some of which need a newer Rust; this job resolves the dependencies again for 1.85 (resolver 3
   # prefers versions whose rust-version fits) and builds the workspace with them.
   msrv:

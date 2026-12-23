@@ -182,7 +182,7 @@ Versions follow semantic versioning while below 1.0: the minor number goes up wi
 number for fixes. `Cargo.toml`'s `version` is the release version, and the updater compares releases against it.
 
 1. Bump `version` in `[workspace.package]` of the root `Cargo.toml`, which every crate shares (and `Cargo.lock` through
-   `cargo build`) and the version line in `README.md`; add the
+   `cargo build`), the version line in `README.md` and the "Status in" heading in `docs/MANUAL.md`; add the
    release to [CHANGELOG.md](../CHANGELOG.md). Commit as `Release X.Y.Z`.
 2. Tag `vX.Y.Z` and push the tag. A tag with a hyphen (`v0.9.0-beta.1`) becomes a pre-release, offered only on the
    Preview update channel.
