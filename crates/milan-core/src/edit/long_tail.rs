@@ -376,10 +376,9 @@ pub fn fit_to_fill(project: &mut Project, ids: &[String], len: f64) -> bool {
 /// one plain audio track (no track FX, sends or busses, no master FX, unity levels, a stereo master), playing the
 /// source span of its active take at rate 1 from time 0 through its Audio Event FX. Its fades, level, envelopes,
 /// Normalize, pitch, reverse and channel switches are left out: they stay on the event and apply to the new take as
-/// they did to the old one. With the render range. None unless it is an unlocked audio event with media and an
-/// enabled FX.
-// shortcut: FX keyframes and automation are event-relative, so on an event with a rate other than 1 they are rendered on
-// the source's time scale; scale their times by the rate if that matters to someone.
+/// they did to the old one. FX keyframes are event-relative, so on an event with a rate other than 1 their times are
+/// scaled by the rate: a key 2 s into a 2x event lands 4 s into the rate-1 copy, where the same sound plays. With the
+/// render range. None unless it is an unlocked audio event with media and an enabled FX.
 pub fn nrt_fx_snapshot(project: &Project, id: &str) -> Option<(Project, (f64, f64))> {
     let r = project.find_clip(id).filter(|r| !r.is_video)?;
     let t = &project.timeline.audio_tracks[r.track_idx];
@@ -392,6 +391,11 @@ pub fn nrt_fx_snapshot(project: &Project, id: &str) -> Option<(Project, (f64, f6
     (e.fade_in, e.fade_out, e.fade_in_db, e.fade_out_db, e.gain_db) = (0.0, 0.0, None, None, 0.0);
     (e.normalize, e.auto_normalize, e.normalized, e.channels, e.invert, e.muted) = (false, false, None, ChannelMap::Both, false, false);
     (e.envelopes, e.transition, e.transition_out, e.sync_parent) = (Vec::new(), None, None, None);
+    if c.rate > 0.0 && c.rate != 1.0 {
+        for k in e.fx.iter_mut().flat_map(|f| f.params.values_mut()).flat_map(|kf| kf.keys.iter_mut()) {
+            k.t *= c.rate;
+        }
+    }
     sync_out(&mut e);
     let mut q = project.clone();
     let mut track = Track::new("Non-Real-Time Event FX", TrackKind::Audio);
@@ -696,7 +700,7 @@ mod tests {
             id: "fx".into(),
             plugin: "milan.afx.eq".into(),
             enabled: true,
-            params: Default::default(),
+            params: [("gain".to_string(), Keyframes { keys: vec![Keyframe { t: 3.0, v: 1.0, curve: Curve::Linear }] })].into(),
             text: Default::default(),
             auto: Default::default(),
             blob: Default::default(),
@@ -712,6 +716,7 @@ mod tests {
         let e = &q.timeline.audio_tracks[0].clips[0];
         assert_eq!((e.position, e.duration, e.in_point, e.rate, e.gain_db, e.fade_in), (0.0, 2.0, 2.0, 1.0, 0.0, 0.0));
         assert!(e.fx[0].enabled && q.timeline.master.gain == [1.0, 1.0]);
+        assert_eq!(e.fx[0].params["gain"].keys[0].t, 1.5, "a key 3 s into a half-speed event is 1.5 s into its source");
         // Nothing to apply: no enabled FX, a video event.
         let mut none = p.clone();
         none.timeline.audio_tracks[0].clips[0].fx[0].enabled = false;
