@@ -420,6 +420,35 @@ fn temporal_plugins_get_milans_own_frames() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// R33 temporal in a 32-bit float project (linear light): a temporal plug-in's other frames are composed in float, in
+/// the working space, so "Test Previous" on the event, the track and the Video Output shows frame n - 1 as the project
+/// shows it. Before 2026-12-23 they reached it as 8-bit video, which a linear project read as linear light.
+#[test]
+#[ignore]
+fn temporal_plugins_get_float_frames_in_a_float_project() {
+    let _registry = crate::ofx::registry_test_lock();
+    registered();
+    let dir = scan::tests::temp("temporal-float");
+    let m = moving_media(&dir);
+    let float = |fx: &[(usize, &str)]| {
+        let mut p = temporal_project(&m, fx);
+        p.settings.pixel.set_format(crate::project::pixel::PixelFormat::FloatFull);
+        p
+    };
+    let plain = frames(&float(&[]), &(0..8).collect::<Vec<_>>());
+    assert!(plain[4].pixels != plain[5].pixels, "the clip moves");
+    for level in [0, 1, 2] {
+        let got = frames(&float(&[(level, PREVIOUS)]), &[3, 6]);
+        assert!(failure(PREVIOUS).is_none(), "{:?}", failure(PREVIOUS));
+        for (g, n) in got.iter().zip([3usize, 6]) {
+            let d = max_diff(g, &plain[n - 1]);
+            assert!(d <= 1, "level {level}: frame {n} shows frame {} (off by {d})", n - 1);
+        }
+    }
+    close_hosts();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// R33 temporal acceptance, needs ffmpeg: a render of temporal plug-ins (Average on the event, Previous on the track and
 /// on the Video Output) is exactly the preview's frames, seeking and frame by frame.
 #[test]

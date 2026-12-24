@@ -543,6 +543,8 @@ thread_local! {
     /// Inputs composed for temporal plug-ins, by what they were made from (`input_key`), oldest first: a plug-in that
     /// reads t-2..t+2 composes each neighbour once, not five times as the frames go by.
     static INPUTS: std::cell::RefCell<std::collections::VecDeque<(u64, Arc<Rgba8Image>)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    /// `INPUTS` for float projects (`temporal_input_wide`).
+    static INPUTS_WIDE: std::cell::RefCell<std::collections::VecDeque<(u64, Arc<crate::wide::WImage>)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
 /// The temporal inputs kept per compositing thread, at most (bytes).
@@ -565,14 +567,14 @@ pub fn around() -> Option<Arc<crate::plan::Around>> {
 }
 
 /// Where FX instance `inst` is in a frame plan, and its place in its chain.
-enum Spot<'a> {
+pub(crate) enum Spot<'a> {
     /// On an event (of that track).
     Event(&'a TrackPlan, &'a EventPlan, usize),
     Track(&'a TrackPlan, usize),
     Output(usize),
 }
 
-fn spot<'a>(fp: &'a FramePlan, inst: &str) -> Option<Spot<'a>> {
+pub(crate) fn spot<'a>(fp: &'a FramePlan, inst: &str) -> Option<Spot<'a>> {
     let at = |fx: &[FxEval]| fx.iter().position(|f| f.t("ofx.inst") == inst);
     if let Some(i) = at(&fp.out_fx) {
         return Some(Spot::Output(i));
@@ -683,6 +685,51 @@ pub fn temporal_input(
     k: usize,
     wide: bool,
 ) -> Option<Arc<Rgba8Image>> {
+    let variant = src.variant() ^ wide as u64;
+    temporal_lookup(&INPUTS, inst, offset, size, bilinear, variant, |i| i.pixels.len() * 4, |fp, s| input_at(src, fp, s, size, bilinear, k))
+}
+
+/// `temporal_input` for a float project: the input composed in float, in working space `wk`
+/// (`wide::compose::input_at`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn temporal_input_wide(
+    src: &mut dyn Sources,
+    inst: &str,
+    offset: f64,
+    size: [usize; 2],
+    bilinear: bool,
+    k: usize,
+    wk: &crate::wide::Working,
+) -> Option<Arc<crate::wide::WImage>> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{wk:?}").hash(&mut h);
+    let variant = src.variant() ^ h.finish();
+    temporal_lookup(
+        &INPUTS_WIDE,
+        inst,
+        offset,
+        size,
+        bilinear,
+        variant,
+        |i| i.px.len() * 16,
+        |fp, s| crate::wide::compose::input_at(src, fp, s, size, bilinear, k, wk),
+    )
+}
+
+/// The frame `offset` from this one that has instance `inst` (see `temporal_input`), its input made by `make` unless
+/// `cache` holds it.
+#[allow(clippy::too_many_arguments)]
+fn temporal_lookup<T>(
+    cache: &'static std::thread::LocalKey<std::cell::RefCell<std::collections::VecDeque<(u64, Arc<T>)>>>,
+    inst: &str,
+    offset: f64,
+    size: [usize; 2],
+    bilinear: bool,
+    variant: u64,
+    bytes: fn(&T) -> usize,
+    mut make: impl FnMut(&FramePlan, &Spot) -> Option<T>,
+) -> Option<Arc<T>> {
     let a = around()?;
     let reach = crate::plan::REACH;
     let mut at = a.n + (offset.round() as i64).clamp(-reach, reach);
@@ -690,8 +737,8 @@ pub fn temporal_input(
     while at != a.n {
         if let Some(fp) = a.at(at) {
             if let Some(s) = spot(fp, inst) {
-                let key = input_key(fp, &s, size, bilinear) ^ wide as u64 ^ src.variant().wrapping_mul(0x9e37_79b9_7f4a_7c15);
-                if let Some(hit) = INPUTS.with(|c| {
+                let key = input_key(fp, &s, size, bilinear) ^ variant.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                if let Some(hit) = cache.with(|c| {
                     let mut c = c.borrow_mut();
                     let i = c.iter().position(|e| e.0 == key)?;
                     let e = c.remove(i)?;
@@ -700,12 +747,12 @@ pub fn temporal_input(
                 }) {
                     return Some(hit);
                 }
-                let img = Arc::new(input_at(src, fp, &s, size, bilinear, k)?);
+                let img = Arc::new(make(fp, &s)?);
                 INPUTS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                INPUTS.with(|c| {
+                cache.with(|c| {
                     let mut c = c.borrow_mut();
                     c.push_back((key, img.clone()));
-                    while c.iter().map(|e| e.1.pixels.len() * 4).sum::<usize>() > INPUT_CACHE_BYTES && c.len() > 1 {
+                    while c.iter().map(|e| bytes(&e.1)).sum::<usize>() > INPUT_CACHE_BYTES && c.len() > 1 {
                         c.pop_front();
                     }
                 });

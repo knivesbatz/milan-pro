@@ -94,6 +94,12 @@ pub fn needs_sources(fx: &[FxEval]) -> bool {
     fx.iter().any(|f| temporal::reads_sources(f.id) || crate::ofx::is_temporal(f.id))
 }
 
+/// A chain with an FX that reads earlier source frames on 8 bits (MVFX Echo, Stutter, Datamosh): a float project
+/// runs all of it on 8 bits. OFX temporal plug-ins alone do not count (they get float frames).
+pub fn needs_8bit_sources(fx: &[FxEval]) -> bool {
+    fx.iter().any(|f| temporal::reads_sources(f.id))
+}
+
 /// `composite::event_image`'s event FX: `fx` on `img` (event `e`'s source at `size`) in order; an FX that reads
 /// earlier source frames gets each through the FX before it (and the flicker filter, when the event has it).
 pub fn event_fx(img: &mut Rgba8Image, e: &EventPlan, src: &mut dyn Sources, size: (u32, u32), k: usize) {

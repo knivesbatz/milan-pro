@@ -624,11 +624,27 @@ pub struct Nested {
     values: HashMap<u64, HashMap<String, crate::proto::PVal>>,
     /// The pipe failed or answered out of turn: no more asking.
     dead: bool,
+    /// OFX 1.5: the conversion of Milan's frames into the colourspace the plug-in's input gets, and whether the
+    /// pictures are half floats (set by the render when its depth is a float one).
+    pub convert: Option<(crate::colour::Convert, bool)>,
 }
 
 impl Nested {
     pub fn new(pipe: usize, shm: usize, slot: usize, n: usize, now: f64, temporal: bool, animated: HashSet<String>) -> Self {
-        Self { pipe, shm, slot, n, now, temporal, animated, frames: HashMap::new(), fetched: Vec::new(), values: HashMap::new(), dead: false }
+        Self {
+            pipe,
+            shm,
+            slot,
+            n,
+            now,
+            temporal,
+            animated,
+            frames: HashMap::new(),
+            fetched: Vec::new(),
+            values: HashMap::new(),
+            dead: false,
+            convert: None,
+        }
     }
 
     fn ask(&mut self, r: &crate::proto::Reply) -> Option<crate::proto::Req> {
@@ -655,7 +671,11 @@ impl Nested {
             let got = match self.ask(&crate::proto::Reply::NeedFrame { layer: 0, offset: k as f64 - self.now.round() }) {
                 Some(crate::proto::Req::Frame(true)) => {
                     // SAFETY: Milan wrote `n` bytes at `slot` of the mapping (checked against its size by `Host::render`).
-                    Some(unsafe { std::slice::from_raw_parts((self.shm + self.slot) as *const u8, self.n) }.to_vec().into_boxed_slice())
+                    let mut px = unsafe { std::slice::from_raw_parts((self.shm + self.slot) as *const u8, self.n) }.to_vec().into_boxed_slice();
+                    if let Some((c, half)) = self.convert {
+                        c.bytes(half, &mut px);
+                    }
+                    Some(px)
                 }
                 Some(crate::proto::Req::Frame(false)) => None,
                 _ => {

@@ -237,20 +237,38 @@ impl Convert {
         [r, g, b, a]
     }
 
-    /// Float RGBA pixels in place.
-    pub fn floats(&self, px: &mut [f32]) {
-        for p in px.chunks_exact_mut(4) {
-            let q = self.pixel([p[0], p[1], p[2], p[3]]);
-            p.copy_from_slice(&q);
+    /// RGBA pixels in place, as little-endian bytes: 32-bit floats (`half` false, 16 bytes a pixel) or half floats
+    /// (8 bytes a pixel). Any alignment; a large picture is split over up to 8 threads.
+    pub fn bytes(&self, half: bool, px: &mut [u8]) {
+        let bpp = if half { 8 } else { 16 };
+        let pixels = px.len() / bpp;
+        let threads = if pixels < 65_536 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8) };
+        if threads > 1 {
+            let per = pixels.div_ceil(threads) * bpp;
+            std::thread::scope(|s| {
+                for part in px.chunks_mut(per) {
+                    s.spawn(move || self.bytes_on(half, part));
+                }
+            });
+        } else {
+            self.bytes_on(half, px);
         }
     }
 
-    /// Half-float RGBA pixels in place.
-    pub fn halves(&self, px: &mut [u16]) {
-        for p in px.chunks_exact_mut(4) {
-            let q = self.pixel([p[0], p[1], p[2], p[3]].map(half_to_f32));
-            for (d, v) in p.iter_mut().zip(q) {
-                *d = f32_to_half(v);
+    fn bytes_on(&self, half: bool, px: &mut [u8]) {
+        if half {
+            for p in px.chunks_exact_mut(8) {
+                let q = self.pixel(std::array::from_fn(|i| half_to_f32(u16::from_le_bytes([p[i * 2], p[i * 2 + 1]]))));
+                for (i, v) in q.into_iter().enumerate() {
+                    p[i * 2..i * 2 + 2].copy_from_slice(&f32_to_half(v).to_le_bytes());
+                }
+            }
+        } else {
+            for p in px.chunks_exact_mut(16) {
+                let q = self.pixel(std::array::from_fn(|i| f32::from_le_bytes([p[i * 4], p[i * 4 + 1], p[i * 4 + 2], p[i * 4 + 3]])));
+                for (i, v) in q.into_iter().enumerate() {
+                    p[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                }
             }
         }
     }
@@ -323,8 +341,13 @@ mod tests {
         let g = Convert::new(VIDEO, LIN_709).unwrap().pixel([0.5, 0.5, 0.5, 1.0]);
         assert!((g[0] - 0.5f32.powf(2.2)).abs() < 1e-5);
         assert!(Convert::new(VIDEO, VIDEO).is_none() && Convert::new(VIDEO, "p3d65_display").is_none());
-        let mut h = [f32_to_half(0.25), f32_to_half(0.25), f32_to_half(0.25), f32_to_half(1.0)];
-        Convert::new(VIDEO, LIN_709).unwrap().halves(&mut h);
-        assert!((half_to_f32(h[0]) - 0.25f32.powf(2.2)).abs() < 1e-3);
+        let c = Convert::new(VIDEO, ACESCCT).unwrap();
+        let mut f: Vec<u8> = [0.3f32, 0.6, 0.9, 1.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        c.bytes(false, &mut f[..]);
+        let want = c.pixel([0.3, 0.6, 0.9, 1.0]);
+        assert_eq!(f32::from_le_bytes([f[4], f[5], f[6], f[7]]), want[1]);
+        let mut b: Vec<u8> = [0.3f32, 0.6, 0.9, 1.0].iter().flat_map(|v| f32_to_half(*v).to_le_bytes()).collect();
+        c.bytes(true, &mut b[..]);
+        assert!((half_to_f32(u16::from_le_bytes([b[2], b[3]])) - want[1]).abs() < 2e-3);
     }
 }

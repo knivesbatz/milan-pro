@@ -496,9 +496,13 @@ impl Host {
             .map(|p| (p.name.clone(), stored(&p.kind, &lock(&p.value))))
             .collect();
         // OFX 1.5: inputs in the colourspace the plug-in asked for (float depths), its output back in Milan's.
-        if let Some(c) = colour::Convert::new(inst.cm_working, inst.cm_input) {
+        if let Some(c) = colour::Convert::new(inst.cm_working, inst.cm_input).filter(|_| matches!(f.depth, Depth::Float | Depth::Half)) {
             for &src in f.src.iter().take(r.inputs as usize) {
                 convert(c, src, f);
+            }
+            // Its Source at other times too, as Milan sends it.
+            if let Some(n) = lock(&suites::NESTED).as_mut() {
+                n.convert = Some((c, f.depth == Depth::Half));
             }
         }
         let res = self.render_actions(r.index, e, f, begin).map(|identity| {
@@ -802,17 +806,13 @@ fn working_space(r: &Render) -> &'static str {
 
 /// Convert the picture at `at` (`f`'s size and depth) in place; integer depths are left as they are.
 fn convert(c: colour::Convert, at: usize, f: &Frame) {
-    if at == 0 {
+    if at == 0 || !matches!(f.depth, Depth::Float | Depth::Half) {
         return;
     }
-    let n = f.w as usize * f.h as usize * 4;
-    // SAFETY: `at` is a picture of `f`'s size inside the mapping, aligned (the mapping is page-aligned and every
-    // picture a multiple of 16 bytes), and nothing else touches it during the render.
-    match f.depth {
-        Depth::Float => c.floats(unsafe { std::slice::from_raw_parts_mut(at as *mut f32, n) }),
-        Depth::Half => c.halves(unsafe { std::slice::from_raw_parts_mut(at as *mut u16, n) }),
-        Depth::Byte | Depth::Short => {}
-    }
+    // SAFETY: `at` is a picture of `f`'s size and depth inside the mapping, and nothing else touches it during the
+    // render.
+    let px = unsafe { std::slice::from_raw_parts_mut(at as *mut u8, f.w as usize * f.h as usize * f.depth.bpp()) };
+    c.bytes(f.depth == Depth::Half, px);
 }
 
 /// The frame size, depth and scale on an instance and its clips.

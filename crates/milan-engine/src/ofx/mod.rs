@@ -1135,8 +1135,9 @@ pub fn apply_with(img: &mut Rgba8Image, e: &FxEval, fetch: &mut dyn FnMut(i32, f
     }
 }
 
-/// R40b and R33 temporal: `apply_with` on a float picture; the other frames `fetch` gives are 8-bit pictures.
-pub fn apply_wide_with(img: &mut crate::wide::WImage, e: &FxEval, fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>) {
+/// R40b and R33 temporal: `apply_with` on a float picture; the other frames `fetch` gives are float pictures in the
+/// same working space.
+pub fn apply_wide_with(img: &mut crate::wide::WImage, e: &FxEval, fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<crate::wide::WImage>>) {
     let Some(p) = runnable(e, PluginKind::VideoFx, img.size) else { return };
     let mut r = request(&p, e, img.size);
     r.temporal = p.desc.temporal;
@@ -1486,8 +1487,8 @@ fn render<F: Frame>(p: &Plugin, r: Render, img: &mut F, second: Option<&F>, sour
 }
 
 /// `render`; checkouts of other frames (`Reply::NeedFrame`: an AE-format effect's, an OFX plug-in's Source at another
-/// time) are answered by `fetch`, into the shared memory after the output (8-bit pictures, converted to the plug-in's
-/// depth as they are written); animated parameters at other times (`Reply::NeedValues`) from `e`'s keyframes.
+/// time) are answered by `fetch`, into the shared memory after the output (pictures of `img`'s kind, converted to the
+/// plug-in's depth as they are written); animated parameters at other times (`Reply::NeedValues`) from `e`'s keyframes.
 #[allow(clippy::too_many_arguments)]
 fn render_with<F: Frame>(
     p: &Plugin,
@@ -1495,7 +1496,7 @@ fn render_with<F: Frame>(
     img: &mut F,
     second: Option<&F>,
     source: bool,
-    fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>,
+    fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<F>>,
     e: &FxEval,
 ) -> Result<(), String> {
     let instance = r.instance.clone();
@@ -1558,7 +1559,7 @@ fn exchange<F: Frame>(
     img: &mut F,
     second: Option<&F>,
     source: bool,
-    fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<Rgba8Image>>,
+    fetch: &mut dyn FnMut(i32, f64) -> Option<Arc<F>>,
     e: Option<&FxEval>,
 ) -> Result<Outcome, String> {
     let depth = r.depth;
@@ -1602,9 +1603,9 @@ fn exchange<F: Frame>(
             let next = match reply {
                 Reply::NeedFrame { layer, offset } => {
                     answered += 1;
-                    let got = if aex || answered <= MAX_FETCH { nested(|| fetch(layer, offset)).filter(|f| f.size == size) } else { None };
+                    let got = if aex || answered <= MAX_FETCH { nested(|| fetch(layer, offset)).filter(|f| f.dims() == size) } else { None };
                     if let Some(f) = &got {
-                        put(f, depth, &mut conn.shm.as_mut().expect("made").bytes()[out + n..out + 2 * n]);
+                        f.put_rows(depth, &mut conn.shm.as_mut().expect("made").bytes()[out + n..out + 2 * n]);
                     }
                     Req::Frame(got.is_some())
                 }

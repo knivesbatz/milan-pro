@@ -18,6 +18,9 @@ the minor number for feature releases, the patch number for fixes.
   [docs/MANUAL.md](docs/MANUAL.md); Help › Download User Manual opens it.
 
 ### Fixed
+- In a 32-bit float project, an OFX plug-in that reads other frames (denoisers, echoes, frame blends) now gets them
+  in float, in the project's working space. It used to get them as 8-bit video, which looked wrong in linear-light
+  and ACES projects.
 - Apply Non-Real-Time Event FX on an event with a playback rate other than 1 now keeps its FX keyframes where they
   were heard (they were stretched by the rate).
 

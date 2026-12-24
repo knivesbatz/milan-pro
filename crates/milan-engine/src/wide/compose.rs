@@ -447,16 +447,101 @@ impl Sources for Narrow<'_> {
 }
 
 /// R33 temporal: OFX effect `f` (a track or Video Output FX) on a float picture; its input at other times comes from
-/// the frames around this one, composed at 8 bits (`composite::temporal_input` through `Narrow`).
+/// the frames around this one, composed in float (`composite::temporal_input_wide`).
 fn apply_temporal(img: &mut WImage, f: &FxEval, src: &mut dyn Sources, bilinear: bool, k: usize, wk: &Working) {
     let (inst, size) = (f.t("ofx.inst").to_string(), img.size);
-    let mut narrow = Narrow { src, wk };
     crate::ofx::apply_wide_with(img, f, &mut |layer, offset| {
         if layer != 0 {
             return None;
         }
-        crate::composite::temporal_input(&mut narrow, &inst, offset, size, bilinear, k, true)
+        crate::composite::temporal_input_wide(src, &inst, offset, size, bilinear, k, wk)
     });
+}
+
+/// `composite::input_at` in float: the input of the FX at `s` in frame plan `fp`, `size`, as that frame's own chain
+/// makes it (temporal plug-ins before it in the chain get their current frame there).
+pub(crate) fn input_at(
+    src: &mut dyn Sources,
+    fp: &FramePlan,
+    s: &crate::composite::Spot,
+    [w, h]: [usize; 2],
+    bilinear: bool,
+    k: usize,
+    wk: &Working,
+) -> Option<WImage> {
+    use crate::composite::Spot;
+    crate::composite::with_around(None, || match s {
+        Spot::Event(_, e, i) => {
+            let (dw, dh) = (w as u32, h as u32);
+            let mut img = match e.src.nested.as_deref() {
+                Some(Nested::Frame(fs)) => Arc::new(compose_nested(fs, src, dw, dh, bilinear, k, wk)),
+                _ => src.get_wide(&e.src, dw, dh, wk)?,
+            };
+            if let Some((n, wt)) = e.next {
+                if let Some(b) = src.get_wide(&SrcAt { m: e.src.m.clone(), sf: Some(n), generator: None, nested: None }, dw, dh, wk) {
+                    blend_frames(Arc::make_mut(&mut img), &b, wt, k);
+                }
+            }
+            if e.flicker {
+                reduce_flicker(Arc::make_mut(&mut img), k);
+            }
+            let mut before = (*e).clone();
+            before.fx.truncate(*i);
+            event_fx(Arc::make_mut(&mut img), &before, src, (dw, dh), k, wk);
+            Some(Arc::try_unwrap(img).unwrap_or_else(|a| (*a).clone()))
+        }
+        Spot::Track(l, i) => {
+            let mut layer = WImage::new([w, h], [0.0; 4]);
+            draw_items(&mut layer, src, l, 1.0, bilinear, k, false, wk);
+            for f in &l.fx[..*i] {
+                apply_fx_in(&mut layer, f, k, Some(wk));
+            }
+            Some(layer)
+        }
+        Spot::Output(i) => {
+            let mut acc = compose_layers(fp, src, w, h, bilinear, k, wk);
+            for f in &fp.out_fx[..*i] {
+                apply_fx_in(&mut acc, f, k, Some(wk));
+            }
+            Some(acc)
+        }
+    })
+}
+
+/// An event's FX on its float picture `img` (its source at `size`). A chain with an FX that reads earlier source
+/// frames (MVFX Echo, Stutter, Datamosh) runs on 8 bits, as `mvfx::event_fx` runs it; an OFX plug-in that reads its
+/// Source at other times gets them in float: this event's input there, from the frames around this one
+/// (`composite::temporal_input_wide`), or without them (a chooser tile, a test) the source frame there through the FX
+/// before it.
+fn event_fx(img: &mut WImage, e: &EventPlan, src: &mut dyn Sources, size: (u32, u32), k: usize, wk: &Working) {
+    if crate::mvfx::needs_8bit_sources(&e.fx) {
+        let mut narrow = Narrow { src, wk };
+        via8(img, |i| crate::mvfx::event_fx(i, e, &mut narrow, size, k));
+        return;
+    }
+    for (i, f) in e.fx.iter().enumerate() {
+        if !crate::ofx::is_temporal(f.id) {
+            apply_fx_in(img, f, k, Some(wk));
+            continue;
+        }
+        let (shape, inst, before) = (img.size, f.t("ofx.inst").to_string(), &e.fx[..i]);
+        crate::ofx::apply_wide_with(img, f, &mut |layer, offset| {
+            if layer != 0 {
+                return None;
+            }
+            let got = if crate::composite::around().is_some() {
+                crate::composite::temporal_input_wide(src, &inst, offset, shape, true, k, wk)
+            } else {
+                let sf = (e.src.sf? + offset.round() as i64).max(0);
+                let mut r = src.get_wide(&SrcAt { m: e.src.m.clone(), sf: Some(sf), generator: None, nested: None }, size.0, size.1, wk)?;
+                for g in before {
+                    apply_fx_in(Arc::make_mut(&mut r), g, k, Some(wk));
+                }
+                Some(r)
+            };
+            got.filter(|i| i.size == shape)
+        });
+    }
 }
 
 /// One event's source through resampling, the flicker filter, its event FX and masks (`composite::event_image`).
@@ -474,15 +559,7 @@ pub fn event_image(src: &mut dyn Sources, e: &EventPlan, to_out: Affine, bilinea
     if e.flicker {
         reduce_flicker(Arc::make_mut(&mut img), k);
     }
-    if crate::mvfx::needs_sources(&e.fx) {
-        // The chain reads earlier frames: all of it on 8 bits, as `mvfx::event_fx` runs it.
-        let mut narrow = Narrow { src, wk };
-        via8(Arc::make_mut(&mut img), |i| crate::mvfx::event_fx(i, e, &mut narrow, (dw, dh), k));
-    } else {
-        for f in &e.fx {
-            apply_fx_in(Arc::make_mut(&mut img), f, k, Some(wk));
-        }
-    }
+    event_fx(Arc::make_mut(&mut img), e, src, (dw, dh), k, wk);
     masks(Arc::make_mut(&mut img), &e.masks, k);
     Some(img)
 }
@@ -712,6 +789,13 @@ pub fn compose(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, biline
 }
 
 fn compose_here(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize, wk: &Working) -> WImage {
+    let mut acc = compose_layers(fp, src, w, h, bilinear, k, wk);
+    finish(&mut acc, fp, src, bilinear, k, wk);
+    acc
+}
+
+/// The tracks of `fp` composed, before the Video Output FX (`composite::compose_layers` in float).
+fn compose_layers(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilinear: bool, k: usize, wk: &Working) -> WImage {
     let mut acc = WImage::new([w, h], if fp.alpha { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] });
     if !fp.alpha {
         // Black in the working encoding (the log encodings code black above 0).
@@ -754,7 +838,6 @@ fn compose_here(fp: &FramePlan, src: &mut dyn Sources, w: usize, h: usize, bilin
     if let Some(g) = group {
         blend(&mut acc, &g, Composite::SourceAlpha, 1.0, None, false, k, wk);
     }
-    finish(&mut acc, fp, src, bilinear, k, wk);
     acc
 }
 
