@@ -619,7 +619,7 @@ VST 3
 VST 3 plug-ins are hosted through the vst3 crate (coupler-rs, 0.3.0, MIT OR Apache-2.0), which ships Rust
 bindings pre-generated from the VST 3 API headers (src/bindings.rs in the crate; the build runs no generator and
 needs no SDK). Before version 3.8, Steinberg licensed the VST 3 SDK under its proprietary VST 3 licence or the GPL v3;
-Steinberg announced the move of SDK 3.8 to the MIT licence in 2025, which README.md repeats. This review did not
+Steinberg announced the move of SDK 3.8 to the MIT licence in 2025. This review did not
 download Steinberg's licence text (the vst3 crate's changelog only records that 0.3.0 builds against SDK 3.8.0), so
 that statement is to verify against Steinberg's own licence file before it is relied on. Either way, Milan Pro
 ships no code from the Steinberg SDK: no SDK sources, headers or binaries are in this repository or the installer,

@@ -382,6 +382,13 @@ names! {
     kOfxImageEffectPropUnmappedFrameRate = c"OfxImageEffectPropUnmappedFrameRate";
     kOfxImageClipPropOptional = c"OfxImageClipPropOptional";
     kOfxImageClipPropIsMask = c"OfxImageClipPropIsMask";
+    // OFX 1.5 colour management (ofxColour.h).
+    kOfxImageEffectPropColourManagementStyle = c"OfxImageEffectPropColourManagementStyle";
+    kOfxImageEffectPropColourManagementAvailableConfigs = c"OfxImageEffectPropColourManagementAvailableConfigs";
+    kOfxImageEffectPropColourManagementConfig = c"OfxImageEffectPropColourManagementConfig";
+    kOfxImageClipPropColourspace = c"OfxImageClipPropColourspace";
+    kOfxImageClipPropPreferredColourspaces = c"OfxImageClipPropPreferredColourspaces";
+    kOfxImageEffectActionGetOutputColourspace = c"OfxImageEffectActionGetOutputColourspace";
     kOfxImageClipPropFieldOrder = c"OfxImageClipPropFieldOrder";
     kOfxImageClipPropConnected = c"OfxImageClipPropConnected";
     kOfxImageClipPropContinuousSamples = c"OfxImageClipPropContinuousSamples";
