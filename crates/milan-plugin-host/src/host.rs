@@ -38,6 +38,8 @@ struct Instance {
     cm_style: &'static str,
     cm_working: &'static str,
     cm_input: &'static str,
+    /// It renders with OpenGL (it needs it; its context attached): `gl.rs`.
+    gl: bool,
 }
 
 pub struct Host {
@@ -482,7 +484,7 @@ impl Host {
         let e = &*inst.effect;
         // A sequence is one render scale: a new preview size ends it and begins another.
         if let Some(old) = inst.began.filter(|s| *s != f.scale) {
-            self.end_sequence(r.index, e, old);
+            self.end_sequence(r.index, e, old, inst.gl);
             inst.began = None;
         }
         let begin = inst.began.replace(f.scale).is_none();
@@ -505,7 +507,7 @@ impl Host {
                 n.convert = Some((c, f.depth == Depth::Half));
             }
         }
-        let res = self.render_actions(r.index, e, f, begin).map(|identity| {
+        let res = self.render_actions(r.index, e, f, begin, inst.gl).map(|identity| {
             if inst.cm_style == colour::STYLE_NONE {
                 return;
             }
@@ -531,8 +533,12 @@ impl Host {
         res
     }
 
-    /// The render action sequence; Ok(true) when an input passed through (identity).
-    fn render_actions(&self, index: u32, e: &Effect, f: &Frame, begin: bool) -> Result<bool, String> {
+    /// The render action sequence; Ok(true) when an input passed through (identity). With `gl` the begin and render
+    /// actions run with the OpenGL context current and say so, the render into an output texture read back after.
+    fn render_actions(&self, index: u32, e: &Effect, f: &Frame, begin: bool, gl: bool) -> Result<bool, String> {
+        if gl {
+            crate::gl::current()?;
+        }
         let scale = [f.scale, f.scale];
         let window = V::I(vec![0, 0, f.w as c_int, f.h as c_int]);
         let rod = f.rod();
@@ -545,6 +551,7 @@ impl Host {
             a.d(kOfxImageEffectPropRenderScale, &scale);
             a.i(kOfxImageEffectPropSequentialRenderStatus, 0);
             a.i(kOfxImageEffectPropInteractiveRenderStatus, 0);
+            a.i(kOfxImageEffectPropOpenGLEnabled, gl as c_int);
             self.call(index, kOfxImageEffectActionBeginSequenceRender, e.handle(), Some(&a), None);
         }
         // Region of definition and of interest: Milan always gives and takes the whole frame; asked as OFX wants.
@@ -614,7 +621,13 @@ impl Host {
         a.i(kOfxImageEffectPropSequentialRenderStatus, 0);
         a.i(kOfxImageEffectPropInteractiveRenderStatus, 0);
         a.i(kOfxImageEffectPropRenderQualityDraft, (f.scale < 1.0) as c_int);
-        match self.call(index, kOfxImageEffectActionRender, e.handle(), Some(&a), None) {
+        a.i(kOfxImageEffectPropOpenGLEnabled, gl as c_int);
+        let target = if gl { Some(crate::gl::Target::begin(f)?) } else { None };
+        let s = self.call(index, kOfxImageEffectActionRender, e.handle(), Some(&a), None);
+        if let Some(t) = target {
+            t.end(s == kOfxStatOK);
+        }
+        match s {
             kOfxStatOK => Ok(false),
             s => Err(format!("the render action failed ({}){}", status(s), messages())),
         }
@@ -703,6 +716,18 @@ impl Host {
         out.i(kOfxImageClipPropContinuousSamples, 0);
         out.i(kOfxImageEffectFrameVarying, 0);
         self.call(index, kOfxImageEffectActionGetClipPreferences, e.handle(), None, Some(&out));
+        // ofxGPURender.h: a plug-in that renders only with OpenGL gets the context, attached once per instance.
+        let gl = crate::gl::needed(&e.props);
+        if gl {
+            crate::gl::current().map_err(|why| format!("it renders only with OpenGL, and {why}"))?;
+            match self.call(index, kOfxActionOpenGLContextAttached, e.handle(), None, None) {
+                kOfxStatOK | kOfxStatReplyDefault => {}
+                s => {
+                    self.call(index, kOfxActionDestroyInstance, e.handle(), None, None);
+                    return Err(format!("it renders only with OpenGL, and refused Milan's context ({}){}", status(s), messages()));
+                }
+            }
+        }
         // OFX 1.5: the colourspace its inputs get: the first it prefers that Milan converts to (float depths only).
         let mut input = working;
         if style != colour::STYLE_NONE {
@@ -757,11 +782,16 @@ impl Host {
             cm_style: style,
             cm_working: working,
             cm_input: input,
+            gl,
         })
     }
 
-    fn end_sequence(&self, index: u32, e: &Effect, scale: f64) {
+    fn end_sequence(&self, index: u32, e: &Effect, scale: f64, gl: bool) {
+        if gl && crate::gl::current().is_err() {
+            return;
+        }
         let a = Props::default();
+        a.i(kOfxImageEffectPropOpenGLEnabled, gl as c_int);
         a.d(kOfxImageEffectPropFrameRange, &[0.0, 0.0]);
         a.d(kOfxImageEffectPropFrameStep, &[1.0]);
         a.i(kOfxPropIsInteractive, 0);
@@ -786,7 +816,10 @@ impl Host {
             o.destroy();
         }
         if let Some(scale) = i.began {
-            self.end_sequence(index, &i.effect, scale);
+            self.end_sequence(index, &i.effect, scale, i.gl);
+        }
+        if i.gl && crate::gl::current().is_ok() {
+            self.call(index, kOfxActionOpenGLContextDetached, i.effect.handle(), None, None);
         }
         self.call(index, kOfxActionDestroyInstance, i.effect.handle(), None, None);
     }

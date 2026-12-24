@@ -170,6 +170,7 @@ const GAIN_AHEAD: &str = "ofx:com.meridiannle.test.gain_ahead@1";
 const CROSSHAIR: &str = "ofx:com.meridiannle.test.crosshair@1";
 const CURVES: &str = "ofx:com.meridiannle.test.curves@1";
 const COLOUR: &str = "ofx:com.meridiannle.test.colour@1";
+const OPENGL: &str = "ofx:com.meridiannle.test.opengl@1";
 
 fn picture() -> Rgba8Image {
     let (w, h) = (64usize, 36usize);
@@ -206,7 +207,7 @@ fn describe_through_the_host() {
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     let ids: Vec<String> = b.plugins.iter().map(id_of).collect();
-    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS, PREVIOUS, AVERAGE, GAIN_AHEAD, CROSSHAIR, CURVES, COLOUR]);
+    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS, PREVIOUS, AVERAGE, GAIN_AHEAD, CROSSHAIR, CURVES, COLOUR, OPENGL]);
     // OFX 1.5: the colour management style it declared.
     assert_eq!((b.plugins[12].colour.as_str(), b.plugins[0].colour.as_str()), (colour::STYLE_CORE, ""));
     // R33 temporal and 10.24: what the describe actions said of temporal access and overlays.
@@ -265,6 +266,30 @@ fn colour_managed_plugin_gets_the_colourspace_it_asks_for() {
     let mut img8 = src8.clone();
     apply(&mut img8, &e);
     assert!(max_diff(&img8, &src8) <= 1, "8-bit: {}", max_diff(&img8, &src8));
+    close_hosts();
+}
+
+/// ofxGPURender.h: a plug-in that renders only with OpenGL gets Milan's context (attached), its Source as a texture and
+/// an output texture read back: "Test OpenGL" inverts as the built-in invert does, in 8-bit and 32-bit float.
+#[test]
+#[ignore]
+fn opengl_plugin_renders_through_textures() {
+    let _registry = crate::ofx::registry_test_lock();
+    registered();
+    let src = picture();
+    let mut builtin = src.clone();
+    vfx::apply(&mut builtin, &plugins::eval(&plugins::new_fx(plugins::find("milan.fx.invert").unwrap(), None), 0.0).unwrap(), 1);
+    let mut byte = src.clone();
+    apply(&mut byte, &eval_at(OPENGL, None, 0.0, 36.0));
+    assert!(failure(OPENGL).is_none(), "{:?}", failure(OPENGL));
+    assert!(max_diff(&byte, &builtin) <= 1, "8-bit: {}", max_diff(&byte, &builtin));
+    let wsrc = crate::wide::WImage { size: [8, 4], px: (0..32).map(|i| [0.02 * i as f32, 0.5, 0.25, 1.0]).collect() };
+    let mut wide = wsrc.clone();
+    apply_wide(&mut wide, &eval_at(OPENGL, None, 0.0, 36.0));
+    assert!(failure(OPENGL).is_none(), "{:?}", failure(OPENGL));
+    for (a, b) in wide.px.iter().zip(&wsrc.px) {
+        assert!((0..3).all(|i| (a[i] - (b[3] - b[i])).abs() < 1e-6) && a[3] == b[3], "float: {a:?} from {b:?}");
+    }
     close_hosts();
 }
 
@@ -808,7 +833,7 @@ fn crash_and_hang_are_contained() {
 fn a_panicking_host_is_reported() {
     let bin = test_bundle().join("MilanTest.ofx.bundle").join("Contents").join("Win64").join("MilanTest.ofx");
     let (mut c, n) = Conn::start(&bin).unwrap();
-    assert_eq!(n, 13);
+    assert_eq!(n, 14);
     assert!(matches!(c.request(&Req::Panic, Some(std::time::Duration::from_secs(5))), Err(client::Fail::Crashed(_))));
 }
 

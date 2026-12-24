@@ -9,7 +9,8 @@
 //! paramGetValueAtTime), 10 "Test Crosshair" (an overlay drawn with the OFX 1.5 draw suite: a crosshair at its Center
 //! parameter, dragged with the pen), 11 "Test Curves" (a parametric parameter of three curves, R, G and B, applied to
 //! the picture and drawn over a background of its own, and a Level parameter with its own interact: a bar dragged with
-//! the pen, nudged with the arrow keys, which crashes on purpose on the X key).
+//! the pen, nudged with the arrow keys, which crashes on purpose on the X key), 12 "Test Colour" (OFX 1.5 colour
+//! management), 13 "Test OpenGL" (renders only with OpenGL: an invert through the OpenGL render suite's textures).
 #![allow(non_upper_case_globals, clippy::missing_safety_doc)]
 #[path = "../../../crates/milan-plugin-host/src/ofx.rs"]
 mod ofx;
@@ -26,6 +27,9 @@ static THREADS: AtomicPtr<OfxMultiThreadSuiteV1> = AtomicPtr::new(std::ptr::null
 static DRAW: AtomicPtr<OfxDrawSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
 static INTERACT: AtomicPtr<OfxInteractSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
 static PARAMETRIC: AtomicPtr<OfxParametricParameterSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
+static GL: AtomicPtr<OfxImageEffectOpenGLRenderSuiteV1> = AtomicPtr::new(std::ptr::null_mut());
+/// "Test OpenGL": its context attached and not yet detached (instances).
+static GL_ATTACHED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 unsafe fn props() -> &'static OfxPropertySuiteV1 {
     unsafe { &*PROPS.load(Ordering::Acquire) }
@@ -52,13 +56,14 @@ unsafe fn load() -> OfxStatus {
     DRAW.store(fetch(kOfxDrawSuite) as _, Ordering::Release);
     INTERACT.store(fetch(kOfxInteractSuite) as _, Ordering::Release);
     PARAMETRIC.store(fetch(kOfxParametricParameterSuite) as _, Ordering::Release);
+    GL.store(fetch(kOfxOpenGLRenderSuite) as _, Ordering::Release);
     if PROPS.load(Ordering::Acquire).is_null() || EFFECT.load(Ordering::Acquire).is_null() || PARAMS.load(Ordering::Acquire).is_null() {
         return kOfxStatErrMissingHostFeature;
     }
     kOfxStatOK
 }
 
-const LABELS: [&CStr; 13] = [
+const LABELS: [&CStr; 14] = [
     c"Test Invert",
     c"Test Gain",
     c"Test Crash",
@@ -72,6 +77,7 @@ const LABELS: [&CStr; 13] = [
     c"Test Crosshair",
     c"Test Curves",
     c"Test Colour",
+    c"Test OpenGL",
 ];
 const DISSOLVE: usize = 4;
 const SOLID: usize = 5;
@@ -84,6 +90,9 @@ const CURVES: usize = 11;
 /// OFX 1.5 colour management (Core): it asks for ACEScct and passes its Source through only when it gets ACEScct
 /// (black otherwise), its output in the same colourspace (it answers the output colourspace action by default).
 const COLOUR: usize = 12;
+/// ofxGPURender.h: it renders only with OpenGL ("needed"): the render fails unless OpenGL is enabled and its context
+/// attached; it reads its Source texture, inverts it and writes the output texture.
+const OPENGL: usize = 13;
 
 unsafe fn params() -> &'static OfxParameterSuiteV1 {
     unsafe { &*PARAMS.load(Ordering::Acquire) }
@@ -220,8 +229,94 @@ unsafe fn describe(which: usize, fx: OfxImageEffectHandle) -> OfxStatus {
             (props().propSetString)(p, kOfxImageEffectPropColourManagementStyle.as_ptr(), 0, c"OfxImageEffectColourManagementCore".as_ptr());
             (props().propSetString)(p, kOfxImageEffectPropColourManagementAvailableConfigs.as_ptr(), 0, c"ofx-native-v1.5_aces-v1.3_ocio-v2.3".as_ptr());
         }
+        if which == OPENGL {
+            (props().propSetString)(p, kOfxImageEffectPropOpenGLRenderSupported.as_ptr(), 0, c"needed".as_ptr());
+        }
     }
     kOfxStatOK
+}
+
+// ---- "Test OpenGL"
+
+#[link(name = "opengl32")]
+unsafe extern "system" {
+    fn glBindTexture(target: c_uint, t: c_uint);
+    fn glGetTexImage(target: c_uint, level: c_int, format: c_uint, ty: c_uint, data: *mut c_void);
+    fn glTexSubImage2D(target: c_uint, level: c_int, x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, ty: c_uint, data: *const c_void);
+    fn glPixelStorei(name: c_uint, v: c_int);
+}
+
+/// Texture `name`'s (index, target, bytes per pixel, float, width, height) from its property set.
+unsafe fn texture_of(h: OfxPropertySetHandle) -> (c_uint, c_uint, usize, bool, usize, usize) {
+    unsafe {
+        let (mut index, mut target, mut depth) = (0, 0, std::ptr::null_mut::<c_char>());
+        (props().propGetInt)(h, kOfxImageEffectPropOpenGLTextureIndex.as_ptr(), 0, &mut index);
+        (props().propGetInt)(h, kOfxImageEffectPropOpenGLTextureTarget.as_ptr(), 0, &mut target);
+        (props().propGetString)(h, kOfxImageEffectPropPixelDepth.as_ptr(), 0, &mut depth);
+        let mut b = [0 as c_int; 4];
+        for (i, v) in b.iter_mut().enumerate() {
+            (props().propGetInt)(h, kOfxImagePropBounds.as_ptr(), i as c_int, v);
+        }
+        let float = !depth.is_null() && CStr::from_ptr(depth) == kOfxBitDepthFloat;
+        (index as c_uint, target as c_uint, if float { 16 } else { 4 }, float, (b[2] - b[0]) as usize, (b[3] - b[1]) as usize)
+    }
+}
+
+unsafe fn gl_invert(fx: OfxImageEffectHandle, t: f64, args: OfxPropertySetHandle) -> OfxStatus {
+    const RGBA: c_uint = 0x1908;
+    unsafe {
+        let mut enabled = 0;
+        (props().propGetInt)(args, kOfxImageEffectPropOpenGLEnabled.as_ptr(), 0, &mut enabled);
+        let gl = GL.load(Ordering::Acquire);
+        if enabled != 1 || gl.is_null() || GL_ATTACHED.load(Ordering::Acquire) < 1 {
+            return kOfxStatFailed;
+        }
+        let gl = &*gl;
+        let clip = |name: &CStr| {
+            let mut c = std::ptr::null_mut();
+            (effect().clipGetHandle)(fx, name.as_ptr(), &mut c, std::ptr::null_mut());
+            c
+        };
+        let (mut src, mut dst) = (std::ptr::null_mut(), std::ptr::null_mut());
+        if (gl.clipLoadTexture)(clip(kOfxImageEffectSimpleSourceClipName), t, std::ptr::null(), std::ptr::null(), &mut src) != kOfxStatOK {
+            return kOfxStatFailed;
+        }
+        if (gl.clipLoadTexture)(clip(kOfxImageEffectOutputClipName), t, std::ptr::null(), std::ptr::null(), &mut dst) != kOfxStatOK {
+            (gl.clipFreeTexture)(src);
+            return kOfxStatFailed;
+        }
+        let (s, d) = (texture_of(src), texture_of(dst));
+        let ok = (s.2, s.4, s.5) == (d.2, d.4, d.5);
+        if ok {
+            let ty = if s.3 { 0x1406 } else { 0x1401 }; // GL_FLOAT, GL_UNSIGNED_BYTE
+            let mut px = vec![0u8; s.4 * s.5 * s.2];
+            glPixelStorei(0x0D05, 1); // GL_PACK_ALIGNMENT
+            glPixelStorei(0x0CF5, 1); // GL_UNPACK_ALIGNMENT
+            glBindTexture(s.1, s.0);
+            glGetTexImage(s.1, 0, RGBA, ty, px.as_mut_ptr() as *mut c_void);
+            // Premultiplied: the colour becomes alpha minus itself.
+            if s.3 {
+                for p in px.chunks_exact_mut(16) {
+                    let v: Vec<f32> = p.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+                    for c in 0..3 {
+                        p[c * 4..c * 4 + 4].copy_from_slice(&(v[3] - v[c]).to_le_bytes());
+                    }
+                }
+            } else {
+                for p in px.chunks_exact_mut(4) {
+                    for c in 0..3 {
+                        p[c] = p[3].saturating_sub(p[c]);
+                    }
+                }
+            }
+            glBindTexture(d.1, d.0);
+            glTexSubImage2D(d.1, 0, 0, 0, d.4 as c_int, d.5 as c_int, RGBA, ty, px.as_ptr() as *const c_void);
+            glBindTexture(d.1, 0);
+        }
+        (gl.clipFreeTexture)(src);
+        (gl.clipFreeTexture)(dst);
+        if ok { kOfxStatOK } else { kOfxStatErrFormat }
+    }
 }
 
 // ---- "Test Crosshair": its overlay (OFX 1.5 draw suite)
@@ -770,6 +865,9 @@ unsafe fn render(which: usize, fx: OfxImageEffectHandle, args: OfxPropertySetHan
         if which == AVERAGE {
             return mean(fx, t, &[-2.0, -1.0, 0.0, 1.0, 2.0]);
         }
+        if which == OPENGL {
+            return gl_invert(fx, t, args);
+        }
         if which == COLOUR {
             let (mut clip, mut cp, mut cs) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut::<c_char>());
             (effect().clipGetHandle)(fx, kOfxImageEffectSimpleSourceClipName.as_ptr(), &mut clip, &mut cp);
@@ -955,6 +1053,12 @@ unsafe fn main_entry(which: usize, action: *const c_char, handle: *const c_void,
         } else if a == kOfxImageEffectActionGetClipPreferences && which == COLOUR {
             (props().propSetString)(out, c"OfxImageClipPropPreferredColourspaces_Source".as_ptr(), 0, c"ACEScct".as_ptr());
             kOfxStatOK
+        } else if a == kOfxActionOpenGLContextAttached && which == OPENGL {
+            GL_ATTACHED.fetch_add(1, Ordering::AcqRel);
+            kOfxStatOK
+        } else if a == kOfxActionOpenGLContextDetached && which == OPENGL {
+            GL_ATTACHED.fetch_sub(1, Ordering::AcqRel);
+            kOfxStatOK
         } else {
             kOfxStatReplyDefault
         }
@@ -981,10 +1085,11 @@ entries!(
     entry9 = 9,
     entry10 = 10,
     entry11 = 11,
-    entry12 = 12
+    entry12 = 12,
+    entry13 = 13
 );
 
-struct Plugins([OfxPlugin; 13]);
+struct Plugins([OfxPlugin; 14]);
 // SAFETY: read-only after construction; the pointers are to static strings.
 unsafe impl Sync for Plugins {}
 
@@ -1014,6 +1119,7 @@ static PLUGINS: Plugins = Plugins([
     plugin(c"com.meridiannle.test.crosshair", entry10),
     plugin(c"com.meridiannle.test.curves", entry11),
     plugin(c"com.meridiannle.test.colour", entry12),
+    plugin(c"com.meridiannle.test.opengl", entry13),
 ]);
 
 #[unsafe(no_mangle)]

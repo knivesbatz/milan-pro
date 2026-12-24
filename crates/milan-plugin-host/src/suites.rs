@@ -1,7 +1,8 @@
 //! The host suites a plug-in fetches: property, image effect, parameter, parametric parameter, memory, multithread,
 //! message, progress and time line (the interact and draw suites are in `interact.rs`). Every handle given to a plug-in
 //! is a pointer to one of the boxed objects below; they live as long as the descriptor or instance that owns them
-//! (`host.rs`). GPU suites are not offered: `fetch_suite` returns NULL for them, which OFX defines as "not supported".
+//! (`host.rs`). Of the GPU suites only OpenGL render is offered (`gl.rs`): `fetch_suite` returns NULL for CUDA, OpenCL and
+//! Metal, which OFX defines as "not supported".
 //!
 //! Variadic parameter functions: stable Rust cannot define C `...` functions, so `paramGetValue` and friends are fixed
 //! arity functions that read four pointer-sized slots. On the Windows x64 calling convention a variadic call passes its
@@ -423,6 +424,14 @@ pub struct Clip {
     pub props: Box<Props>,
     /// The `Effect` that owns this clip (it outlives it).
     effect: usize,
+}
+
+impl Clip {
+    /// Its effect's frame being rendered.
+    pub fn frame(&self) -> Frame {
+        // SAFETY: the owning effect outlives its clips.
+        *lock(&unsafe { &*(self.effect as *const Effect) }.frame)
+    }
 }
 
 #[derive(Default)]
@@ -1675,7 +1684,9 @@ pub unsafe extern "C" fn fetch_suite(_host: OfxPropertySetHandle, n: *const c_ch
             crate::interact::DRAW_FETCHED.store(true, Ordering::Relaxed);
             p(&crate::interact::DRAW_SUITE)
         }
-        // OpenGL/CUDA/Metal/OpenCL, dialogs, host-private suites: not supported. Noted, so an
+        // OpenGL render, for plug-ins that need it (`gl.rs`).
+        ("OfxImageEffectOpenGLRenderSuite", 1) => p(&crate::gl::SUITE),
+        // CUDA/Metal/OpenCL, dialogs, host-private suites: not supported. Noted, so an
         // error can say what the plug-in asked for.
         (n, v) => {
             lock(&REFUSED).insert(format!("{n} v{v}"));
@@ -1723,6 +1734,8 @@ pub fn host_props() -> Box<Props> {
     // OFX 1.5 colour management: the Core style of the native config (`crate::colour`; no OCIO).
     p.st(kOfxImageEffectPropColourManagementStyle, crate::colour::STYLE_CORE);
     p.set(kOfxImageEffectPropColourManagementAvailableConfigs, V::S(vec![cstring(crate::colour::CONFIG)]));
+    // OpenGL render for plug-ins that need it (`gl.rs`); one that can also render on the CPU renders there.
+    p.st(kOfxImageEffectPropOpenGLRenderSupported, "true");
     p.i(kOfxImageEffectPropSupportsMultiResolution, 0);
     p.i(kOfxImageEffectPropSupportsTiles, 0);
     // A filter's Source at other times comes from Milan (`Nested`).

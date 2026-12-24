@@ -37,6 +37,9 @@ pub const kOfxStatErrValue: OfxStatus = 11;
 pub const kOfxStatReplyYes: OfxStatus = 12;
 pub const kOfxStatReplyNo: OfxStatus = 13;
 pub const kOfxStatReplyDefault: OfxStatus = 14;
+// ofxGPURender.h
+pub const kOfxStatGLOutOfMemory: OfxStatus = 1001;
+pub const kOfxStatGLRenderFailed: OfxStatus = 1002;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -267,6 +270,14 @@ pub struct OfxProgressSuiteV2 {
     pub progressEnd: unsafe extern "C" fn(*mut c_void) -> OfxStatus,
 }
 
+/// ofxGPURender.h: textures for a plug-in rendering with OpenGL.
+#[repr(C)]
+pub struct OfxImageEffectOpenGLRenderSuiteV1 {
+    pub clipLoadTexture: unsafe extern "C" fn(OfxImageClipHandle, OfxTime, *const c_char, *const OfxRectD, *mut OfxPropertySetHandle) -> OfxStatus,
+    pub clipFreeTexture: unsafe extern "C" fn(OfxPropertySetHandle) -> OfxStatus,
+    pub flushResources: unsafe extern "C" fn() -> OfxStatus,
+}
+
 #[repr(C)]
 pub struct OfxTimeLineSuiteV1 {
     pub getTime: unsafe extern "C" fn(*mut c_void, *mut f64) -> OfxStatus,
@@ -389,6 +400,16 @@ names! {
     kOfxImageClipPropColourspace = c"OfxImageClipPropColourspace";
     kOfxImageClipPropPreferredColourspaces = c"OfxImageClipPropPreferredColourspaces";
     kOfxImageEffectActionGetOutputColourspace = c"OfxImageEffectActionGetOutputColourspace";
+    // ofxGPURender.h: OpenGL render. (The detached action's string really has the "k" prefix.)
+    kOfxOpenGLRenderSuite = c"OfxImageEffectOpenGLRenderSuite";
+    kOfxImageEffectPropOpenGLRenderSupported = c"OfxImageEffectPropOpenGLRenderSupported";
+    kOfxImageEffectPropCPURenderSupported = c"OfxImageEffectPropCPURenderSupported";
+    kOfxOpenGLPropPixelDepth = c"OfxOpenGLPropPixelDepth";
+    kOfxImageEffectPropOpenGLEnabled = c"OfxImageEffectPropOpenGLEnabled";
+    kOfxImageEffectPropOpenGLTextureIndex = c"OfxImageEffectPropOpenGLTextureIndex";
+    kOfxImageEffectPropOpenGLTextureTarget = c"OfxImageEffectPropOpenGLTextureTarget";
+    kOfxActionOpenGLContextAttached = c"OfxActionOpenGLContextAttached";
+    kOfxActionOpenGLContextDetached = c"kOfxActionOpenGLContextDetached";
     kOfxImageClipPropFieldOrder = c"OfxImageClipPropFieldOrder";
     kOfxImageClipPropConnected = c"OfxImageClipPropConnected";
     kOfxImageClipPropContinuousSamples = c"OfxImageClipPropContinuousSamples";

@@ -16,6 +16,7 @@ mod clap;
 mod colour;
 mod dmo;
 mod editor;
+mod gl;
 mod host;
 mod interact;
 #[path = "../../milan-engine/src/aplug/layout.rs"]
