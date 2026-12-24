@@ -24,6 +24,8 @@ the minor number for feature releases, the patch number for fixes.
   [docs/MANUAL.md](docs/MANUAL.md); Help › Download User Manual opens it.
 
 ### Fixed
+- Synchronize Audio to Align Events now matches reversed events as they play, instead of reporting that they have
+  no audio.
 - Multicamera editing: a Ctrl choice now crossfades the multicamera audio too (with Edit Multicamera Audio with
   Video on), instead of cutting the sound where the picture dissolves.
 - In a 32-bit float project, an OFX plug-in that reads other frames (denoisers, echoes, frame blends) now gets them

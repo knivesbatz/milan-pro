@@ -247,8 +247,8 @@ pub fn fine(a: &[f32], b: &[f32], w: usize) -> (i64, f32) {
     best
 }
 
-/// One event's sound to match: as the mixer reads it (`src`, which is never reversed), where the event starts on the
-/// timeline and how long it is.
+/// One event's sound to match: as the mixer reads it (`src`, reversed when the event is), where the event starts on
+/// the timeline and how long it is.
 #[derive(Clone, Debug)]
 pub struct Event {
     pub src: ASrc,
@@ -260,7 +260,9 @@ pub struct Event {
 /// Err when it cannot be read, or "cancelled" once `stop` is set.
 fn read(src: &ASrc, from: f64, len: f64, stop: &AtomicBool, mut each: impl FnMut(&[f32])) -> Result<(), String> {
     let mut a = crate::mix::args(src, (from * RATE as f64).round() as i64, None);
-    a.splice(4..4, ["-t".to_string(), format!("{:.6}", len * src.rate)]); // after "-ss <time>": source seconds
+    // `len` event seconds of what comes out (forward or reversed), before "-f f32le -".
+    let at = a.len() - 3;
+    a.splice(at..at, ["-t".to_string(), format!("{len:.6}")]);
     let mut cmd = crate::proc::ffmpeg();
     cmd.args(a).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = crate::proc::spawn(&mut cmd).map_err(|e| crate::proc::tool_error(&e, "ffmpeg"))?;
@@ -626,7 +628,8 @@ mod tests {
 
     /// Needs ffmpeg. `cargo test --release -p milan-engine -- --ignored ffmpeg_syncs_two_recordings`
     /// Two WAV recordings of one burst track, the second starting 1.234 s into it, sync to the sample through ffmpeg,
-    /// as Synchronize reads them (one of them trimmed, so its in point counts); a cancelled job stops.
+    /// as Synchronize reads them (one of them trimmed, so its in point counts), and a reversed event as it plays; a
+    /// cancelled job stops.
     #[test]
     #[ignore]
     fn ffmpeg_syncs_two_recordings() {
@@ -677,6 +680,14 @@ mod tests {
         // Read only within a time selection, it lands in the same place.
         let r = match_audio(&[ev(&pa, 10.0, 13.0, 0.5)], &[ev(&pb, 3.0, 12.0, 0.0)], Some((14.0, 21.0)), &never, &|_| {});
         assert!((r[0].clone().unwrap() - (10.0 + 1.234 - 0.5)).abs() < 0.5 / RATE as f64);
+        // A reversed event of the recording written backwards plays it forwards: the last 12 s of the 14 s file,
+        // reversed, are A from 2 s on, so it belongs at 10 + 2 - 0.5.
+        let pr = write("r.wav", &a.iter().rev().copied().collect::<Vec<_>>());
+        let mut back = ev(&pr, 3.0, 12.0, 0.0);
+        back.src.reverse = true;
+        let r = match_audio(&[ev(&pa, 10.0, 13.0, 0.5)], &[back], None, &never, &|_| {});
+        let at = r[0].clone().unwrap();
+        assert!((at - (10.0 + 2.0 - 0.5)).abs() < 1.0 / RATE as f64, "reversed: {at}");
         let job = AudioJob::start(vec![ev(&pa, 0.0, 14.0, 0.0)], vec![ev(&pb, 0.0, 12.0, 0.0)], None, crate::Repaint::default());
         job.cancel();
         let t = std::time::Instant::now();

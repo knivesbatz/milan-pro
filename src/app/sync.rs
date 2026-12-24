@@ -22,10 +22,11 @@ fn media<'a>(p: &'a Project, c: &Clip) -> Option<&'a MediaItem> {
     p.media_pool.iter().find(|m| Some(&m.id) == c.media_id.as_ref())
 }
 
-/// Audio event `c`'s sound as Synchronize reads it: its media's stream as the mixer plays it (in point, rate).
-// shortcut: reversed events and nested timelines are not read (they are reported as having no audio to match).
+/// Audio event `c`'s sound as Synchronize reads it: its media's stream as the mixer plays it (in point, rate,
+/// reversed or not).
+// shortcut: nested timelines are not read (they are reported as having no audio to match).
 fn sound(p: &Project, c: &Clip) -> Option<sync::Event> {
-    let m = media(p, c).filter(|m| m.sample_rate.is_some() && m.generator.is_none() && !m.nested && !c.reverse)?;
+    let m = media(p, c).filter(|m| m.sample_rate.is_some() && m.generator.is_none() && !m.nested)?;
     let stream = c.stream.min(m.streams(false) - 1);
     let src = ASrc {
         path: m.path.clone(),
@@ -33,7 +34,7 @@ fn sound(p: &Project, c: &Clip) -> Option<sync::Event> {
         dur: c.duration,
         in_point: m.file_time(c.in_point),
         rate: c.rate.max(1e-3),
-        reverse: false,
+        reverse: c.reverse,
         stream,
         pitch: 0.0,
         nested: None,
