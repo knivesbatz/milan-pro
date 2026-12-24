@@ -7,6 +7,20 @@ the minor number for feature releases, the patch number for fixes.
 
 ## Unreleased
 
+### Added
+- **OFX 1.5 colour management:** Milan Pro tells colour-managed OFX plug-ins (the Basic and Core styles of the
+  native ACES 1.3 config) the colourspace of its pictures: Gamma 2.2 Rec.709 in 8-bit projects, Linear Rec.709,
+  ACEScg, ACES2065-1, ACEScc or ACEScct in 32-bit float ones. A plug-in that prefers another of these gets its
+  pictures converted at its float depths, and its output converted back.
+
+### Changed
+- The user manual (features, installing, updates, plug-ins, building) moved from the README to
+  [docs/MANUAL.md](docs/MANUAL.md); Help › Download User Manual opens it.
+
+### Fixed
+- Apply Non-Real-Time Event FX on an event with a playback rate other than 1 now keeps its FX keyframes where they
+  were heard (they were stretched by the rate).
+
 ## 0.20.1
 
 ### Fixed

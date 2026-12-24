@@ -1,6 +1,7 @@
 //! Hand-written `#[repr(C)]` bindings for the parts of the OpenFX 1.4 C API that Milan Pro hosts (ofxCore.h,
 //! ofxProperty.h, ofxImageEffect.h, ofxParam.h, ofxMemory.h, ofxMultiThread.h, ofxMessage.h, ofxProgress.h,
-//! ofxTimeLine.h, ofxInteract.h, ofxKeySyms.h, ofxParametricParam.h) and OpenFX 1.5's draw suite (ofxDrawSuite.h). The names and string values
+//! ofxTimeLine.h, ofxInteract.h, ofxKeySyms.h, ofxParametricParam.h) and OpenFX 1.5's draw suite (ofxDrawSuite.h) and colour
+//! management (ofxColour.h). The names and string values
 //! come from the OpenFX headers, Copyright (c) 2003-2015 (ofxDrawSuite.h: 2003-2023) The Open Effects
 //! Association Ltd, BSD-3-Clause (see README.md, "License"). Shared by `milan-plugin-host` and the test plug-in in
 //! tools/ofx-test-plugin.
@@ -377,6 +378,13 @@ names! {
     kOfxImageEffectPropUnmappedFrameRate = c"OfxImageEffectPropUnmappedFrameRate";
     kOfxImageClipPropOptional = c"OfxImageClipPropOptional";
     kOfxImageClipPropIsMask = c"OfxImageClipPropIsMask";
+    // OFX 1.5 colour management (ofxColour.h).
+    kOfxImageEffectPropColourManagementStyle = c"OfxImageEffectPropColourManagementStyle";
+    kOfxImageEffectPropColourManagementAvailableConfigs = c"OfxImageEffectPropColourManagementAvailableConfigs";
+    kOfxImageEffectPropColourManagementConfig = c"OfxImageEffectPropColourManagementConfig";
+    kOfxImageClipPropColourspace = c"OfxImageClipPropColourspace";
+    kOfxImageClipPropPreferredColourspaces = c"OfxImageClipPropPreferredColourspaces";
+    kOfxImageEffectActionGetOutputColourspace = c"OfxImageEffectActionGetOutputColourspace";
     kOfxImageClipPropFieldOrder = c"OfxImageClipPropFieldOrder";
     kOfxImageClipPropConnected = c"OfxImageClipPropConnected";
     kOfxImageClipPropContinuousSamples = c"OfxImageClipPropContinuousSamples";

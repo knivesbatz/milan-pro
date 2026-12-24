@@ -169,6 +169,7 @@ const AVERAGE: &str = "ofx:com.meridiannle.test.average@1";
 const GAIN_AHEAD: &str = "ofx:com.meridiannle.test.gain_ahead@1";
 const CROSSHAIR: &str = "ofx:com.meridiannle.test.crosshair@1";
 const CURVES: &str = "ofx:com.meridiannle.test.curves@1";
+const COLOUR: &str = "ofx:com.meridiannle.test.colour@1";
 
 fn picture() -> Rgba8Image {
     let (w, h) = (64usize, 36usize);
@@ -205,7 +206,9 @@ fn describe_through_the_host() {
     let b = &cache.binaries[0];
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     let ids: Vec<String> = b.plugins.iter().map(id_of).collect();
-    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS, PREVIOUS, AVERAGE, GAIN_AHEAD, CROSSHAIR, CURVES]);
+    assert_eq!(ids, [INVERT, GAIN, CRASH, HANG, DISSOLVE, SOLID, PARAMS, PREVIOUS, AVERAGE, GAIN_AHEAD, CROSSHAIR, CURVES, COLOUR]);
+    // OFX 1.5: the colour management style it declared.
+    assert_eq!((b.plugins[12].colour.as_str(), b.plugins[0].colour.as_str()), (colour::STYLE_CORE, ""));
     // R33 temporal and 10.24: what the describe actions said of temporal access and overlays.
     assert!(b.plugins[7].temporal && b.plugins[8].temporal && !b.plugins[0].temporal);
     assert!(is_temporal(PREVIOUS) && !is_temporal(GAIN));
@@ -235,6 +238,33 @@ fn describe_through_the_host() {
     assert_eq!((info.name, info.group, info.params[0].key), ("Test Gain", "Milan Test", "gain"));
     assert!(entries().iter().filter(|e| e.status == Status::Ok).count() >= 12);
     assert_eq!(entries().iter().find(|e| e.id == DISSOLVE).unwrap().kind, "OFX Transition");
+    close_hosts();
+}
+
+/// OFX 1.5 colour management: a Core plug-in that asks for ACEScct gets its Source in ACEScct (it passes it through
+/// only then, else it leaves black) and its output comes back in Milan's colourspace: in a float scene-linear project
+/// and in an 8-bit one, whose pictures go to it at its float depth.
+#[test]
+#[ignore]
+fn colour_managed_plugin_gets_the_colourspace_it_asks_for() {
+    let _registry = crate::ofx::registry_test_lock();
+    registered();
+    let mut e = eval_at(COLOUR, None, 0.0, 36.0);
+    e.vals.push(("ofx.cs", Val::T(colour::LIN_709.into())));
+    let src = crate::wide::WImage { size: [8, 4], px: (0..32).map(|i| [0.02 * i as f32, 0.5, 2.5, 1.0]).collect() };
+    let mut img = src.clone();
+    apply_wide(&mut img, &e);
+    assert!(failure(COLOUR).is_none(), "{:?}", failure(COLOUR));
+    for (a, b) in img.px.iter().zip(&src.px) {
+        for i in 0..4 {
+            assert!((a[i] - b[i]).abs() <= 2e-3 * b[i].abs().max(1.0), "linear {a:?} != {b:?}");
+        }
+    }
+    // An 8-bit picture is video, whatever the frame's values say.
+    let src8 = picture();
+    let mut img8 = src8.clone();
+    apply(&mut img8, &e);
+    assert!(max_diff(&img8, &src8) <= 1, "8-bit: {}", max_diff(&img8, &src8));
     close_hosts();
 }
 
@@ -749,7 +779,7 @@ fn crash_and_hang_are_contained() {
 fn a_panicking_host_is_reported() {
     let bin = test_bundle().join("MilanTest.ofx.bundle").join("Contents").join("Win64").join("MilanTest.ofx");
     let (mut c, n) = Conn::start(&bin).unwrap();
-    assert_eq!(n, 12);
+    assert_eq!(n, 13);
     assert!(matches!(c.request(&Req::Panic, Some(std::time::Duration::from_secs(5))), Err(client::Fail::Crashed(_))));
 }
 

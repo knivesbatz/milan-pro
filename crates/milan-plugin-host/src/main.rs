@@ -12,6 +12,8 @@ compile_error!("milan-plugin-host hosts 64-bit Windows OFX plug-ins (its variadi
 
 mod aex;
 mod clap;
+#[path = "../../milan-engine/src/ofx/colour.rs"]
+mod colour;
 mod dmo;
 mod editor;
 mod host;

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, c_int};
 use std::path::{Path, PathBuf};
+use crate::colour;
 use crate::ofx::*;
 use crate::proto::{Depth, InteractSize, Outcome, PVal, ParamDesc, ParamState, Parametric, PluginDesc, Render, Reply};
 use crate::suites::{self, Class, Effect, Frame, PV, Props, V, class, cstring, lock};
@@ -32,6 +33,11 @@ struct Instance {
     interact: Option<Box<crate::interact::Interact>>,
     /// Its parameters' own interacts (by parameter), made when the FX window first shows each.
     param_interacts: HashMap<String, Box<crate::interact::Interact>>,
+    /// OFX 1.5 colour management (`colour`): the style run (None: unmanaged), the colourspace of Milan's pictures and
+    /// the one its inputs get (converted at the float depths when it prefers another).
+    cm_style: &'static str,
+    cm_working: &'static str,
+    cm_input: &'static str,
 }
 
 pub struct Host {
@@ -185,6 +191,7 @@ impl Host {
             aex: None,
             temporal: false,
             overlay: 0,
+            colour: desc.props.s0(kOfxImageEffectPropColourManagementStyle),
         };
         if context.is_empty() {
             return Ok(out);
@@ -203,6 +210,9 @@ impl Host {
         }
         out.params = lock(&ctx.params.params).iter().map(|p| param_desc(&p.name, &p.kind, &p.props, Some(&lock(&p.value)))).collect();
         out.temporal = ctx.props.i0(kOfxImageEffectPropTemporalClipAccess).unwrap_or(0) != 0;
+        if let Some(style) = Some(ctx.props.s0(kOfxImageEffectPropColourManagementStyle)).filter(|s| !s.is_empty()) {
+            out.colour = style;
+        }
         out.overlay = if ctx.props.p0(kOfxImageEffectPluginPropOverlayInteractV2) != 0 {
             2
         } else if ctx.props.p0(kOfxImageEffectPluginPropOverlayInteractV1) != 0 {
@@ -365,9 +375,14 @@ impl Host {
             suites::Nested::new(p, base, slot, n as usize, time, r.temporal && room, animated)
         });
         let res = (|| {
+            let working = working_space(r);
             let (mut inst, fresh) = match self.instances.remove(&key) {
-                Some(i) => (i, false),
-                None => {
+                Some(i) if i.cm_working == working => (i, false),
+                old => {
+                    // A project whose working space changed: its colour management is negotiated again.
+                    if let Some(i) = old {
+                        self.destroy(key.1, i);
+                    }
                     self.evict();
                     (self.create(r, &ctx.context, frame)?, true)
                 }
@@ -480,7 +495,26 @@ impl Host {
             .filter(|p| class(&p.kind) != Class::None)
             .map(|p| (p.name.clone(), stored(&p.kind, &lock(&p.value))))
             .collect();
-        let res = self.render_actions(r.index, e, f, begin);
+        // OFX 1.5: inputs in the colourspace the plug-in asked for (float depths), its output back in Milan's.
+        if let Some(c) = colour::Convert::new(inst.cm_working, inst.cm_input) {
+            for &src in f.src.iter().take(r.inputs as usize) {
+                convert(c, src, f);
+            }
+        }
+        let res = self.render_actions(r.index, e, f, begin).map(|identity| {
+            if inst.cm_style == colour::STYLE_NONE {
+                return;
+            }
+            let made = if identity { inst.cm_input } else { self.output_colourspace(r.index, e, inst, f) };
+            if let Some(c) = lock(&e.clips).iter().find(|c| c.name == "Output") {
+                c.props.st(kOfxImageClipPropColourspace, &colour::told(made, inst.cm_style));
+            }
+            if matches!(f.depth, Depth::Float | Depth::Half) {
+                if let Some(c) = colour::Convert::new(made, inst.cm_working) {
+                    convert(c, f.dst, f);
+                }
+            }
+        });
         lock(&e.frame).live = false;
         // What the render wrote stays the plug-in's own: not reported as an edit, not set back next frame.
         for p in lock(&e.params.params).iter().filter(|p| class(&p.kind) != Class::None) {
@@ -493,7 +527,8 @@ impl Host {
         res
     }
 
-    fn render_actions(&self, index: u32, e: &Effect, f: &Frame, begin: bool) -> Result<(), String> {
+    /// The render action sequence; Ok(true) when an input passed through (identity).
+    fn render_actions(&self, index: u32, e: &Effect, f: &Frame, begin: bool) -> Result<bool, String> {
         let scale = [f.scale, f.scale];
         let window = V::I(vec![0, 0, f.w as c_int, f.h as c_int]);
         let rod = f.rod();
@@ -569,22 +604,46 @@ impl Host {
                 let n = f.w as usize * f.h as usize * f.depth.bpp();
                 // SAFETY: both regions are inside the mapping and do not overlap.
                 unsafe { std::ptr::copy_nonoverlapping(from as *const u8, f.dst as *mut u8, n) };
-                return Ok(());
+                return Ok(true);
             }
         }
         a.i(kOfxImageEffectPropSequentialRenderStatus, 0);
         a.i(kOfxImageEffectPropInteractiveRenderStatus, 0);
         a.i(kOfxImageEffectPropRenderQualityDraft, (f.scale < 1.0) as c_int);
         match self.call(index, kOfxImageEffectActionRender, e.handle(), Some(&a), None) {
-            kOfxStatOK => Ok(()),
+            kOfxStatOK => Ok(false),
             s => Err(format!("the render action failed ({}){}", status(s), messages())),
         }
     }
 
+    /// OFX 1.5: the colourspace the plug-in's output is in (`kOfxImageEffectActionGetOutputColourspace`, asked with
+    /// Milan's working space as the preference): what it answers, resolved to one Milan converts from, else (it
+    /// answered default) its first input's, or Milan's for a generator.
+    fn output_colourspace(&self, index: u32, e: &Effect, inst: &Instance, f: &Frame) -> &'static str {
+        let fallback = if f.src[0] != 0 { inst.cm_input } else { inst.cm_working };
+        let a = Props::default();
+        a.set(kOfxImageClipPropPreferredColourspaces, V::S(vec![cstring(&colour::told(inst.cm_working, inst.cm_style))]));
+        let out = Props::default();
+        out.st(kOfxImageClipPropColourspace, "");
+        if self.call(index, kOfxImageEffectActionGetOutputColourspace, e.handle(), Some(&a), Some(&out)) != kOfxStatOK {
+            return fallback;
+        }
+        let name = out.s0(kOfxImageClipPropColourspace);
+        if name.is_empty() || name.starts_with("OfxColourspace_") {
+            return fallback;
+        }
+        colour::resolve(&name, inst.cm_working).unwrap_or(fallback)
+    }
+
     /// A new instance of plug-in `r.index`, as its create instance action leaves it.
     fn create(&mut self, r: &Render, context: &str, f: Frame) -> Result<Instance, String> {
-        let (_, ctx, _) = self.descs.get(&r.index).ok_or("not described")?;
+        let (_, ctx, desc) = self.descs.get(&r.index).ok_or("not described")?;
+        let (style, working) = (colour::negotiate(&desc.colour), working_space(r));
         let props = ctx.props.copy();
+        if style != colour::STYLE_NONE {
+            props.st(kOfxImageEffectPropColourManagementStyle, style);
+            props.st(kOfxImageEffectPropColourManagementConfig, colour::CONFIG);
+        }
         props.s(kOfxPropType, kOfxTypeImageEffectInstance);
         props.st(kOfxImageEffectPropContext, context);
         props.i(kOfxPropIsInteractive, 0);
@@ -608,6 +667,10 @@ impl Host {
             p.s(kOfxImageClipPropFieldOrder, kOfxImageFieldNone);
             p.i(kOfxImageClipPropContinuousSamples, 0);
             p.i(kOfxImageClipPropConnected, connected.contains(&c.name.as_str()) as c_int);
+            // A mask or alpha-only clip has no colourspace.
+            if style != colour::STYLE_NONE && p.i0(kOfxImageClipPropIsMask).unwrap_or(0) == 0 {
+                p.st(kOfxImageClipPropColourspace, &colour::told(working, style));
+            }
             e.add_clip(&c.name, p);
         }
         {
@@ -629,12 +692,32 @@ impl Host {
             out.s(&cstring(&format!("OfxImageClipPropComponents_{}", c.name)), kOfxImageComponentRGBA);
             out.st(&cstring(&format!("OfxImageClipPropDepth_{}", c.name)), f.depth.ofx());
             out.d(&cstring(&format!("OfxImageClipPropPAR_{}", c.name)), &[f.par]);
+            out.set(&cstring(&format!("OfxImageClipPropPreferredColourspaces_{}", c.name)), V::S(Vec::new()));
         }
         out.d(kOfxImageEffectPropFrameRate, &[if r.fps > 0.0 { r.fps } else { 30.0 }]);
         out.s(kOfxImageEffectPropPreMultiplication, kOfxImagePreMultiplied);
         out.i(kOfxImageClipPropContinuousSamples, 0);
         out.i(kOfxImageEffectFrameVarying, 0);
         self.call(index, kOfxImageEffectActionGetClipPreferences, e.handle(), None, Some(&out));
+        // OFX 1.5: the colourspace its inputs get: the first it prefers that Milan converts to (float depths only).
+        let mut input = working;
+        if style != colour::STYLE_NONE {
+            let first = lock(&e.clips).iter().find(|c| c.name != "Output").map(|c| c.name.clone()).unwrap_or_default();
+            let mut preferred = out.get_s(&cstring(&format!("OfxImageClipPropPreferredColourspaces_{first}")));
+            if preferred.is_empty() {
+                preferred = lock(&e.clips)
+                    .iter()
+                    .find(|c| c.name == first)
+                    .map(|c| c.props.get_s(kOfxImageClipPropPreferredColourspaces))
+                    .unwrap_or_default();
+            }
+            if matches!(f.depth, Depth::Float | Depth::Half) {
+                input = colour::choose(&preferred, working);
+            }
+            for c in lock(&e.clips).iter().filter(|c| c.name != "Output" && c.props.i0(kOfxImageClipPropIsMask).unwrap_or(0) == 0) {
+                c.props.st(kOfxImageClipPropColourspace, &colour::told(input, style));
+            }
+        }
         // What the instance holds now: Milan's values are compared with these.
         let sent = lock(&e.params.params)
             .iter()
@@ -667,6 +750,9 @@ impl Host {
             owned: Default::default(),
             interact: None,
             param_interacts: HashMap::new(),
+            cm_style: style,
+            cm_working: working,
+            cm_input: input,
         })
     }
 
@@ -706,6 +792,26 @@ impl Host {
         for (k, i) in std::mem::take(&mut self.instances) {
             self.destroy(k.1, i);
         }
+    }
+}
+
+/// The colourspace of the pictures `r` carries (8-bit video when it names none Milan knows).
+fn working_space(r: &Render) -> &'static str {
+    colour::resolve(&r.colourspace, &r.colourspace).unwrap_or(colour::VIDEO)
+}
+
+/// Convert the picture at `at` (`f`'s size and depth) in place; integer depths are left as they are.
+fn convert(c: colour::Convert, at: usize, f: &Frame) {
+    if at == 0 {
+        return;
+    }
+    let n = f.w as usize * f.h as usize * 4;
+    // SAFETY: `at` is a picture of `f`'s size inside the mapping, aligned (the mapping is page-aligned and every
+    // picture a multiple of 16 bytes), and nothing else touches it during the render.
+    match f.depth {
+        Depth::Float => c.floats(unsafe { std::slice::from_raw_parts_mut(at as *mut f32, n) }),
+        Depth::Half => c.halves(unsafe { std::slice::from_raw_parts_mut(at as *mut u16, n) }),
+        Depth::Byte | Depth::Short => {}
     }
 }
 

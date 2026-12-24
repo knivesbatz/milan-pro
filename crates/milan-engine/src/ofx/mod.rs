@@ -11,6 +11,7 @@
 //! options, groups) follows the plug-in at run time (`layout`). Values a plug-in sets itself come back with each
 //! reply (`take_edits`) and are written to the project by the app.
 pub mod client;
+pub mod colour;
 pub mod overlay;
 pub mod parametric;
 pub mod proto;
@@ -24,6 +25,7 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use crate::plugins::{FxEval, ParamKind, ParamSpec, PluginInfo, PluginKind, Preset, Val};
 use crate::project::{Curve, Fx, Keyframe, Keyframes};
 use client::{Conn, Shm, lock};
+use colour::{f32_to_half, half_to_f32};
 pub use proto::Depth;
 pub use proto::{InteractSize, Parametric};
 use proto::{Outcome, PVal, ParamDesc, ParamState, PluginDesc, Render, Reply, Req};
@@ -896,8 +898,10 @@ fn layout_of(p: &Plugin, st: Option<&HashMap<String, ParamState>>, open: &dyn Fn
     out
 }
 
-/// Milan Pro sends Rec.709 video and does not provide OFX colour management. When a plug-in's input colour space
-/// choice is still at a default that is a camera log space, say so once (until dismissed): the text, None otherwise.
+/// Milan Pro sends Rec.709 video in an 8-bit project. When a plug-in's input colour space choice is still at a
+/// default that is a camera log space, say so once (until dismissed): the text, None otherwise. Colour-managed
+/// plug-ins get it too: OFX colour management tells them the colourspace, but one with its own Input Color Space
+/// choice (Spektrafilm) goes by that choice.
 pub fn colour_hint(plugin: &str, instance: &str, e: &FxEval) -> Option<String> {
     if lock(&HINTS).0.contains(plugin) {
         return None;
@@ -933,6 +937,28 @@ pub fn add_frame_vals(e: &mut FxEval, instance: &str, restored: bool, t: f64, fu
     e.vals.push(("ofx.par", Val::F(par as f32)));
     // A plug-in tried again after a failure renders its frames again (they are cached by their plan).
     e.vals.push(("ofx.gen", Val::F(generation() as f32)));
+}
+
+/// OFX 1.5: the colourspace (native config name) of the pictures a frame's OFX plug-ins get, from the project's
+/// working space (None: an 8-bit project).
+pub fn colourspace(wk: Option<&crate::wide::Working>) -> &'static str {
+    use crate::wide::{Enc, Prim};
+    let Some(w) = wk else { return colour::VIDEO };
+    match (w.enc, w.prim) {
+        (Enc::Linear, Prim::Ap0) => colour::ACES2065,
+        (Enc::Linear, Prim::Ap1) => colour::ACESCG,
+        (Enc::Linear, _) => colour::LIN_709,
+        (Enc::Cc, _) => colour::ACESCC,
+        (Enc::Cct, _) => colour::ACESCCT,
+        (Enc::Video, _) => colour::VIDEO,
+    }
+}
+
+/// `colourspace` on an OFX plug-in's frame values (the planner adds it beside `add_frame_vals`).
+pub fn add_colourspace(e: &mut FxEval, wk: Option<&crate::wide::Working>) {
+    if is_hosted(e.id) {
+        e.vals.push(("ofx.cs", Val::T(colourspace(wk).to_string())));
+    }
 }
 
 /// `fx` holds values of its own (it was rendered, edited, loaded or made from a preset): they win over what the
@@ -1078,6 +1104,7 @@ fn request(p: &Plugin, e: &FxEval, size: [usize; 2]) -> Render {
         restored: e.on("ofx.restored"),
         animated: curves(e).map_or_else(Vec::new, |fx| animated_names(&p.desc, &fx)),
         range: e.vals.iter().any(|v| v.0 == "ofx.range1").then(|| [e.f("ofx.range0") as f64, e.f("ofx.range1") as f64]),
+        colourspace: Some(e.t("ofx.cs")).filter(|c| !c.is_empty()).unwrap_or(colour::VIDEO).to_string(),
         ..Default::default()
     }
 }
@@ -1210,36 +1237,6 @@ pub fn press(ctx: Option<&crate::Repaint>, fx: &Fx, at: f64, button: &str, size:
 /// Bytes per pixel in shared memory.
 fn bpp(depth: Depth) -> usize {
     depth.bpp()
-}
-
-fn f32_to_half(v: f32) -> u16 {
-    let b = v.to_bits();
-    let (s, e, m) = (((b >> 16) & 0x8000) as u16, ((b >> 23) & 0xff) as i32 - 112, b & 0x7f_ffff);
-    if e >= 31 {
-        return s | 0x7c00;
-    }
-    if e <= 0 {
-        // Too small for a normal half: a subnormal, or zero.
-        return if e < -10 { s } else { s | ((((m | 0x80_0000) >> (1 - e)) + 0x1000) >> 13) as u16 };
-    }
-    // Rounded to nearest; a carry out of the mantissa rightly bumps the exponent.
-    s | ((((e as u32) << 10) | (m >> 13)) + ((m >> 12) & 1)) as u16
-}
-
-fn half_to_f32(h: u16) -> f32 {
-    let (e, m) = ((h >> 10) & 31, (h & 1023) as u32);
-    let v = match e {
-        0 => m as f32 * 2f32.powi(-24),
-        31 => {
-            if m == 0 {
-                f32::INFINITY
-            } else {
-                f32::NAN
-            }
-        }
-        _ => f32::from_bits(((e as u32 + 112) << 23) | (m << 13)),
-    };
-    if h & 0x8000 != 0 { -v } else { v }
 }
 
 /// Threads for converting a picture of `n` pixels: one for small ones, else up to 8 (a 1080p float frame is 33 MB).
@@ -1392,12 +1389,15 @@ fn with_host(binary: &Path, f: impl FnOnce(&mut Conn) -> Result<Reply, client::F
 
 /// A picture that travels to a plug-in host: Milan's 8-bit pictures, and (R40b) a float project's.
 trait Frame {
+    /// Float working values (`wide::WImage`); else 8-bit video, whatever the project's working space.
+    const WIDE: bool;
     fn dims(&self) -> [usize; 2];
     fn put_rows(&self, depth: Depth, out: &mut [u8]);
     fn take_rows(&mut self, out: &[u8], depth: Depth);
 }
 
 impl Frame for Rgba8Image {
+    const WIDE: bool = false;
     fn dims(&self) -> [usize; 2] {
         self.size
     }
@@ -1414,6 +1414,7 @@ impl Frame for Rgba8Image {
 /// R40b: a float picture goes to the plug-in as it is at its float depths (values outside 0..1 kept), clamped at 8
 /// and 16 bits.
 impl Frame for crate::wide::WImage {
+    const WIDE: bool = true;
     fn dims(&self) -> [usize; 2] {
         self.size
     }
@@ -1563,6 +1564,9 @@ fn exchange<F: Frame>(
     let depth = r.depth;
     let n = img.dims()[0] * img.dims()[1] * bpp(depth);
     r.inputs = source as u32 + second.is_some() as u32;
+    if !F::WIDE {
+        r.colourspace = colour::VIDEO.to_string();
+    }
     let out = r.inputs as usize * n;
     let aex = p.desc.aex.is_some();
     let size = img.dims();

@@ -642,6 +642,7 @@ fn evals(chain: &[Fx], t: f64, full_h: u32, p: &VideoPlan, len: f64) -> Vec<FxEv
     let frame = |f: &Fx, mut e: FxEval| {
         crate::aex::note_blob(f);
         crate::ofx::add_frame_vals(&mut e, &f.id, crate::ofx::restored(f), t, full_h as f64, p.fps, p.par);
+        crate::ofx::add_colourspace(&mut e, p.working.as_deref());
         // R33 temporal: its keyframes (parameters at other times) and its input's frame range.
         crate::ofx::add_curves(&mut e, f);
         crate::ofx::add_range(&mut e, 0.0, ((len * p.fps).ceil() - 1.0).max(0.0));
@@ -863,6 +864,7 @@ pub fn frame_plan_alone(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                     // R33b: an OFX generator is an instance of its own, at its media time, drawn at the project size.
                     if let Some(gf) = &e.generator {
                         crate::ofx::add_frame_vals(&mut g, &gf.id, crate::ofx::restored(gf), st, p.h as f64, p.fps, p.par);
+                        crate::ofx::add_colourspace(&mut g, p.working.as_deref());
                         crate::ofx::add_curves(&mut g, gf);
                     }
                     let gt = if generate::animated(&g) { st + dt } else { 0.0 };
@@ -897,6 +899,7 @@ pub fn frame_plan_alone(p: &VideoPlan, n: i64, dt: f64) -> FramePlan {
                 let kind = |tr: &crate::project::Transition| {
                     plugins::eval_transition(tr).map(|mut k| {
                         crate::ofx::add_frame_vals(&mut k, &format!("{}.tr", c.id), true, la, p.h as f64, p.fps, p.par);
+                        crate::ofx::add_colourspace(&mut k, p.working.as_deref());
                         k
                     })
                 };

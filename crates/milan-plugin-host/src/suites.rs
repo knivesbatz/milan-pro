@@ -1700,6 +1700,9 @@ pub fn host_props() -> Box<Props> {
     p.i(kOfxImageEffectHostPropIsBackground, probing as c_int);
     // 10.24: overlays drawn through the OFX 1.5 draw suite (no OpenGL context in this process).
     p.i(kOfxImageEffectPropSupportsOverlays, 1);
+    // OFX 1.5 colour management: the Core style of the native config (`crate::colour`; no OCIO).
+    p.st(kOfxImageEffectPropColourManagementStyle, crate::colour::STYLE_CORE);
+    p.set(kOfxImageEffectPropColourManagementAvailableConfigs, V::S(vec![cstring(crate::colour::CONFIG)]));
     p.i(kOfxImageEffectPropSupportsMultiResolution, 0);
     p.i(kOfxImageEffectPropSupportsTiles, 0);
     // A filter's Source at other times comes from Milan (`Nested`).

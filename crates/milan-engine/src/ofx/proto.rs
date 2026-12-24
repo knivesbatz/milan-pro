@@ -176,6 +176,9 @@ pub struct Render {
     /// Milan answers `Reply::NeedFrame` (an OFX plug-in that asks for its input at other times gets it).
     #[serde(default)]
     pub temporal: bool,
+    /// OFX 1.5: the colourspace of the pictures (`colour`, a native config name; "" is 8-bit video).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub colourspace: String,
 }
 
 /// The pixel depth of the pictures in shared memory (RGBA, premultiplied).
@@ -501,6 +504,9 @@ pub struct PluginDesc {
     /// OverlayInteractV2 (the draw suite).
     #[serde(default)]
     pub overlay: u8,
+    /// OFX 1.5: the colour management style it declared (`kOfxImageEffectPropColourManagementStyle`; "" none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub colour: String,
 }
 
 /// What is known about an AE-format effect (`docs/AE_PREMIERE_PLUGINS.md` §4.1, §4.7).

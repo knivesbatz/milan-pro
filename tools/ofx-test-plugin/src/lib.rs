@@ -58,7 +58,7 @@ unsafe fn load() -> OfxStatus {
     kOfxStatOK
 }
 
-const LABELS: [&CStr; 12] = [
+const LABELS: [&CStr; 13] = [
     c"Test Invert",
     c"Test Gain",
     c"Test Crash",
@@ -71,6 +71,7 @@ const LABELS: [&CStr; 12] = [
     c"Test Gain Ahead",
     c"Test Crosshair",
     c"Test Curves",
+    c"Test Colour",
 ];
 const DISSOLVE: usize = 4;
 const SOLID: usize = 5;
@@ -80,6 +81,9 @@ const AVERAGE: usize = 8;
 const GAIN_AHEAD: usize = 9;
 const CROSSHAIR: usize = 10;
 const CURVES: usize = 11;
+/// OFX 1.5 colour management (Core): it asks for ACEScct and passes its Source through only when it gets ACEScct
+/// (black otherwise), its output in the same colourspace (it answers the output colourspace action by default).
+const COLOUR: usize = 12;
 
 unsafe fn params() -> &'static OfxParameterSuiteV1 {
     unsafe { &*PARAMS.load(Ordering::Acquire) }
@@ -211,6 +215,10 @@ unsafe fn describe(which: usize, fx: OfxImageEffectHandle) -> OfxStatus {
         }
         if which == CROSSHAIR {
             (props().propSetPointer)(p, kOfxImageEffectPluginPropOverlayInteractV2.as_ptr(), 0, overlay_main as *mut c_void);
+        }
+        if which == COLOUR {
+            (props().propSetString)(p, kOfxImageEffectPropColourManagementStyle.as_ptr(), 0, c"OfxImageEffectColourManagementCore".as_ptr());
+            (props().propSetString)(p, kOfxImageEffectPropColourManagementAvailableConfigs.as_ptr(), 0, c"ofx-native-v1.5_aces-v1.3_ocio-v2.3".as_ptr());
         }
     }
     kOfxStatOK
@@ -762,6 +770,13 @@ unsafe fn render(which: usize, fx: OfxImageEffectHandle, args: OfxPropertySetHan
         if which == AVERAGE {
             return mean(fx, t, &[-2.0, -1.0, 0.0, 1.0, 2.0]);
         }
+        if which == COLOUR {
+            let (mut clip, mut cp, mut cs) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut::<c_char>());
+            (effect().clipGetHandle)(fx, kOfxImageEffectSimpleSourceClipName.as_ptr(), &mut clip, &mut cp);
+            (props().propGetString)(cp, kOfxImageClipPropColourspace.as_ptr(), 0, &mut cs);
+            // The host cleared Output: left black unless the Source is in ACEScct.
+            return if !cs.is_null() && CStr::from_ptr(cs) == c"ACEScct" { mean(fx, t, &[0.0]) } else { kOfxStatOK };
+        }
         if which == PARAMS_FX {
             let mut scale = 0.0;
             (props().propGetDouble)(args, kOfxImageEffectPropRenderScale.as_ptr(), 0, &mut scale);
@@ -937,6 +952,9 @@ unsafe fn main_entry(which: usize, action: *const c_char, handle: *const c_void,
             render(which, fx, args)
         } else if a == kOfxImageEffectActionGetFramesNeeded && which == AVERAGE {
             frames_needed(fx, args, out)
+        } else if a == kOfxImageEffectActionGetClipPreferences && which == COLOUR {
+            (props().propSetString)(out, c"OfxImageClipPropPreferredColourspaces_Source".as_ptr(), 0, c"ACEScct".as_ptr());
+            kOfxStatOK
         } else {
             kOfxStatReplyDefault
         }
@@ -962,10 +980,11 @@ entries!(
     entry8 = 8,
     entry9 = 9,
     entry10 = 10,
-    entry11 = 11
+    entry11 = 11,
+    entry12 = 12
 );
 
-struct Plugins([OfxPlugin; 12]);
+struct Plugins([OfxPlugin; 13]);
 // SAFETY: read-only after construction; the pointers are to static strings.
 unsafe impl Sync for Plugins {}
 
@@ -994,6 +1013,7 @@ static PLUGINS: Plugins = Plugins([
     plugin(c"com.meridiannle.test.gain_ahead", entry9),
     plugin(c"com.meridiannle.test.crosshair", entry10),
     plugin(c"com.meridiannle.test.curves", entry11),
+    plugin(c"com.meridiannle.test.colour", entry12),
 ]);
 
 #[unsafe(no_mangle)]
