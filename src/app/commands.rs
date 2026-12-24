@@ -415,17 +415,26 @@ impl MeridianApp {
             self.save_prefs();
             return;
         }
-        let fx = if d.restore {
-            self.message = Some("New audio tracks will start with the original default FX.".into());
-            None
+        let (fx, defaults) = if d.restore {
+            self.message = Some("New audio tracks will start with the original defaults.".into());
+            (None, crate::project::AudioDefaults::default())
         } else {
-            let Some((_, i)) = self.project.find_track(&d.track).filter(|f| !f.0 && d.track_fx) else { return };
-            let fx = self.project.timeline.audio_tracks[i].fx.clone();
-            self.message = Some(format!("New audio tracks will start with the FX of track {} ({} plug-ins).", i + 1, fx.len()));
-            Some(fx)
+            let Some((_, i)) = self.project.find_track(&d.track).filter(|f| !f.0) else { return };
+            let t = &self.project.timeline.audio_tracks[i];
+            self.message = Some(format!("New audio tracks will start with the chosen properties of track {}.", i + 1));
+            let defaults = crate::project::AudioDefaults {
+                volume: d.volume.then_some(t.volume),
+                pan_type: d.pan_type.then_some(t.pan_type),
+                monitor: d.monitor.then_some(t.monitor),
+                height: d.height.then_some(t.height),
+                automation: d.automation.then_some(t.automation),
+            };
+            // Track FX unchecked: new tracks keep the chain they had.
+            (if d.track_fx { Some(t.fx.clone()) } else { self.prefs.default_track_fx.clone() }, defaults)
         };
         crate::project::set_default_track_fx(fx.clone());
-        self.prefs.default_track_fx = fx;
+        crate::project::set_default_audio_track(defaults.clone());
+        (self.prefs.default_track_fx, self.prefs.default_audio_track) = (fx, defaults);
         self.save_prefs();
     }
 

@@ -438,6 +438,7 @@ impl MeridianApp {
             // Before the first project: its audio track starts with this chain.
             crate::project::set_default_track_fx(prefs.default_track_fx.clone());
             crate::project::set_default_video_track(prefs.default_video_track.clone());
+            crate::project::set_default_audio_track(prefs.default_audio_track.clone());
             ui::keymap::set_overrides(&prefs.keys);
             crate::logger::set_privacy(prefs.crash_privacy);
             // R49: Normalize peak level, and the Display page's envelope, snap and icon colours.

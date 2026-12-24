@@ -99,6 +99,8 @@ pub struct Prefs {
     pub default_track_fx: Option<Vec<crate::project::Fx>>,
     /// R18b: what new video tracks start with (video track Set Default Track Properties).
     pub default_video_track: crate::project::VideoDefaults,
+    /// What new audio tracks start with besides their FX (audio track Set Default Track Properties).
+    pub default_audio_track: crate::project::AudioDefaults,
     /// Preferences › Audio Device: the recording input (device name; None = the Windows default) and the recording
     /// latency offset, how many milliseconds earlier recorded events are placed.
     pub record_input: Option<String>,
@@ -470,6 +472,7 @@ impl Default for Prefs {
             cursor_preview: 3.0,
             default_track_fx: None,
             default_video_track: Default::default(),
+            default_audio_track: Default::default(),
             record_input: None,
             record_offset_ms: 0.0,
             device_type: crate::audio::DeviceType::SoundMapper,
@@ -1338,8 +1341,16 @@ mod tests {
                 composite: Some(crate::project::Composite::Add),
                 fx: Some(Vec::new()),
             },
+            default_audio_track: crate::project::AudioDefaults {
+                volume: Some(0.5),
+                pan_type: Some(crate::project::PanType::default()),
+                monitor: Some(crate::project::Monitor::default()),
+                height: Some(60.0),
+                automation: Some(crate::project::AutoMode::default()),
+            },
             ..Default::default()
         };
+        assert_eq!(d.default_audio_track, crate::project::AudioDefaults::default());
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&v).unwrap()).unwrap(), v);
         // R21a: old preferences take the best graphics adapter (automatic); a chosen one, or Off, reads back.
         assert_eq!(d.gpu, "");
@@ -1468,6 +1479,7 @@ mod tests {
             cursor_preview: 1.5,
             default_track_fx: Some(Vec::new()),
             default_video_track: VideoDefaults { height: Some(80.0), composite: Some(Composite::Add), fx: Some(Vec::new()) },
+            default_audio_track: crate::project::AudioDefaults { volume: Some(0.7), height: Some(50.0), ..Default::default() },
             record_input: Some("Microphone (USB)".into()),
             record_offset_ms: 12.5,
             device_type: crate::audio::DeviceType::Exclusive,

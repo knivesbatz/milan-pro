@@ -56,6 +56,9 @@ impl MeridianApp {
         if p.default_track_fx != old.default_track_fx {
             crate::project::set_default_track_fx(p.default_track_fx.clone());
         }
+        if p.default_audio_track != old.default_audio_track {
+            crate::project::set_default_audio_track(p.default_audio_track.clone());
+        }
         if p.default_video_track != old.default_video_track {
             crate::project::set_default_video_track(p.default_video_track.clone());
         }

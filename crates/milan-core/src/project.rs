@@ -2501,13 +2501,63 @@ pub fn set_default_video_track(d: VideoDefaults) {
     *DEFAULT_VIDEO_TRACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
 }
 
-/// A new track the user inserts (Insert › Video / Audio Track, a drop that needs one): `Track::new` with the video
-/// defaults applied (audio tracks get their default FX in `Track::new`).
+/// Audio track Set Default Track Properties (VEGAS: Volume, Pan Type, Input monitor, Height and Automation mode; its
+/// Track FX are `Prefs::default_track_fx`); None = the built-in default.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioDefaults {
+    pub volume: Option<f32>,
+    #[serde(deserialize_with = "lenient")]
+    pub pan_type: Option<PanType>,
+    #[serde(deserialize_with = "lenient")]
+    pub monitor: Option<Monitor>,
+    pub height: Option<f32>,
+    #[serde(deserialize_with = "lenient")]
+    pub automation: Option<AutoMode>,
+}
+
+impl AudioDefaults {
+    /// New audio track `t` as these defaults set it.
+    pub fn apply(&self, t: &mut Track) {
+        if let Some(v) = self.volume {
+            t.volume = v;
+        }
+        if let Some(p) = self.pan_type {
+            t.pan_type = p;
+        }
+        if let Some(m) = self.monitor {
+            t.monitor = m;
+        }
+        if let Some(h) = self.height {
+            t.height = h;
+        }
+        if let Some(a) = self.automation {
+            t.automation = a;
+        }
+    }
+}
+
+/// The app's audio Set Default Track Properties (`Prefs::default_audio_track`).
+static DEFAULT_AUDIO_TRACK: std::sync::Mutex<Option<AudioDefaults>> = std::sync::Mutex::new(None);
+
+pub fn set_default_audio_track(d: AudioDefaults) {
+    *DEFAULT_AUDIO_TRACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
+}
+
+/// A new track the user inserts (Insert › Video / Audio Track, a drop that needs one): `Track::new` with the video or
+/// audio defaults applied (audio tracks get their default FX in `Track::new`).
 pub fn inserted_track(name: &str, kind: TrackKind) -> Track {
     let mut t = Track::new(name, kind);
-    if kind == TrackKind::Video {
-        if let Some(d) = DEFAULT_VIDEO_TRACK.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            d.apply(&mut t);
+    match kind {
+        TrackKind::Video => {
+            if let Some(d) = DEFAULT_VIDEO_TRACK.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                d.apply(&mut t);
+            }
+        }
+        TrackKind::Audio => {
+            if let Some(d) = DEFAULT_AUDIO_TRACK.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                d.apply(&mut t);
+            }
         }
     }
     t
@@ -2862,6 +2912,19 @@ pub fn smpte(seconds: f64, rate: f64, nominal: u64, drop: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audio Set Default Track Properties: the checked properties land on a new audio track; unchecked ones keep
+    /// the built-in defaults.
+    #[test]
+    fn audio_defaults_apply_what_was_chosen() {
+        let mut t = Track::new("Audio 1", TrackKind::Audio);
+        let d = AudioDefaults { volume: Some(0.5), monitor: Some(Monitor::On), height: Some(90.0), ..Default::default() };
+        d.apply(&mut t);
+        assert_eq!((t.volume, t.monitor, t.height, t.pan_type, t.automation), (0.5, Monitor::On, 90.0, PanType::Balance0, AutoMode::Read));
+        let back: AudioDefaults = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+        assert_eq!(serde_json::from_str::<AudioDefaults>(r#"{"pan_type":"NoSuchPan"}"#).unwrap(), AudioDefaults::default());
+    }
 
     /// 14.14: loudness and scene changes are saved with the media and loaded back; older files load without them; the
     /// scene changes show as "Scene n" media markers among the file's own, in time order.
