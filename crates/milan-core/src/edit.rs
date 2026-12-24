@@ -7295,6 +7295,12 @@ mod tests {
         assert!(switch_take(&mut p, false, 3.0, None, 1));
         let a = &takes_of(&p.timeline.audio_tracks[0])[2];
         assert_eq!((a.0, a.1, a.2), (3.0, 6.0, 1));
+        // A Ctrl choice crossfades the sound over the cut-to-overlap length, as it does the picture.
+        let id = p.timeline.audio_tracks[0].id.clone();
+        assert!(audio_transition(&mut p, &id, 3.0, 0.5, (Curve::Smooth, Curve::Smooth)));
+        let c = &p.timeline.audio_tracks[0].clips;
+        let (x, y) = (&c[1], &c[2]);
+        assert!(x.position + x.duration > y.position + 0.4 && x.fade_out > 0.4 && y.fade_in > 0.4, "the takes overlap and crossfade");
     }
 
     /// A time selection gets the take in every multicamera event in it that has it, cut at its edges.

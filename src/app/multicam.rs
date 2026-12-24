@@ -61,7 +61,8 @@ impl MeridianApp {
     }
 
     /// Choose take `k` (from 0) at the cursor, crossfading into it with `xfade` (over Preferences › Editing ›
-    /// Cut-to-overlap conversion): VEGAS's click on a take or number key in multicamera editing. Stopped with a time
+    /// Cut-to-overlap conversion, the multicamera audio too): VEGAS's click on a take or number key in multicamera
+    /// editing. Stopped with a time
     /// selection, the selection gets the take. The multicamera audio follows with Edit Multicamera Audio with Video.
     pub(super) fn choose_take(&mut self, k: usize, xfade: bool) {
         let t = self.quantized(self.project.timeline.cursor_position);
@@ -71,10 +72,16 @@ impl MeridianApp {
             let video = edit::switch_take(p, true, t, range, k);
             let audio = audio && edit::switch_take(p, false, t, range, k);
             if video && xfade && range.is_none() {
-                // shortcut: the sound cuts where the picture crossfades; overlap the audio too if users ask.
                 if let Some((ti, _)) = edit::multicam_at(&p.timeline, true, t) {
                     let id = p.timeline.video_tracks[ti].id.clone();
                     edit::set_transition(p, &id, t, Transition { plugin: "milan.tr.dissolve".into(), ..Default::default() }, overlap, true);
+                }
+            }
+            // The sound crossfades with the picture, over the same overlap.
+            if audio && xfade && range.is_none() {
+                if let Some((ti, _)) = edit::multicam_at(&p.timeline, false, t) {
+                    let id = p.timeline.audio_tracks[ti].id.clone();
+                    edit::audio_transition(p, &id, t, overlap, (crate::project::Curve::Smooth, crate::project::Curve::Smooth));
                 }
             }
             video || audio

@@ -24,6 +24,8 @@ the minor number for feature releases, the patch number for fixes.
   [docs/MANUAL.md](docs/MANUAL.md); Help › Download User Manual opens it.
 
 ### Fixed
+- Multicamera editing: a Ctrl choice now crossfades the multicamera audio too (with Edit Multicamera Audio with
+  Video on), instead of cutting the sound where the picture dissolves.
 - In a 32-bit float project, an OFX plug-in that reads other frames (denoisers, echoes, frame blends) now gets them
   in float, in the project's working space. It used to get them as 8-bit video, which looked wrong in linear-light
   and ACES projects.
