@@ -4583,7 +4583,7 @@ pub fn split_for_insert(p: &mut Project, at: f64, tracks: &[String], all: bool) 
 }
 
 /// R18b: Insert › Slideshow (VEGAS 23's Slideshow Creator): how the pictures are laid out.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Slideshow {
     /// Each picture's length, and how much neighbours overlap (the transition's length).
     pub len: f64,
@@ -4591,20 +4591,79 @@ pub struct Slideshow {
     /// The transitions between pictures, used in turn (or at random); none: a plain crossfade.
     pub transitions: Vec<Transition>,
     pub random: bool,
+    /// The Rotate buttons: quarter turns clockwise, by picture file (0 to 3; a file not listed stays as it is). They
+    /// turn the picture in Project Media (Media Properties › Rotation, `MediaItem::turn`), so it decodes turned.
+    pub rotations: Vec<(std::path::PathBuf, u8)>,
+    /// The pan/zoom style each picture moves with.
+    pub motion: SlideMotion,
+}
+
+/// R18b: the Slideshow Creator's pan/zoom styles, as Pan/Crop keyframes over each picture (a slow Ken Burns move).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SlideMotion {
+    #[default]
+    None,
+    ZoomIn,
+    ZoomOut,
+    PanLeftToRight,
+    PanRightToLeft,
+    /// One of the four at random, picture by picture.
+    Random,
+}
+
+impl SlideMotion {
+    pub const ALL: [SlideMotion; 6] =
+        [SlideMotion::None, SlideMotion::ZoomIn, SlideMotion::ZoomOut, SlideMotion::PanLeftToRight, SlideMotion::PanRightToLeft, SlideMotion::Random];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SlideMotion::None => "None",
+            SlideMotion::ZoomIn => "Zoom In",
+            SlideMotion::ZoomOut => "Zoom Out",
+            SlideMotion::PanLeftToRight => "Pan Left to Right",
+            SlideMotion::PanRightToLeft => "Pan Right to Left",
+            SlideMotion::Random => "Random",
+        }
+    }
+
+    /// The move's (zoom, pan) at its start and end: zoom 1 is the whole picture, pan -1 ..= 1 how far the smaller
+    /// frame sits from the centre towards the picture's right.
+    fn ends(self) -> Option<[(f32, f32); 2]> {
+        const Z: f32 = 0.8;
+        match self {
+            SlideMotion::None | SlideMotion::Random => None,
+            SlideMotion::ZoomIn => Some([(1.0, 0.0), (Z, 0.0)]),
+            SlideMotion::ZoomOut => Some([(Z, 0.0), (1.0, 0.0)]),
+            SlideMotion::PanLeftToRight => Some([(Z, -1.0), (Z, 1.0)]),
+            SlideMotion::PanRightToLeft => Some([(Z, 1.0), (Z, -1.0)]),
+        }
+    }
+}
+
+/// The Pan/Crop frame `zoom` of the whole picture, moved `pan` (-1 ..= 1) of the way the smaller frame can go towards
+/// the picture's right.
+pub fn slide_frame(zoom: f32, pan: f32) -> PanCrop {
+    PanCrop { cx: 0.5 + pan * (1.0 - zoom) * 0.5, w: zoom, h: zoom, ..Default::default() }
 }
 
 /// R18b: the pictures among pool media `idxs` (in that order) as a slideshow from `at` on video track `track` (the
 /// first one when None; a new one when there is none): each `len` long, overlapping the one before by `overlap` with a
-/// crossfade or the next transition. The new ids; empty (nothing changed) when the track is locked or no picture is
-/// usable.
+/// crossfade or the next transition, turned as the Rotate buttons said and moving in the pan/zoom style. The new ids;
+/// empty (nothing changed) when the track is locked or no picture is usable.
 pub fn insert_slideshow(p: &mut Project, idxs: &[usize], track: Option<usize>, at: f64, s: &Slideshow) -> Vec<String> {
-    let pics: Vec<MediaItem> =
-        idxs.iter().filter_map(|&i| p.media_pool.get(i)).filter(|m| m.media_type == MediaType::Image && m.generator.is_none()).cloned().collect();
-    let tl = &mut p.timeline;
-    let i = track.unwrap_or(0).min(tl.video_tracks.len());
-    if pics.is_empty() || s.len <= 0.0 || tl.video_tracks.get(i).is_some_and(|t| t.locked) {
+    let random = || uuid::Uuid::new_v4().as_u128();
+    let is_pic = |m: &MediaItem| m.media_type == MediaType::Image && m.generator.is_none();
+    let i = track.unwrap_or(0).min(p.timeline.video_tracks.len());
+    if !idxs.iter().filter_map(|&i| p.media_pool.get(i)).any(is_pic) || s.len <= 0.0 || p.timeline.video_tracks.get(i).is_some_and(|t| t.locked) {
         return Vec::new();
     }
+    for m in idxs.iter().filter_map(|&i| p.media_pool.get(i)).filter(|m| is_pic(m)).cloned().collect::<Vec<_>>() {
+        for _ in 0..s.rotations.iter().find(|r| r.0 == m.path).map_or(0, |r| r.1 % 4) {
+            media_ops::rotate_media(p, std::slice::from_ref(&m.id), true);
+        }
+    }
+    let pics: Vec<MediaItem> = idxs.iter().filter_map(|&i| p.media_pool.get(i)).filter(|m| is_pic(m)).cloned().collect();
+    let tl = &mut p.timeline;
     if i == tl.video_tracks.len() {
         tl.add_video_track();
     }
@@ -4613,13 +4672,21 @@ pub fn insert_slideshow(p: &mut Project, idxs: &[usize], track: Option<usize>, a
     for (k, m) in pics.iter().enumerate() {
         let mut c = Clip::from_media(m, at.max(0.0) + k as f64 * (s.len - overlap));
         (c.duration, c.out_point) = (s.len, s.len);
+        let motion = match s.motion {
+            SlideMotion::Random => SlideMotion::ALL[1 + (random() % 4) as usize],
+            other => other,
+        };
+        let key = |t: f64, (zoom, pan): (f32, f32)| Keyframe { t, v: slide_frame(zoom, pan), curve: Curve::Linear };
+        if let Some([a, b]) = motion.ends() {
+            c.pan_crop.keys = vec![key(0.0, a), key(s.len, b)];
+        }
         if overlap > 0.0 && k + 1 < pics.len() {
             c.fade_out = overlap;
         }
         if overlap > 0.0 && k > 0 {
             c.fade_in = overlap;
             let n = s.transitions.len();
-            let pick = if s.random { (uuid::Uuid::new_v4().as_u128() % n.max(1) as u128) as usize } else { (k - 1) % n.max(1) };
+            let pick = if s.random { (random() % n.max(1) as u128) as usize } else { (k - 1) % n.max(1) };
             c.transition = s.transitions.get(pick).cloned();
         }
         ids.push(c.id.clone());
@@ -7440,6 +7507,35 @@ mod tests {
         assert!(!audio_transition(&mut p, &v, 0.0, 1.0, (Curve::Fast, Curve::Fast)), "audio tracks only");
     }
 
+    /// R18b: the Slideshow Creator's Rotate buttons turn the picture in Project Media (on its side, its width and
+    /// height swap); its pan/zoom styles become Pan/Crop keys over each picture: a zoom ends on the middle 80 %, a pan
+    /// crosses the picture.
+    #[test]
+    fn slideshow_rotation_and_pan_zoom() {
+        let mut p = Project::new("t");
+        for (i, name) in ["a.png", "b.png"].into_iter().enumerate() {
+            let m = MediaItem {
+                id: format!("m{i}"),
+                path: name.into(),
+                name: name.into(),
+                media_type: MediaType::Image,
+                width: Some(400),
+                height: Some(300),
+                ..Default::default()
+            };
+            p.media_pool.push(m);
+        }
+        let s = Slideshow { len: 5.0, rotations: vec![("b.png".into(), 3)], motion: SlideMotion::ZoomIn, ..Default::default() };
+        insert_slideshow(&mut p, &[0, 1], None, 0.0, &s);
+        let m = &p.media_pool;
+        assert_eq!((m[0].turn, m[1].turn, m[1].width, m[1].height), (0, 270, Some(300), Some(400)));
+        let c = &p.timeline.video_tracks[0].clips;
+        let k: Vec<_> = c[1].pan_crop.keys.iter().map(|k| (k.t, k.v)).collect();
+        assert_eq!(k, [(0.0, PanCrop::default()), (5.0, PanCrop { w: 0.8, h: 0.8, ..Default::default() })]);
+        assert!((slide_frame(0.8, 1.0).cx - 0.6).abs() < 1e-6, "a pan's frame reaches the right edge");
+        assert!(SlideMotion::ALL.iter().all(|m| m.ends().is_some() == !matches!(m, SlideMotion::None | SlideMotion::Random)));
+    }
+
     /// R18b: Insert › Slideshow lays the pictures out at a fixed length, each overlapping the one before with the next
     /// transition; a locked track refuses it. Adjustment tracks and events insert; Resize Generated Media matches the
     /// project's size.
@@ -7453,7 +7549,7 @@ mod tests {
             p.media_pool.push(MediaItem { id: format!("m{i}"), path: name.into(), name: name.into(), media_type: kind, ..Default::default() });
         }
         let wipe = Transition { plugin: "milan.tr.linear_wipe".into(), ..Default::default() };
-        let s = Slideshow { len: 4.0, overlap: 1.0, transitions: vec![wipe.clone()], random: false };
+        let s = Slideshow { len: 4.0, overlap: 1.0, transitions: vec![wipe.clone()], ..Default::default() };
         let ids = insert_slideshow(&mut p, &[0, 1, 2, 3], None, 2.0, &s);
         assert_eq!(ids.len(), 3, "the sound is not a picture");
         let c = &p.timeline.video_tracks[0].clips;
@@ -7462,6 +7558,7 @@ mod tests {
             [(2.0, 4.0, 0.0, 1.0), (5.0, 4.0, 1.0, 1.0), (8.0, 4.0, 1.0, 0.0)]
         );
         assert!(c[0].transition.is_none() && c[1].transition == Some(wipe.clone()) && c[2].transition == Some(wipe));
+        assert!(c.iter().all(|c| c.pan_crop.is_empty()), "upright and still: no Pan/Crop keys");
         p.timeline.video_tracks[0].locked = true;
         assert!(insert_slideshow(&mut p, &[0], Some(0), 0.0, &s).is_empty());
         // An adjustment track goes on top; an adjustment event refuses a locked track.

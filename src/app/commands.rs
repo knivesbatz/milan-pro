@@ -495,11 +495,13 @@ impl MeridianApp {
                     overlap,
                     transitions,
                     random,
+                    rotations: d.pictures.iter().filter(|p| p.1 != 0).cloned().collect(),
+                    motion: d.motion,
                 };
                 let cur = self.project.timeline.cursor_position;
                 let at = self.quantized(if d.at_cursor { cur } else { s.parse_ruler_time(&d.at).unwrap_or(cur).max(0.0) });
                 let track = self.focus_of(true).map(|i| self.project.timeline.video_tracks[i].id.clone());
-                self.file_drop.slideshow(ctx, d.pictures, track, at, show, &self.project.media_pool);
+                self.file_drop.slideshow(ctx, d.pictures.into_iter().map(|p| p.0).collect(), track, at, show, &self.project.media_pool);
             }
         }
         if let Some(ok) = self.audio_transition.as_mut().and_then(|d| d.show(ctx, |x| s.parse_ruler_len(x).is_some_and(|v| v > 0.0))) {
@@ -3931,10 +3933,19 @@ impl MeridianApp {
                 let _ = std::fs::write(&path, crate::interchange::subtitles::DEMO_ASS);
                 self.subs_import = Some(dialogs::SubtitleImport::new(Some(path)));
             }
-            "slideshow" => {
+            // The Pictures tab with the first picture turned once (Rotate Right) and selected; the Settings tab with
+            // a pan/zoom style.
+            "slideshow" | "slideshow-settings" => {
                 self.exec(ctx, InsertSlideshow);
                 if let Some(d) = &mut self.slideshow {
-                    d.pictures = self.project.media_pool.iter().map(|m| m.path.clone()).collect();
+                    d.pictures = self.project.media_pool.iter().map(|m| (m.path.clone(), 0)).collect();
+                    if let Some(p) = d.pictures.first_mut() {
+                        p.1 = 1;
+                        d.selected = Some(0);
+                    }
+                    if what == "slideshow-settings" {
+                        (d.tab, d.motion) = (1, crate::edit::SlideMotion::ZoomIn);
+                    }
                 }
             }
             // R40a review: Media Properties (the Properties window) on a generated HDR10 (PQ) clip with mastering

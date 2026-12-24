@@ -1,18 +1,20 @@
 //! R18b: Insert › Slideshow... (VEGAS 23's Slideshow Creator, also a video lane's right-click Insert Slideshow). The
-//! Pictures tab lists the pictures in slideshow order (Add Pictures, Delete, Move Selected -1 / +1, Sort A to Z / Z to
-//! A, New to Old / Old to New, Shuffle); the Settings tab places the slideshow (at the cursor or a typed time), sets
-//! each picture's length or the whole slideshow's (the pictures share it), the transition (Effects) and the overlap.
-// shortcut: no Rotate buttons and no pan/zoom styles (VEGAS's Effects with Ken Burns moves); the transitions are
-// Milan Pro's, used in turn or at random. Add them if users ask.
+//! Pictures tab lists the pictures in slideshow order (Add Pictures, Delete, Move Selected -1 / +1, Rotate Left /
+//! Right, Sort A to Z / Z to A, New to Old / Old to New, Shuffle); the Settings tab places the slideshow (at the cursor
+//! or a typed time), sets each picture's length or the whole slideshow's (the pictures share it), the transition
+//! (Effects), the overlap and the pan/zoom style each picture moves with. The transitions are Milan Pro's, used in
+//! turn or at random.
 use std::path::PathBuf;
 use eframe::egui::*;
 use crate::ui::widgets;
+use crate::edit::SlideMotion;
 use crate::engine::plugins::{self, PluginKind};
 
 pub struct Slideshow {
-    pub pictures: Vec<PathBuf>,
-    selected: Option<usize>,
-    tab: usize,
+    /// The pictures in order, each with the quarter turns clockwise the Rotate buttons gave it.
+    pub pictures: Vec<(PathBuf, u8)>,
+    pub(crate) selected: Option<usize>,
+    pub(crate) tab: usize,
     /// Settings: start at the cursor (else at `at`), each picture's length (else the whole slideshow's), the effect
     /// (0 Crossfade, then the transitions, then Random) and the overlap, as typed in the ruler's format.
     pub at_cursor: bool,
@@ -22,6 +24,7 @@ pub struct Slideshow {
     pub total: String,
     pub effect: usize,
     pub overlap: String,
+    pub motion: SlideMotion,
 }
 
 /// The pictures share `total` seconds (overlaps included): each one's length; `per` when it is given instead.
@@ -32,7 +35,19 @@ pub fn picture_len(n: usize, per: Option<f64>, total: f64, overlap: f64) -> f64 
 impl Slideshow {
     /// `at`, `len` and `overlap` as the ruler shows the cursor, the still length and the overlap.
     pub fn new(at: String, len: String, overlap: String) -> Self {
-        Self { pictures: Vec::new(), selected: None, tab: 0, at_cursor: true, at, per_picture: true, total: len.clone(), len, effect: 0, overlap }
+        Self {
+            pictures: Vec::new(),
+            selected: None,
+            tab: 0,
+            at_cursor: true,
+            at,
+            per_picture: true,
+            total: len.clone(),
+            len,
+            effect: 0,
+            overlap,
+            motion: SlideMotion::None,
+        }
     }
 
     /// The Effects list: Crossfade, the transitions, Random.
@@ -75,8 +90,8 @@ impl Slideshow {
                 let exts = crate::media::IMAGE_EXTS;
                 if let Some(paths) = rfd::FileDialog::new().add_filter("Pictures", exts).pick_files() {
                     for p in paths {
-                        if !self.pictures.contains(&p) {
-                            self.pictures.push(p);
+                        if !self.pictures.iter().any(|q| q.0 == p) {
+                            self.pictures.push((p, 0));
                         }
                     }
                 }
@@ -97,10 +112,17 @@ impl Slideshow {
                     }
                 }
             }
+            for (label, turn) in [("Rotate Left", 3u8), ("Rotate Right", 1)] {
+                if widgets::push_button_enabled(ui, sel.is_some(), label).clicked() {
+                    if let Some(i) = sel {
+                        self.pictures[i].1 = (self.pictures[i].1 + turn) % 4;
+                    }
+                }
+            }
         });
         ui.horizontal_wrapped(|ui| {
-            let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            let modified = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            let name = |p: &(PathBuf, u8)| p.0.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let modified = |p: &(PathBuf, u8)| std::fs::metadata(&p.0).and_then(|m| m.modified()).ok();
             let any = self.pictures.len() > 1;
             if widgets::push_button_enabled(ui, any, "Sort A to Z").clicked() {
                 self.pictures.sort_by_key(name);
@@ -125,8 +147,12 @@ impl Slideshow {
                 if self.pictures.is_empty() {
                     ui.weak("Add Pictures to begin.");
                 }
-                for (i, p) in self.pictures.iter().enumerate() {
-                    let label = format!("{}  {}", i + 1, p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()));
+                for (i, (p, turn)) in self.pictures.iter().enumerate() {
+                    let name = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    let label = match turn {
+                        0 => format!("{}  {name}", i + 1),
+                        t => format!("{}  {name}  (rotated {}° clockwise)", i + 1, *t as u32 * 90),
+                    };
                     if ui.selectable_label(self.selected == Some(i), label).clicked() {
                         self.selected = Some(i);
                     }
@@ -164,6 +190,13 @@ impl Slideshow {
             });
         });
         super::row(ui, "Overlap:", W - 70.0, true, |ui| widgets::edit(ui, TextEdit::singleline(&mut self.overlap).desired_width(120.0)));
+        super::row(ui, "Pan/Zoom:", W - 70.0, true, |ui| {
+            widgets::combo(ui, "slideshow_motion", 200.0, self.motion.label(), |ui| {
+                for m in SlideMotion::ALL {
+                    ui.selectable_value(&mut self.motion, m, m.label());
+                }
+            });
+        });
     }
 }
 
