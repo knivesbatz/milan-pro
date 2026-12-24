@@ -11,10 +11,10 @@ An open-source nonlinear video editor written in Rust, with a workflow modeled o
 
 ## Roadmap
 
-Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.20.1:
+Every batch of the plan (R0-R56) is done; [docs/REMAINING.md](docs/REMAINING.md) opens with what is left (its section 5 has the scope and acceptance tests per batch). Still open after 0.21.0:
 
 - **Maintainer actions:** confirm the open VEGAS behaviours in VEGAS and export real example projects from it ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)); the minisign key pair and a code-signing certificate for signed updates ([SECURITY.md](SECURITY.md)).
-- **Plug-ins:** OFX overlays, temporal access (frames at other times) and GPU render suites; the rest of AE-format effect hosting beyond today's experimental 8-bit filters: float, transitions and SmartFX ([docs/AE_PREMIERE_PLUGINS.md](docs/AE_PREMIERE_PLUGINS.md)).
+- **Plug-ins:** OFX overlays and interacts drawn with OpenGL, and the CUDA, OpenCL and Metal render suites (OpenGL render is built); the rest of AE-format effect hosting beyond today's experimental 8-bit filters: float, transitions and SmartFX ([docs/AE_PREMIERE_PLUGINS.md](docs/AE_PREMIERE_PLUGINS.md)).
 - **Speed:** Film Emulation runs on the CPU only (about 70-100 ms per 1080p frame).
 - **VEGAS long tail**: the media long tail (R57), the event long tail (R58) and scripting (R60: Milan Pro's own Rhai scripts under Tools › Scripting, [docs/SCRIPTING.md](docs/SCRIPTING.md); VEGAS's .NET scripts cannot run) are built; R59 is built in part (audio CD burning and extraction, MIDI timecode and clock, Text to Speech, the Dashboard, Device Explorer's import from cameras and phones, Motion Tracking, External Control with a Mackie Control surface), its other items (DVD, capture, Speech to Text...) not planned.
 

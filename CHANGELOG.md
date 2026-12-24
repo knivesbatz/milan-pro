@@ -5,7 +5,7 @@ batches it merged (its release notes are written when it is published). Batch nu
 [docs/REMAINING.md](docs/REMAINING.md). Versions follow [semantic versioning](https://semver.org) while below 1.0:
 the minor number for feature releases, the patch number for fixes.
 
-## Unreleased
+## 0.21.0
 
 ### Added
 - **OFX 1.5 colour management:** Milan Pro tells colour-managed OFX plug-ins (the Basic and Core styles of the
