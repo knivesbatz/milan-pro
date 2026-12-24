@@ -26,7 +26,7 @@ impl Levels {
 }
 
 /// Rec. 601 luma and the NTSC colour-difference axes U and V, which the vectorscope graticule is drawn in.
-fn yuv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+pub fn yuv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let y = 0.299 * r + 0.587 * g + 0.114 * b;
     (y, 0.492 * (b - y), 0.877 * (r - y))
 }

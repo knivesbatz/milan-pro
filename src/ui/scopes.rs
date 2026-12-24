@@ -87,6 +87,8 @@ pub struct ScopePrefs {
     pub magnified: bool,
     pub hist: HistMode,
     pub while_playing: bool,
+    /// VEGAS 2026's skin tone line on the vectorscope (the I line, 123°, where skin of every complexion falls).
+    pub skin_line: bool,
 }
 
 impl ScopePrefs {
@@ -265,7 +267,9 @@ pub fn draw_scopes(
         match pane {
             Pane::Vector => {
                 setting(&mut row, "Vectorscope Settings", &mut p.magnified, ["Normal", "Magnified"]);
-                vectorscope(ui, plot, s.vector.as_ref(), p.magnified);
+                row.add_space(4.0);
+                setting(&mut row, "Skin Tone Line", &mut p.skin_line, ["No Skin Line", "Skin Line"]);
+                vectorscope(ui, plot, s.vector.as_ref(), p.magnified, p.skin_line);
             }
             Pane::Wave => {
                 setting(&mut row, "Waveform Settings", &mut p.composite, ["Luminance", "Composite"]);
@@ -356,9 +360,9 @@ fn plot_image(p: &Painter, r: Rect, tex: Option<&TextureHandle>) {
     }
 }
 
-/// Graticule: axes, the 100 % circle and a target box for each 75 % bar (R, Mg, B, Cy, G, Yl); hover reads the hue
-/// angle and the saturation against 100 % bars.
-fn vectorscope(ui: &mut Ui, area: Rect, tex: Option<&TextureHandle>, magnified: bool) {
+/// Graticule: axes, the 100 % circle, a target box for each 75 % bar (R, Mg, B, Cy, G, Yl) and, when `skin`, the skin
+/// tone line; hover reads the hue angle and the saturation against 100 % bars.
+fn vectorscope(ui: &mut Ui, area: Rect, tex: Option<&TextureHandle>, magnified: bool, skin: bool) {
     let side = area.width().min(area.height()).max(1.0);
     let r = Rect::from_center_size(area.center(), Vec2::splat(side));
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
@@ -374,6 +378,11 @@ fn vectorscope(ui: &mut Ui, area: Rect, tex: Option<&TextureHandle>, magnified: 
     let full = (at(ru, rv) - c).length() / 0.75;
     p.circle_stroke(c, full, stroke);
     plot_image(&p, r, tex);
+    if skin {
+        // Over the trace, so the trace can be read against it.
+        let d = SKIN_LINE_DEG.to_radians();
+        p.line_segment([c, c + vec2(d.cos(), -d.sin()) * full], Stroke::new(1.0_f32, Color32::from_rgb(255, 170, 85)));
+    }
     let box_w = side * 0.04;
     for (name, u, v) in sc::targets() {
         let q = at(u, v);
@@ -388,6 +397,10 @@ fn vectorscope(ui: &mut Ui, area: Rect, tex: Option<&TextureHandle>, magnified: 
         resp.on_hover_text_at_pointer(format!("{angle:.0}°, {:.0} %", d.length() / full * 100.0));
     }
 }
+
+/// The skin tone (I) line's hue angle on the vectorscope, from the B-Y axis anticlockwise: 123°, the NTSC I axis, about
+/// where skin of every complexion falls once the picture is balanced.
+pub const SKIN_LINE_DEG: f32 = 123.0;
 
 /// Graticule every 10 IRE, labelled every 20, with 7.5 IRE marked under setup; hover reads IRE.
 fn waveform(ui: &mut Ui, r: Rect, tex: Option<&TextureHandle>, composite: bool, levels: Levels) {
@@ -481,6 +494,17 @@ mod tests {
         assert_eq!(old, ScopePrefs { view: ScopeView::Waveform, ..Default::default() });
         assert!(!old.while_playing && !old.levels.setup && !old.levels.studio);
         assert_eq!(cells(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 300.0)), 3)[1], Rect::from_min_max(pos2(200.0, 0.0), pos2(400.0, 300.0)));
+        assert!(!old.skin_line, "the skin tone line starts off");
+    }
+
+    /// Skin from pale to dark lands near the skin tone line (within 15°: real skin spreads either side of it).
+    #[test]
+    fn skin_lands_on_the_skin_tone_line() {
+        for [r, g, b] in [[255u8, 224, 189], [241, 194, 125], [198, 134, 66], [141, 85, 36]] {
+            let (_, u, v) = sc::yuv(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+            let angle = v.atan2(u).to_degrees().rem_euclid(360.0);
+            assert!((angle - SKIN_LINE_DEG).abs() < 15.0, "{r},{g},{b}: {angle:.0}°");
+        }
     }
 
     /// A new frame is measured once; the same frame, view and settings again are not; Split-Screen View's snapshot

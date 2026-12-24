@@ -12,6 +12,8 @@ the minor number for feature releases, the patch number for fixes.
   native ACES 1.3 config) the colourspace of its pictures: Gamma 2.2 Rec.709 in 8-bit projects, Linear Rec.709,
   ACEScg, ACES2065-1, ACEScc or ACEScct in 32-bit float ones. A plug-in that prefers another of these gets its
   pictures converted at its float depths, and its output converted back.
+- **Skin tone line** on the vectorscope (Video Scopes › the vectorscope's Skin Line setting): the 123° line where
+  skin of every complexion falls once the picture is balanced.
 
 ### Changed
 - The user manual (features, installing, updates, plug-ins, building) moved from the README to
